@@ -28,7 +28,7 @@ At this document's review time:
 - **Testnet 112 and the previous Main Net are retired.** Their processes, chain data and public endpoints were removed; do not confuse them with Testnet 115 or the recovered Main Net.
 - **Main Net MFC20 is live with runtime 117, four validators and three independent archive nodes, with advancing finalized blocks.** Its chain ID is `mfcoin2-mainnet-mfc20` and its genesis is `0x1a468127d7396489006914e0b82cbf7638f0447b044b41e0b64a456e1be2be7e`. State was migrated from the stopped Main Net snapshot. The founder dashboard lists eight public addresses: Founder 01–08 and their migrated balances. New PoW obligations are assigned only to Founder 01–04. All four current GRANDPA authorities in set 0 have finalized registrations to Founder 01–04 with registration nonce 1. no token-holding address was removed. Public RPC, Explorer and wallet are available and health-checked. Use `wss://mf.life/mainnet-ws`, `https://mf.life/health/mainnet-rpc`, `https://mf.life/mainnet-explorer/` and `/api/mainnet-explorer/*`. Freeland issuer is enabled, and all 188 passport commitments are finalized on Main Net with per-passport validation blocks. The SOLONIN pilot record is finalized in block 877 with record ID `0xc7e17239cbb592170ad2b4b3546eb25649d9822a96f4766655c6a9b84fbdd87b`.
 - The runtime-117 source revision used for the reproducible build is `211630eb3aad4b6e986422a7ddc24cde44d9aa9e`.
-- Android Wallet 0.7.2 is a debug-signed test package with optional biometric unlock and grouped seven-decimal balance formatting, not a Play Store release. The desktop Chrome package is 0.7.2 with a restricted MF Tokens provider.
+- Android Wallet 0.7.3 is a debug-signed test package with optional biometric unlock and grouped seven-decimal balance formatting, not a Play Store release. The desktop Chrome package is 0.7.3 with a restricted MF Tokens provider.
 - The recovered operator configuration uses the expected genesis above. Main Net relayers and the issuer were funded to 125 MFC each; automatic relayer top-up triggers below 10 MFC, targets 125 MFC and has a 250 MFC rolling 24-hour limit. Startup is complete only after finality, PoW obligations and new GRANDPA releases are verified.
 - Validator 4 migration to the independent host `138.201.81.58` is prepared but **not active yet**. Its archive node is synchronized with six peers, and a new GRANDPA key was generated only on that host. Governance proposal `0x37a3dd295140b05ad98da112288905db7db9c7c6b1cfbd744f135b524ecbeb7d` replaces only validator 4 at block 40384, preserving validators 1–3. Current set 0 remains unchanged. Do not claim four independent hosts or completed migration until the proposal executes, the new validator finalizes and its payout is registered.
 - Protocol hardening is implemented and tested but **not active on Main Net yet**. PoW retargeting runs every block after the 60-block window with bounded +5%/−10% changes; Freeland subjects are bound to their original issuer to prevent other allowed issuers from overwriting or revoking them. Testnet packaging is next; do not describe these rules as active on Main Net.
@@ -83,7 +83,7 @@ The source-available SDK is in `packages/mfc20` at version 0.2.0 with ESM JavaSc
 
 ### MF Tokens dApp
 
-`/tokens/` is a static dApp for native community assets. Read-only data comes from the public Explorer API. Wallet 0.7.2 exposes a restricted provider only on `https://mf.life`: connection shares only an approved public address, and create, metadata, mint, transfer and burn each require a separate wallet confirmation. Creation follows create → metadata → initial mint with a preserved history ID to avoid duplicates. No arbitrary extrinsic, seed phrase, private key, password or automatic signing is available. Token names and symbols remain unverified.
+`/tokens/` is a static dApp for native community assets. Read-only data comes from the public Explorer API. Wallet 0.7.3 exposes a restricted provider only on `https://mf.life`: connection shares only an approved public address, and create, metadata, mint, transfer and burn each require a separate wallet confirmation. Creation follows create → metadata → initial mint with a preserved history ID to avoid duplicates. No arbitrary extrinsic, seed phrase, private key, password or automatic signing is available. Token names and symbols remain unverified.
 
 ## 4. Wallets and installation
 
@@ -100,20 +100,20 @@ Public page: https://mf.life/wallet/
 
 The extension requests the `storage` and `sidePanel` permissions; `sidePanel` is used only to open the wallet in the browser’s side panel. It deliberately has no dApp provider, content scripts, website signing, telemetry or remote configuration.
 
-### Main Net Chrome extension — 0.7.2
+### Main Net Chrome extension — 0.7.3
 
-Download `mfcoin-wallet-chrome-mainnet-0.7.2.zip` and its SHA-256 file from https://mf.life/wallet/. This separate Main Net build uses `mfcx` addresses and is pinned to genesis `0x1a468127d7396489006914e0b82cbf7638f0447b044b41e0b64a456e1be2be7e`. Do not use the Testnet 115 build for Main Net transfers. Its provider is available only on `https://mf.life`: account sharing requires explicit approval, and every asset operation requires separate wallet confirmation in the existing side panel. No seed phrase, private key, arbitrary signature or automatic transaction is exposed. Optional biometric unlock uses WebAuthn PRF on supported desktop authenticators and Android Keystore on Android.
+Download `mfcoin-wallet-chrome-mainnet-0.7.3.zip` and its SHA-256 file from https://mf.life/wallet/. This separate Main Net build uses `mfcx` addresses and is pinned to genesis `0x1a468127d7396489006914e0b82cbf7638f0447b044b41e0b64a456e1be2be7e`. Do not use the Testnet 115 build for Main Net transfers. Its provider is available only on `https://mf.life`: account sharing requires explicit approval, and every asset operation requires separate wallet confirmation in the existing side panel. No seed phrase, private key, arbitrary signature or automatic transaction is exposed. Optional biometric unlock uses WebAuthn PRF on supported desktop authenticators and Android Keystore on Android.
 
-### Main Net Android test package — 0.7.2
+### Main Net Android test package — 0.7.3
 
-Direct package: https://mf.life/wallet/mfcoin-wallet-android-mainnet-0.7.2-test.apk
+Direct package: https://mf.life/wallet/mfcoin-wallet-android-mainnet-0.7.3-test.apk
 
-Checksum file: https://mf.life/wallet/mfcoin-wallet-android-mainnet-0.7.2-test.apk.sha256
+Checksum file: https://mf.life/wallet/mfcoin-wallet-android-mainnet-0.7.3-test.apk.sha256
 
 Current SHA-256:
 
 ```text
-953a5891a1e4a675a9b84d8dacea164dc728a100cae0a5d1d96fec20c3275b8d
+4e7a869d6a33fe990a5bc6aae391f24ae1457d4d0f3926cc751e460f84ee5b5d
 ```
 
 Requirements and boundaries:
@@ -123,7 +123,8 @@ Requirements and boundaries:
 - Requests network and biometric permissions. Optional Class 3 fingerprint or face unlock uses an Android Keystore AES-GCM key requiring fresh authentication; password unlock remains available and biometrics can be disabled in Settings.
 - Android backups and WebView debugging are disabled. The biometric credential is encrypted in private app storage and invalidated when enrolled biometrics change.
 - External links open in the browser.
-- Version 0.7.2 groups thousands and displays seven fractional digits with a smaller fraction; it includes optional biometric unlock and the status/navigation-bar and balance layout fixes.
+- Version 0.7.3 groups thousands and displays seven fractional digits with a smaller fraction; it includes optional biometric unlock and the status/navigation-bar and balance layout fixes.
+- Password unlock is preserved when optional biometric setup fails. Desktop credential managers without WebAuthn PRF support are detected and reported without relocking the wallet or repeating the passkey prompt.
 - The APK is signed with a debug key. Verify the checksum and public source before installation. Do not present it as an approved Play Store release or as device-tested production distribution.
 
 Build instructions: https://github.com/PavelMuntyan/mfcoin-wallet/blob/main/ANDROID.md
