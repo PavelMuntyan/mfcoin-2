@@ -6382,6 +6382,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "pallet-mfc-assets-meta"
+version = "0.1.0"
+dependencies = [
+ "frame-support",
+ "frame-system",
+ "pallet-assets",
+ "pallet-balances",
+ "parity-scale-codec",
+ "scale-info",
+ "sp-core",
+ "sp-io",
+ "sp-runtime",
+]
+
+[[package]]
 name = "pallet-mfc-governance"
 version = "0.1.0"
 dependencies = [
@@ -10277,6 +10292,7 @@ dependencies = [
  "pallet-balances",
  "pallet-freeland-records",
  "pallet-grandpa",
+ "pallet-mfc-assets-meta",
  "pallet-mfc-governance",
  "pallet-mfc-rewards",
  "pallet-multisig",

@@ -9,6 +9,7 @@ edition = "2021"
 members = [
     "node",
     "pallets/freeland-records",
+    "pallets/mfc-assets-meta",
     "pallets/mfc-governance",
     "pallets/mfc-rewards",
     "pallets/template",
@@ -59,6 +60,7 @@ zero-prefixed-literal = { level = "allow", priority = 2 }            # 00_1000_0
 [workspace.dependencies]
 solochain-template-runtime = { path = "./runtime", default-features = false }
 pallet-freeland-records = { path = "./pallets/freeland-records", default-features = false }
+pallet-mfc-assets-meta = { path = "./pallets/mfc-assets-meta", default-features = false }
 pallet-mfc-rewards = { path = "./pallets/mfc-rewards", default-features = false }
 mfcoin-address = { path = "./primitives/address", default-features = false }
 pallet-template = { path = "./pallets/template", default-features = false }

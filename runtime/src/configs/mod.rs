@@ -161,6 +161,11 @@ impl pallet_assets::Config for Runtime {
 	type WeightInfo = pallet_assets::weights::SubstrateWeight<Runtime>;
 }
 
+impl pallet_mfc_assets_meta::Config for Runtime {
+	type RuntimeEvent = RuntimeEvent;
+	type WeightInfo = pallet_mfc_assets_meta::weights::SubstrateWeight<Runtime>;
+}
+
 pub struct MfcWeightToFee;
 
 impl WeightToFeePolynomial for MfcWeightToFee {
