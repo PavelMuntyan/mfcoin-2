@@ -87,6 +87,10 @@ The source-available SDK is in `packages/mfc20` at version 0.2.0 with ESM JavaSc
 
 `/tokens/` is a static dApp for native community assets. Read-only data comes from the public Explorer API. Wallet 0.7.14 exposes a restricted provider only on `https://mf.life`: connection shares only an approved public address, and create, metadata, mint, transfer and burn each require a separate wallet confirmation. Creation follows create → metadata → initial mint with a preserved history ID to avoid duplicates. No arbitrary extrinsic, seed phrase, private key, password or automatic signing is available. Token names and symbols remain unverified.
 
+### Main Net Analytics
+
+`/analytics/` presents finalized Main Net charts for daily blocks, extrinsics, active accounts, community-asset operations, reward deltas, PoW difficulty, estimated hashrate, block intervals, validator evidence and infrastructure. Use `GET /api/mainnet-explorer/analytics?days=7`, `30` or `90`. Difficulty is recomputed from the runtime-117 retarget formula and timestamps; hashrate is an estimate, not a direct miner measurement. Minted, paid and accrued rewards are distinct, zero-account balances are locked rather than supply-reducing, and evidence participation is not a claim about validator server uptime.
+
 ## 4. Wallets and installation
 
 ### Desktop Chrome extension — 0.6.6
@@ -209,6 +213,7 @@ Use these HTTPS endpoints for read-only verification. All are on `https://mf.lif
 | Next asset ID | `GET /api/explorer/next-asset-id` |
 | Main Net RPC health | `GET /health/mainnet-rpc` |
 | Main Net Explorer status | `GET /api/mainnet-explorer/status` |
+| Main Net analytics | `GET /api/mainnet-explorer/analytics?days=30` |
 | Main Net blocks | `GET /api/mainnet-explorer/blocks?limit=20` |
 | Main Net account balance and activity | `GET /api/mainnet-explorer/accounts/mfcx1…?limit=20` |
 
