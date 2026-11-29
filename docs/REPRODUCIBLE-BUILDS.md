@@ -31,6 +31,12 @@ The public CI artifact is stored as `runtime-117` in workflow run `45493192039` 
 
 The deployment workflow's `verify_only` mode stops after these checks and submits no transaction. Execution uses the same artifact and proposal ID only after the scheduled finalized block.
 
+## Runtime-119 proposal provenance
+
+The Main Net proposal `0xda7e8503622d306ffd41ced4eebf9db0ef4e5813c8733bf92af1ac3c1f93e38e` is scheduled for block 52731 and contains code with Blake2-256 hash `0xcc0e5d10c2e6c1c1ce4e5a4f89408ab2c96932d97b5c19ccd96ddeb4ea5b7e38`. Runtime/pallet source is identical between `d2fc04665e5140527b2128214c196c698a591d82` and `8267a6415e9f09125ad679f0c6e0f13e059b8ad4`; the latter changes only the upgrade delay in the operator script.
+
+A local compressed rebuild did not reproduce that hash. Do not describe it as a matching artifact. The exact on-chain code was instead extracted into an isolated genesis chain and executed directly: it reported runtime 119, stored project metadata and passed a real `burnOwned` balance/supply check. See `AUDIT.md` for the evidence and the remaining reproducibility limitation.
+
 ## Verify Main Net genesis without starting a node
 
 Export the raw specification with the public candidate configuration:

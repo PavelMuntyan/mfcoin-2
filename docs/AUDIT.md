@@ -1,49 +1,62 @@
 # Public security review summary
 
-Last updated: 2026-11-25.
+Last updated: 2026-11-29.
 
 This document records manual and automated project review, including AI-assisted review. It is not a third-party security certification and does not guarantee the absence of vulnerabilities.
 
 ## Reviewed scopes
 
-| Component | Reviewed revision |
+| Component | Reviewed revision or evidence |
 | --- | --- |
-| Blockchain / runtime 116 | `edae5ae` |
-| Wallet 0.6.0 | `6481671` |
-| Website and Explorer | `04393b5` |
-| Runtime 117 candidate | `211630eb3aad4b6e986422a7ddc24cde44d9aa9e` |
+| Active runtime 117 | `211630eb3aad4b6e986422a7ddc24cde44d9aa9e` |
+| Runtime 118/119 source | `d2fc04665e5140527b2128214c196c698a591d82` |
+| Runtime upgrade tooling | `8267a6415e9f09125ad679f0c6e0f13e059b8ad4` |
+| Wallet 0.7.14 | `8566a7a75349de6f11ac32b5ee5cb723b2fa1d73` |
+| Website, Explorer, assistant and release content | `5d23205a44bd165dc0309c1a9c55426c245d49e7` |
+| On-chain runtime-119 proposal | `0xda7e8503622d306ffd41ced4eebf9db0ef4e5813c8733bf92af1ac3c1f93e38e` |
 
-At the time of this update, Testnet 115 still runs runtime 116. The runtime-117 governance proposal is scheduled for block 33918, and its on-chain WASM matches the reviewed build artifact. Main Net has not launched.
+Main Net is live with runtime 117. Testnet 116 is live with runtime 118, while Testnet 115 remains online with runtime 117. Main Net runtime-119 proposal is scheduled for block 52731 and is not active yet. The validator-4 migration proposal `0x37a3dd295140b05ad98da112288905db7db9c7c6b1cfbd744f135b524ecbeb7d` is scheduled for block 40384 and is not active yet.
 
 ## Confirmed hardening
 
 - Governance supports proposal cancellation, delayed execution, expiry, bounded scheduling and stale-epoch rejection. Runtime upgrades require multisig approval and a timelock; no sudo or admin-mint call remains in the production runtime.
-- Main Net uses a newly generated validator and governance set, separate from Testnet. Each validator server stores only its own two validator/payout documents. Treasury, relayer and governance documents are not permanently stored on validator servers.
-- The private community archive remains outside public chain storage. Raw passport and MRZ payloads are not exposed by the community application or its public API.
-- Public RPC uses keyless archive nodes with health-aware failover. Validator RPC is local-only, and public transaction submission does not expose node key-management methods.
-- Asset metadata is sanitized before database storage and JSON rendering, including NUL and invalid Unicode handling. Explorer history remains reorg-aware.
-- Wallet boundaries include mandatory backup confirmation, encrypted secrets, password-gated export, watch-only signing rejection, genesis pinning, fee caps and non-automatic rebroadcast after mortal expiry.
+- Main Net uses a separately generated validator and governance set, local-only validator RPC and keyless public archive endpoints. Public RPC health checks enforce genesis, peer and finality requirements.
+- Wallet secrets are encrypted with AES-GCM. Backup confirmation, password-gated export, watch-only signing rejection, genesis checks, fee caps and mortal-transaction reconciliation are implemented.
+- The dApp provider is limited to `https://mf.life` and structured token methods. Account sharing requires approval, and each operation requires a separate confirmation. Arbitrary signing, seed export and automatic transaction submission are not exposed.
+- Asset creation now revalidates the reviewed asset ID, name, symbol and decimals immediately before signing. A changed next asset ID aborts the operation instead of creating an asset different from the confirmed preview.
+- Community-asset Burn in the wallet transfers only the holder's own balance to zero without reducing supply. Complete removal exists only in Created by me and never changes another holder's balance.
+- Explorer metadata is sanitized before database storage and JSON rendering. Indexing remains reorg-aware and enforces the configured genesis.
+- Private community archives, raw passport/MRZ payloads and production credentials are not included in public chain storage or tracked public source.
 
-## Launch rehearsal
+## Verification evidence
 
-The isolated Main Net rehearsal used four validators on two servers, runtime 117 and exactly 1 MFC at treasury genesis. It confirmed:
+- Wallet 0.7.14: 55 tests and TypeScript checking passed; Android build and lint passed.
+- Website: 101 tests passed and one optional PostgreSQL migration test was skipped.
+- MFC20 SDK: TypeScript checking and clean package verification passed.
+- Runtime: the complete Rust workspace test suite passed. The runtime-119 CI run also passed.
+- On-chain proposal verification used an isolated chain whose genesis code was extracted directly from proposal `0xda7e8503622d306ffd41ced4eebf9db0ef4e5813c8733bf92af1ac3c1f93e38e`. It reported `specVersion=119` and exposed `setProjectMetadata`, `clearProjectMetadata` and `burnOwned`. Real signed calls stored project metadata, minted 100 units to Bob and burned 40 through `burnOwned`: Bob's final balance was 60 and total supply was 60.
+- A separate runtime-117 zero-account test transferred 40 of 100 units from Bob to zero: Bob had 60, zero had 40 and total supply remained 100.
+- Dependency audit reported zero known production vulnerabilities for the website, wallet and MFC20 SDK. No `cargo-audit` executable was available locally, so this is not a Rust advisory-database claim.
+- Public links and live health checks passed: Main Net and Testnet 116 were synced, Main Net Explorer matched the finalized head, and encrypted backup status was current.
 
-- block production and GRANDPA finality;
-- finality stopping when two validators went offline and resuming after quorum returned;
-- runtime-117 operation and reward accounting;
-- no endowed balance other than the 1 MFC treasury account;
-- archive synchronization and RPC failover;
-- cleanup of rehearsal secrets and chain data.
+## Findings resolved in this review
 
-Production host preparation also includes local-only validator RPC, restricted validator peering, access-restricted local backups, a recovery runbook and post-launch health checks.
+- Landing and assistant text no longer describes Main Net as an unlaunched candidate or Testnet 112 as current.
+- Burn guidance distinguishes zero-account transfers from supply-reducing `pallet_assets.burn` and runtime-119 `burnOwned`.
+- Roadmap and release content now identify Testnet 116, Wallet 0.7.14, 10-event Tokens Activity pages and the scheduled runtime-119 upgrade.
+- The asset-creation review race described above is fixed and covered by dedicated tests.
 
-## Remaining launch gates
+## Remaining gates and limitations
 
-1. Execute the scheduled runtime-117 proposal on Testnet 115 and verify finality, rewards, Explorer and wallet behavior.
-2. Start Main Net only with the reviewed raw specification and matching genesis hash on every node.
-3. Run the complete six-node launch check, a real transaction broadcast and ongoing monitoring before announcing production availability.
+1. At block 40384, verify the validator-4 rotation, finality and payout registration before calling the fourth host independent.
+2. At Testnet 116 block 32405, verify the scheduled runtime-119 activation and post-upgrade behavior. Repeat activation checks after Main Net block 52731. Direct isolated validation of the proposal does not replace these live checks.
+3. The on-chain proposal has Blake2-256 hash `0xcc0e5d10c2e6c1c1ce4e5a4f89408ab2c96932d97b5c19ccd96ddeb4ea5b7e38`. A local compressed rebuild had a different hash even though runtime/pallet source is unchanged between `d2fc046` and `8267a64`. The exact on-chain artifact was executed and passed the tests above, but byte-for-byte reproducibility across build environments remains unproven. Preserve that artifact and continue reproducibility work rather than claiming a matching local hash.
+4. Android packages remain debug-signed test builds. Physical-device biometric, persistence, signing and distribution checks, protected release signing and production distribution remain separate milestones.
+5. `lockMint` sets issuer to zero, so it also prevents later issuer-approved project-metadata changes. Custom project metadata is not automatically removed when an asset is fully destroyed. These are design limitations for a future cleanup/metadata lifecycle review, not evidence of unauthorized access.
+6. Per-block PoW retargeting with bounded +5%/−10% changes and issuer-bound Freeland subjects remain a separate hardening track, not active Main Net behavior.
+7. A local formatting check reports existing Rust formatting drift; it does not change runtime behavior and was not mass-rewritten during this security review.
 
-Further independent review, including review by external security professionals, remains welcome. Report vulnerabilities through the process in `SECURITY.md`.
+Further independent review, including external security professionals and reproducible build specialists, remains welcome. Report vulnerabilities through the process in `SECURITY.md`.
 
 ## Public evidence
 
