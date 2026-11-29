@@ -43,3 +43,31 @@ fn enforces_logo_size_and_clears_metadata() {
 		assert!(ProjectMetadataOf::<Test>::get(1).is_none());
 	});
 }
+
+use frame_support::traits::fungibles::Inspect;
+
+#[test]
+fn burns_only_the_signers_balance_and_reduces_supply() {
+	new_test_ext().execute_with(|| {
+		create_asset();
+		assert_ok!(pallet_assets::Pallet::<Test>::mint(RuntimeOrigin::signed(1), 1, 2, 100));
+		assert_ok!(pallet_assets::Pallet::<Test>::mint(RuntimeOrigin::signed(1), 1, 1, 50));
+		assert_ok!(MfcAssetsMeta::burn_owned(RuntimeOrigin::signed(2), 1, 40));
+		assert_eq!(pallet_assets::Pallet::<Test>::balance(1, 2), 60);
+		assert_eq!(pallet_assets::Pallet::<Test>::balance(1, 1), 50);
+		assert_eq!(pallet_assets::Pallet::<Test>::total_issuance(1), 110);
+	});
+}
+
+#[test]
+fn rejects_zero_excess_and_unowned_burns() {
+	new_test_ext().execute_with(|| {
+		create_asset();
+		assert_ok!(pallet_assets::Pallet::<Test>::mint(RuntimeOrigin::signed(1), 1, 2, 100));
+		assert_noop!(MfcAssetsMeta::burn_owned(RuntimeOrigin::signed(2), 1, 0), Error::<Test>::ZeroAmount);
+		assert_noop!(MfcAssetsMeta::burn_owned(RuntimeOrigin::signed(2), 1, 101), sp_runtime::TokenError::FundsUnavailable);
+		assert_noop!(MfcAssetsMeta::burn_owned(RuntimeOrigin::signed(3), 1, 1), sp_runtime::TokenError::FundsUnavailable);
+		assert_eq!(pallet_assets::Pallet::<Test>::balance(1, 2), 100);
+		assert_eq!(pallet_assets::Pallet::<Test>::total_issuance(1), 100);
+	});
+}

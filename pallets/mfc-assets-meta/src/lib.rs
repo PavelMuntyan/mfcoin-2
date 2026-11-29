@@ -5,6 +5,7 @@ extern crate alloc;
 use alloc::vec::Vec;
 use codec::{Decode, Encode, MaxEncodedLen};
 use frame_support::pallet_prelude::{BoundedVec, RuntimeDebug, TypeInfo};
+use frame_support::traits::tokens::{fungibles::Mutate, Fortitude, Precision, Preservation};
 pub use pallet::*;
 
 #[cfg(test)]
@@ -62,6 +63,7 @@ pub mod pallet {
 		LogoTooLarge,
 		InvalidWebsite,
 		InvalidXHandle,
+		ZeroAmount,
 	}
 
 	#[pallet::call]
@@ -102,6 +104,17 @@ pub mod pallet {
 			let who = Self::assert_issuer(origin, asset_id.clone())?;
 			ProjectMetadataOf::<T>::remove(asset_id.clone());
 			Self::deposit_event(Event::ProjectMetadataCleared { asset_id, who });
+			Ok(())
+		}
+
+		#[pallet::call_index(2)]
+		#[pallet::weight(<T as pallet::Config>::WeightInfo::burn_owned())]
+		pub fn burn_owned(origin: OriginFor<T>, asset_id: T::AssetId, amount: T::Balance) -> DispatchResult {
+			let who = ensure_signed(origin)?;
+			if amount == T::Balance::default() {
+				return Err(Error::<T>::ZeroAmount.into());
+			}
+			pallet_assets::Pallet::<T>::burn_from(asset_id, &who, amount, Preservation::Expendable, Precision::Exact, Fortitude::Polite)?;
 			Ok(())
 		}
 	}
