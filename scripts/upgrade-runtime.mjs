@@ -10,7 +10,7 @@ const expectedGenesis = process.env.MFCOIN_GENESIS_HASH;
 const wasmPath = process.env.MFCOIN_RUNTIME_WASM;
 const governanceFiles = (process.env.MFCOIN_GOVERNANCE_FILES || "").split(",").filter(Boolean);
 const governanceThreshold = Number(process.env.MFCOIN_GOVERNANCE_THRESHOLD || 2);
-const executeDelay = Number(process.env.MFCOIN_UPGRADE_DELAY || 28_800);
+const executeDelay = Number(process.env.MFCOIN_UPGRADE_DELAY || 28_820);
 if (!expectedGenesis || !wasmPath || governanceFiles.length < 2) {
   throw new Error("MFCOIN_GENESIS_HASH, MFCOIN_RUNTIME_WASM and at least two MFCOIN_GOVERNANCE_FILES are required");
 }
