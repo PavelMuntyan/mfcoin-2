@@ -29,7 +29,7 @@ At this document's review time:
 - **Main Net MFC20 is live with runtime 117, four validators and three independent archive nodes, with advancing finalized blocks.** Its chain ID is `mfcoin2-mainnet-mfc20` and its genesis is `0x1a468127d7396489006914e0b82cbf7638f0447b044b41e0b64a456e1be2be7e`. State was migrated from the stopped Main Net snapshot. The founder dashboard lists eight public addresses: Founder 01–08 and their migrated balances. New PoW obligations are assigned only to Founder 01–04. All four current GRANDPA authorities in set 0 have finalized registrations to Founder 01–04 with registration nonce 1. no token-holding address was removed. Public RPC, Explorer and wallet are available and health-checked. Use `wss://mf.life/mainnet-ws`, `https://mf.life/health/mainnet-rpc`, `https://mf.life/mainnet-explorer/` and `/api/mainnet-explorer/*`. Freeland issuer is enabled, and all 188 passport commitments are finalized on Main Net with per-passport validation blocks. The SOLONIN pilot record is finalized in block 877 with record ID `0xc7e17239cbb592170ad2b4b3546eb25649d9822a96f4766655c6a9b84fbdd87b`.
 - The runtime-117 source revision used for the reproducible build is `211630eb3aad4b6e986422a7ddc24cde44d9aa9e`.
 - Runtime 118 candidate `20ad8d3` adds `mfcAssetsMeta` for issuer-approved on-chain PNG/JPEG logos (up to 64 KiB), HTTPS project websites and X handles. It compiles and passes five pallet tests; it is prepared for Testnet 116 and is not active on Main Net.
-- Android Wallet 0.7.9 is a debug-signed test package with optional biometric unlock and grouped seven-decimal balance formatting, not a Play Store release. The desktop Chrome package is 0.7.9 with a restricted MF Tokens provider.
+- Android Wallet 0.7.10 is a debug-signed test package with optional biometric unlock and grouped seven-decimal balance formatting, not a Play Store release. The desktop Chrome package is 0.7.10 with a restricted MF Tokens provider.
 - The recovered operator configuration uses the expected genesis above. Main Net relayers and the issuer were funded to 125 MFC each; automatic relayer top-up triggers below 10 MFC, targets 125 MFC and has a 250 MFC rolling 24-hour limit. Startup is complete only after finality, PoW obligations and new GRANDPA releases are verified.
 - Validator 4 migration to the independent host `138.201.81.58` is prepared but **not active yet**. Its archive node is synchronized with six peers, and a new GRANDPA key was generated only on that host. Governance proposal `0x37a3dd295140b05ad98da112288905db7db9c7c6b1cfbd744f135b524ecbeb7d` replaces only validator 4 at block 40384, preserving validators 1–3. Current set 0 remains unchanged. Do not claim four independent hosts or completed migration until the proposal executes, the new validator finalizes and its payout is registered.
 - Protocol hardening is implemented and tested but **not active on Main Net yet**. PoW retargeting runs every block after the 60-block window with bounded +5%/−10% changes; Freeland subjects are bound to their original issuer to prevent other allowed issuers from overwriting or revoking them. Testnet packaging is next; do not describe these rules as active on Main Net.
@@ -85,7 +85,7 @@ The source-available SDK is in `packages/mfc20` at version 0.2.0 with ESM JavaSc
 
 ### MF Tokens dApp
 
-`/tokens/` is a static dApp for native community assets. Read-only data comes from the public Explorer API. Wallet 0.7.9 exposes a restricted provider only on `https://mf.life`: connection shares only an approved public address, and create, metadata, mint, transfer and burn each require a separate wallet confirmation. Creation follows create → metadata → initial mint with a preserved history ID to avoid duplicates. No arbitrary extrinsic, seed phrase, private key, password or automatic signing is available. Token names and symbols remain unverified.
+`/tokens/` is a static dApp for native community assets. Read-only data comes from the public Explorer API. Wallet 0.7.10 exposes a restricted provider only on `https://mf.life`: connection shares only an approved public address, and create, metadata, mint, transfer and burn each require a separate wallet confirmation. Creation follows create → metadata → initial mint with a preserved history ID to avoid duplicates. No arbitrary extrinsic, seed phrase, private key, password or automatic signing is available. Token names and symbols remain unverified.
 
 ## 4. Wallets and installation
 
@@ -100,22 +100,22 @@ Public page: https://mf.life/wallet/
 5. Create a password of at least 10 characters.
 6. For a new account, write down the 12-word seed phrase offline and confirm the three randomly requested words. An account is not activated before backup confirmation.
 
-The extension requests the `storage` and `sidePanel` permissions; `sidePanel` is used only to open the wallet in the browser’s side panel. It deliberately has no dApp provider, content scripts, website signing, telemetry or remote configuration.
+The extension requests the `storage` and `sidePanel` permissions; `sidePanel` is used only to open the wallet in the browser’s side panel. Its only dApp integration is the restricted MF Tokens provider on `https://mf.life`; arbitrary website signing, telemetry and remote configuration are not available.
 
-### Main Net Chrome extension — 0.7.9
+### Main Net Chrome extension — 0.7.10
 
-Download `mfcoin-wallet-chrome-mainnet-0.7.9.zip` and its SHA-256 file from https://mf.life/wallet/. This separate Main Net build uses `mfcx` addresses and is pinned to genesis `0x1a468127d7396489006914e0b82cbf7638f0447b044b41e0b64a456e1be2be7e`. Do not use the Testnet 115 build for Main Net transfers. Its provider is available only on `https://mf.life`: account sharing requires explicit approval, and every asset operation requires separate wallet confirmation in the existing side panel. No seed phrase, private key, arbitrary signature or automatic transaction is exposed. Optional biometric unlock uses WebAuthn PRF on supported desktop authenticators and Android Keystore on Android.
+Download `mfcoin-wallet-chrome-mainnet-0.7.10.zip` and its SHA-256 file from https://mf.life/wallet/. This separate Main Net build uses `mfcx` addresses and is pinned to genesis `0x1a468127d7396489006914e0b82cbf7638f0447b044b41e0b64a456e1be2be7e`. Do not use the Testnet 115 build for Main Net transfers. Its provider is available only on `https://mf.life`: account sharing requires explicit approval, and every asset operation requires separate wallet confirmation in the existing side panel. No seed phrase, private key, arbitrary signature or automatic transaction is exposed. Optional biometric unlock uses WebAuthn PRF on supported desktop authenticators and Android Keystore on Android.
 
-### Main Net Android test package — 0.7.9
+### Main Net Android test package — 0.7.10
 
-Direct package: https://mf.life/wallet/mfcoin-wallet-android-mainnet-0.7.9-test.apk
+Direct package: https://mf.life/wallet/mfcoin-wallet-android-mainnet-0.7.10-test.apk
 
-Checksum file: https://mf.life/wallet/mfcoin-wallet-android-mainnet-0.7.9-test.apk.sha256
+Checksum file: https://mf.life/wallet/mfcoin-wallet-android-mainnet-0.7.10-test.apk.sha256
 
 Current SHA-256:
 
 ```text
-d08b7b8fad81bb5e82092a0a94539f933f0cffc3034c3438f94310645bb88a8c
+f4bf10b024cb9f0b320e51d14387a5b582232fd825238294ddb84f7bc8d1d5d0
 ```
 
 Requirements and boundaries:
@@ -125,10 +125,10 @@ Requirements and boundaries:
 - Requests network and biometric permissions. Optional Class 3 fingerprint or face unlock uses an Android Keystore AES-GCM key requiring fresh authentication; password unlock remains available and biometrics can be disabled in Settings.
 - Android backups and WebView debugging are disabled. The biometric credential is encrypted in private app storage and invalidated when enrolled biometrics change.
 - External links open in the browser.
-- Version 0.7.9 groups thousands and displays seven fractional digits with a smaller fraction; it includes optional biometric unlock and the status/navigation-bar and balance layout fixes.
+- Version 0.7.10 groups thousands and displays seven fractional digits with a smaller fraction; mobile asset history shows five compact amount rows with Explorer Copy Link feedback, and asset signing shows immediate progress and a final result.
 - Password unlock is preserved when optional biometric setup fails. Desktop uses WebAuthn PRF when available and an assertion-only fallback otherwise. The fallback keeps its session secret only in `chrome.storage.session`, requires a password after Chrome restarts and reuses the existing passkey when the session is renewed. Setup success is verified through the saved status; setup errors remain visible on the next lock screen.
 - dApp confirmations reuse an open wallet side panel through `wallet.openDapp`; there is no `chrome.tabs.create` fallback. If the panel cannot be opened, the site asks the user to open it and retry. Signing shows progress and a finalized result without closing the wallet panel.
-- Token initial supply is mandatory and minted to the creator in step 3; it is a starting amount, not a cap. Disabling additional mint sets issuer to zero via `assets.setTeam` after the initial mint while preserving admin/freezer. Whole-token inputs use exact decimals and base-unit conversion, while gas, reserves and remaining native balance use 12 decimal places. The create → metadata → mint wizard closes after finalization and polls My tokens until the new asset appears. Send, additional mint and burn also wait for the expected balance before closing, while failures such as `assets.CannotCreate` appear inside the operation dialog. Transfer previews reject destinations that cannot hold a non-sufficient asset. Blank metadata is labelled `METADATA REQUIRED`, and mint shows the remaining u128 supply limit. My tokens contains only positive balances. Complete removal burns the remaining supply and calls supported `clearMetadata` (there is no `assets.destroy` in runtime 117); `MetadataCleared` keeps a `REMOVED` history card in Created by me without that button. Runtime 118 `mfcAssetsMeta` adds logo, website and X metadata to Explorer.
+- Token initial supply is mandatory and minted to the creator in step 3; it is a starting amount, not a cap. Disabling additional mint sets issuer to zero via `assets.setTeam` after the initial mint while preserving admin/freezer. Whole-token inputs use exact decimals and base-unit conversion, while gas, reserves and remaining native balance use 12 decimal places. The create → metadata → mint wizard closes after finalization and polls My tokens until the new asset appears. Send, additional mint and burn also wait for the expected balance before closing, while failures such as `assets.CannotCreate` appear inside the operation dialog. Transfer previews reject destinations that cannot hold a non-sufficient asset. Blank metadata is labelled `METADATA REQUIRED`, and mint shows the remaining u128 supply limit. My tokens contains only positive, non-removed balances. Complete removal burns only the current account balance and hides the asset through a network/account-scoped local marker; other holders and their balances are unaffected. Supported `clearMetadata` is called only by the issuer at zero total supply (there is no `assets.destroy` in runtime 117). A `REMOVED` history card remains in Created by me without that button. Runtime 118 `mfcAssetsMeta` adds logo, website and X metadata to Explorer.
 - The APK is signed with a debug key. Verify the checksum and public source before installation. Do not present it as an approved Play Store release or as device-tested production distribution.
 
 Build instructions: https://github.com/PavelMuntyan/mfcoin-wallet/blob/main/ANDROID.md
