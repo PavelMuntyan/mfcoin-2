@@ -130,6 +130,25 @@ The info root is deposited as an `MFCF` digest during `on_finalize`. `governance
 
 The root `rust-toolchain.toml` pins Rust `1.88.0`, `rust-src` and the `wasm32-unknown-unknown` target. Rustup uses it automatically from the repository root. LLVM/libclang and `protoc` are also required; Node.js is used by the devnet RPC checks.
 
+On Ubuntu 22.04/24.04 or Debian Linux:
+
+```sh
+sudo apt update
+sudo apt install -y build-essential clang libclang-dev llvm-dev libssl-dev pkg-config protobuf-compiler git curl ca-certificates
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+source "$HOME/.cargo/env"
+export PROTOC=/usr/bin/protoc
+cargo build --release
+./target/release/solochain-template-node --dev
+```
+
+On Windows 10/11, install Ubuntu 24.04 through WSL2 and run the Linux commands inside Ubuntu. This guide does not use a native PowerShell/CMD build:
+
+```powershell
+wsl --install -d Ubuntu-24.04
+wsl
+```
+
 On macOS, including Apple Silicon:
 
 ```sh
