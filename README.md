@@ -175,7 +175,7 @@ curl -fsS https://mf.life/api/mainnet/chain-spec -o chain-spec-raw.json
   --base-path ./mfcoin-miner-data
 ```
 
-Protect the generated `secret_ed25519` file. Then start PoW authoring with the live-verified archive bootnode, including its `/ws` transport:
+Protect the generated `secret_ed25519` file. Then start PoW authoring with the live-verified office archive bootnode and the Hetzner backup, including their `/ws` transport:
 
 ```sh
 ./target/release/solochain-template-node \
@@ -186,8 +186,11 @@ Protect the generated `secret_ed25519` file. Then start PoW authoring with the l
   --no-mdns \
   --no-prometheus \
   --pow-payout-account mfcx1YOUR_MAINNET_ADDRESS \
-  --bootnodes /ip4/65.108.230.60/tcp/30464/ws/p2p/12D3KooWPW2CeKhqyjNToeAV3SM6XxRWb6TVYHbsznV6P2ZLfFiR
+  --bootnodes /ip4/213.207.149.6/tcp/30464/ws/p2p/12D3KooWQXjywsSggq4jHvZS7d3pARwB3iw9iWyg318rHjVVLtQL \
+             /ip4/65.108.230.60/tcp/30464/ws/p2p/12D3KooWQJn3KvvgRtXC3VXAfqkdDru2MrXyD732DDc4DrmTugMP
 ```
+
+Existing miners need only replace `--bootnodes`; the chain spec, genesis, database and payout keys stay unchanged. Use a fresh database only if the node previously built a fork.
 
 Replace the intentionally invalid placeholder with your own public address. `--validator` enables PoW authoring in this implementation; it does not make the node a GRANDPA authority. Only `Successfully mined block` denotes your own block, while `Imported` blocks arrived from peers. The 45% PoW share is deposited automatically after 10 canonical blocks and does not depend on the GRANDPA validator-reward relayer. Authored blocks and rewards are not guaranteed; verify them through Main Net Explorer.
 
