@@ -172,10 +172,6 @@ fn retarget(current: U256, elapsed: u64, window: u32) -> U256 {
     next.max(minimum).min(maximum)
 }
 
-pub fn find_seal(pre_hash: &BlockHash, difficulty: U256) -> Vec<u8> {
-    find_seal_with_stride(pre_hash, difficulty, 0, 1)
-}
-
 pub fn find_seal_with_stride(pre_hash: &BlockHash, difficulty: U256, start: u64, stride: u64) -> Vec<u8> {
     let target = work_to_target(difficulty);
     let mut nonce = start;
@@ -220,7 +216,7 @@ mod tests {
     fn finds_valid_seal() {
         let pre_hash = Default::default();
         let difficulty = target_to_work(U256::MAX / 25_000);
-        let seal = find_seal(&pre_hash, difficulty);
+        let seal = find_seal_with_stride(&pre_hash, difficulty, 0, 1);
         let algorithm = Sha256Algorithm::default();
         let parent = BlockId::Hash(Default::default());
         assert!(algorithm
