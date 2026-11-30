@@ -17,19 +17,19 @@ type TimestampReader = Arc<dyn Fn(BlockHash) -> Result<u64, Error<Block>> + Send
 
 pub struct MiningLifecycle {
     stop: Arc<AtomicBool>,
-    join_handle: Option<JoinHandle<()>>,
+    join_handles: Vec<JoinHandle<()>>,
 }
 
 impl MiningLifecycle {
-    pub fn new(stop: Arc<AtomicBool>, join_handle: JoinHandle<()>) -> Self {
-        Self { stop, join_handle: Some(join_handle) }
+    pub fn new(stop: Arc<AtomicBool>, join_handles: Vec<JoinHandle<()>>) -> Self {
+        Self { stop, join_handles }
     }
 }
 
 impl Drop for MiningLifecycle {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        if let Some(handle) = self.join_handle.take() {
+        for handle in self.join_handles.drain(..) {
             let _ = handle.join();
         }
     }
@@ -173,8 +173,13 @@ fn retarget(current: U256, elapsed: u64, window: u32) -> U256 {
 }
 
 pub fn find_seal(pre_hash: &BlockHash, difficulty: U256) -> Vec<u8> {
+    find_seal_with_stride(pre_hash, difficulty, 0, 1)
+}
+
+pub fn find_seal_with_stride(pre_hash: &BlockHash, difficulty: U256, start: u64, stride: u64) -> Vec<u8> {
     let target = work_to_target(difficulty);
-    let mut nonce = 0u64;
+    let mut nonce = start;
+    let stride = stride.max(1);
     loop {
         let seal = nonce.to_le_bytes().to_vec();
         let mut payload = pre_hash.as_bytes().to_vec();
@@ -183,7 +188,7 @@ pub fn find_seal(pre_hash: &BlockHash, difficulty: U256) -> Vec<u8> {
         if U256::from_big_endian(&hash) <= target {
             return seal;
         }
-        nonce = nonce.wrapping_add(1);
+        nonce = nonce.wrapping_add(stride);
     }
 }
 
@@ -291,5 +296,15 @@ mod tests {
 
         assert!(target > U256::from(990_000));
         assert!(target < U256::from(1_010_000));
+    }
+
+    #[test]
+    fn mining_strides_do_not_start_with_duplicate_nonces() {
+        let difficulty = target_to_work(U256::MAX / 25_000);
+        let even = find_seal_with_stride(&Default::default(), difficulty, 0, 2);
+        let odd = find_seal_with_stride(&Default::default(), difficulty, 1, 2);
+        assert_ne!(even, odd);
+        assert_eq!(even.len(), 8);
+        assert_eq!(odd.len(), 8);
     }
 }

@@ -26,6 +26,10 @@ pub struct Cli {
 	#[arg(long, value_parser = parse_pow_payout_account)]
 	pub pow_payout_account: Option<AccountId>,
 
+	/// Number of independent PoW mining threads on this node.
+	#[arg(long, default_value_t = 1)]
+	pub pow_mining_threads: usize,
+
 	/// Override the number of 64 KiB pages allocated to the runtime.
 	#[arg(long)]
 	pub runtime_heap_pages: Option<u64>,

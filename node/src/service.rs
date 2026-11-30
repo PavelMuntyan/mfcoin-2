@@ -140,6 +140,7 @@ pub fn new_full<
 	config: Configuration,
 	disable_pow_mining: bool,
 	pow_payout_account: Option<solochain_template_runtime::AccountId>,
+	pow_mining_threads: usize,
 ) -> Result<TaskManager, ServiceError> {
 	let sc_service::PartialComponents {
 		client,
@@ -304,33 +305,42 @@ pub fn new_full<
 			worker_task,
 		);
 		let stop = Arc::new(AtomicBool::new(false));
-		let mining_stop = stop.clone();
-		let mining_handle = std::thread::spawn(move || {
-			futures::executor::block_on(async move {
-				let mut version = worker.version();
-				loop {
-					if mining_stop.load(Ordering::Relaxed) {
-						break;
-					}
-					let current_version = worker.version();
-					if current_version != version {
-						version = current_version;
-						continue;
-					}
-					if let Some(metadata) = worker.metadata() {
-						let seal = crate::pow::find_seal(&metadata.pre_hash, metadata.difficulty);
-						if worker.version() != version {
-							version = worker.version();
+		let mut mining_handles = Vec::new();
+		for thread_index in 0..pow_mining_threads.max(1) {
+			let worker = worker.clone();
+			let mining_stop = stop.clone();
+			mining_handles.push(std::thread::spawn(move || {
+				futures::executor::block_on(async move {
+					let mut version = worker.version();
+					loop {
+						if mining_stop.load(Ordering::Relaxed) {
+							break;
+						}
+						let current_version = worker.version();
+						if current_version != version {
+							version = current_version;
 							continue;
 						}
-						worker.submit(seal).await;
-					} else {
-						futures_timer::Delay::new(Duration::from_millis(100)).await;
+						if let Some(metadata) = worker.metadata() {
+							let seal = crate::pow::find_seal_with_stride(
+								&metadata.pre_hash,
+								metadata.difficulty,
+								thread_index as u64,
+								pow_mining_threads as u64,
+							);
+							if worker.version() != version {
+								version = worker.version();
+								continue;
+							}
+							worker.submit(seal).await;
+						} else {
+							futures_timer::Delay::new(Duration::from_millis(100)).await;
+						}
 					}
-				}
-			});
-		});
-		let lifecycle = crate::pow::MiningLifecycle::new(stop, mining_handle);
+				});
+			}));
+		}
+		let lifecycle = crate::pow::MiningLifecycle::new(stop, mining_handles);
 		task_manager.spawn_essential_handle().spawn_blocking(
 			"pow-lifecycle",
 			Some("block-authoring"),
