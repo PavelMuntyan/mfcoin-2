@@ -1,13 +1,23 @@
 use crate::service::FullClient;
-use sc_consensus_pow::{Error, PowAlgorithm, PowAux};
+use jsonrpsee::{
+	core::RpcResult,
+	proc_macros::rpc,
+	types::{
+		error::{INTERNAL_ERROR_CODE, INVALID_PARAMS_CODE},
+		ErrorObjectOwned,
+	},
+};
+use sc_consensus::JustificationSyncLink;
+use sc_consensus_pow::{Error, MiningHandle, PowAlgorithm, PowAux};
+use serde_json::{json, Value};
 use solochain_template_runtime::{opaque::Block, MILLI_SECS_PER_BLOCK};
 use sp_api::ProvideRuntimeApi;
 use sp_consensus_pow::TimestampApi;
-use sp_core::U256;
+use sp_core::{Bytes, H256, U256};
 use sp_runtime::{generic::BlockId, traits::Header as HeaderT};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
+	atomic::{AtomicBool, Ordering},
+	Arc, Mutex,
 };
 use std::thread::JoinHandle;
 
@@ -17,19 +27,19 @@ type TimestampReader = Arc<dyn Fn(BlockHash) -> Result<u64, Error<Block>> + Send
 
 pub struct MiningLifecycle {
     stop: Arc<AtomicBool>,
-    join_handle: Option<JoinHandle<()>>,
+    join_handles: Vec<JoinHandle<()>>,
 }
 
 impl MiningLifecycle {
-    pub fn new(stop: Arc<AtomicBool>, join_handle: JoinHandle<()>) -> Self {
-        Self { stop, join_handle: Some(join_handle) }
+    pub fn new(stop: Arc<AtomicBool>, join_handles: Vec<JoinHandle<()>>) -> Self {
+        Self { stop, join_handles }
     }
 }
 
 impl Drop for MiningLifecycle {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        if let Some(handle) = self.join_handle.take() {
+        for handle in self.join_handles.drain(..) {
             let _ = handle.join();
         }
     }
@@ -172,9 +182,10 @@ fn retarget(current: U256, elapsed: u64, window: u32) -> U256 {
     next.max(minimum).min(maximum)
 }
 
-pub fn find_seal(pre_hash: &BlockHash, difficulty: U256) -> Vec<u8> {
+pub fn find_seal_with_stride(pre_hash: &BlockHash, difficulty: U256, start: u64, stride: u64) -> Vec<u8> {
     let target = work_to_target(difficulty);
-    let mut nonce = 0u64;
+    let mut nonce = start;
+    let stride = stride.max(1);
     loop {
         let seal = nonce.to_le_bytes().to_vec();
         let mut payload = pre_hash.as_bytes().to_vec();
@@ -183,8 +194,87 @@ pub fn find_seal(pre_hash: &BlockHash, difficulty: U256) -> Vec<u8> {
         if U256::from_big_endian(&hash) <= target {
             return seal;
         }
-        nonce = nonce.wrapping_add(1);
+        nonce = nonce.wrapping_add(stride);
     }
+}
+
+pub struct PowRpc<L, R>
+where
+	L: JustificationSyncLink<Block>,
+{
+	worker: Arc<Mutex<Option<MiningHandle<Block, Sha256Algorithm, L, R>>>>,
+	client: Arc<FullClient>,
+}
+
+impl<L, R> PowRpc<L, R>
+where
+	L: JustificationSyncLink<Block>,
+{
+	pub fn new(worker: Arc<Mutex<Option<MiningHandle<Block, Sha256Algorithm, L, R>>>>, client: Arc<FullClient>) -> Self {
+		Self { worker, client }
+	}
+
+	fn mining_handle(&self) -> RpcResult<Option<MiningHandle<Block, Sha256Algorithm, L, R>>> {
+		let worker = self.worker.lock().map_err(|_| {
+			ErrorObjectOwned::owned(INTERNAL_ERROR_CODE, "PoW worker lock is poisoned", None::<()>)
+		})?;
+		Ok(worker.clone())
+	}
+}
+
+#[rpc(server, namespace = "mfc")]
+pub trait PowMining {
+	#[method(name = "powWork")]
+	fn pow_work(&self) -> RpcResult<Option<Value>>;
+
+	#[method(name = "submitPowSeal", blocking)]
+	fn submit_pow_seal(&self, best_hash: H256, seal: String) -> RpcResult<bool>;
+}
+
+impl<L, R> PowMiningServer for PowRpc<L, R>
+where
+	L: JustificationSyncLink<Block> + 'static,
+	R: Send + Sync + 'static,
+{
+	fn pow_work(&self) -> RpcResult<Option<Value>> {
+		let Some(worker) = self.mining_handle()? else {
+			return Ok(None);
+		};
+		let Some(metadata) = worker.metadata() else {
+			return Ok(None);
+		};
+		let target = H256::from(work_to_target(metadata.difficulty).to_big_endian());
+		let timestamp = self.client.runtime_api().timestamp(metadata.best_hash).map_err(|error| {
+			ErrorObjectOwned::owned(INTERNAL_ERROR_CODE, error.to_string(), None::<()>)
+		})?;
+		Ok(Some(json!({
+			"bestHash": metadata.best_hash,
+			"preHash": metadata.pre_hash,
+			"difficulty": metadata.difficulty.to_string(),
+			"target": target,
+			"notBefore": timestamp + MILLI_SECS_PER_BLOCK,
+		})))
+	}
+
+	fn submit_pow_seal(&self, best_hash: H256, seal: String) -> RpcResult<bool> {
+		let Some(worker) = self.mining_handle()? else {
+			return Ok(false);
+		};
+		if worker.best_hash() != Some(best_hash) {
+			return Ok(false);
+		}
+		let seal: Bytes = seal.parse().map_err(|error| {
+			ErrorObjectOwned::owned(INVALID_PARAMS_CODE, format!("Invalid PoW seal hex: {error}"), None::<()>)
+		})?;
+		if seal.0.len() != 8 {
+			return Err(ErrorObjectOwned::owned(
+				INVALID_PARAMS_CODE,
+				"PoW seal must contain exactly eight bytes",
+				None::<()>,
+			));
+		}
+		Ok(futures::executor::block_on(worker.submit(seal.0)))
+	}
 }
 
 #[cfg(test)]
@@ -215,7 +305,7 @@ mod tests {
     fn finds_valid_seal() {
         let pre_hash = Default::default();
         let difficulty = target_to_work(U256::MAX / 25_000);
-        let seal = find_seal(&pre_hash, difficulty);
+        let seal = find_seal_with_stride(&pre_hash, difficulty, 0, 1);
         let algorithm = Sha256Algorithm::default();
         let parent = BlockId::Hash(Default::default());
         assert!(algorithm
@@ -251,17 +341,30 @@ mod tests {
 
     #[test]
     fn retargets_towards_the_runtime_block_interval() {
-        assert_eq!(retarget(U256::from(1_000), 150_000, 60), U256::from(750));
-        assert_eq!(retarget(U256::from(1_000), 225_000, 60), U256::from(750));
-        assert_eq!(retarget(U256::from(1_000), 90_000, 60), U256::from(750));
+        assert_eq!(retarget(U256::from(1_000), 150_000, 60), U256::from(900));
+        assert_eq!(retarget(U256::from(1_000), 225_000, 60), U256::from(900));
+        assert_eq!(retarget(U256::from(1_000), 90_000, 60), U256::from(900));
         assert_eq!(retarget(U256::from(1_000), 360_000, 60), U256::from(1_000));
-        assert_eq!(retarget(U256::from(1_000), 480_000, 60), U256::from(1_250));
-        assert_eq!(retarget(U256::from(1_000), 1, 60), U256::from(750));
-        assert_eq!(retarget(U256::from(1_000), 10_000, 60), U256::from(750));
+        assert_eq!(retarget(U256::from(1_000), 480_000, 60), U256::from(1_050));
+        assert_eq!(retarget(U256::from(1_000), 1, 60), U256::from(900));
+        assert_eq!(retarget(U256::from(1_000), 10_000, 60), U256::from(900));
         assert_eq!(retarget(U256::from(1_000), 0, 60), U256::from(1_000));
 
         assert!(retarget(U256::from(1_000), 480_000, 60) > U256::from(1_000));
         assert!(retarget(U256::from(1_000), 240_000, 60) < U256::from(1_000));
+    }
+
+    #[test]
+    fn retarget_limits_each_block_change_and_recovers_after_a_hashrate_shock() {
+        let expected = 60u64 * MILLI_SECS_PER_BLOCK;
+        assert_eq!(retarget(U256::from(1_000), expected / 100, 60), U256::from(900));
+        assert_eq!(retarget(U256::from(1_000), expected * 100, 60), U256::from(1_050));
+
+        let mut target = U256::from(50);
+        for _ in 0..60 {
+            target = retarget(target, expected * 100, 60);
+        }
+        assert!(target > U256::from(50));
     }
 
     #[test]
@@ -271,12 +374,22 @@ mod tests {
         let target_block_interval = 1_000_000u64;
         let mut target = U256::from(1_000);
 
-        for _ in 0..80 {
+        for _ in 0..500 {
             let elapsed = target_block_interval.saturating_mul(expected) / target.as_u64();
             target = retarget(target, elapsed, window);
         }
 
         assert!(target > U256::from(990_000));
         assert!(target < U256::from(1_010_000));
+    }
+
+    #[test]
+    fn mining_strides_do_not_start_with_duplicate_nonces() {
+        let difficulty = target_to_work(U256::MAX / 25_000);
+        let even = find_seal_with_stride(&Default::default(), difficulty, 0, 2);
+        let odd = find_seal_with_stride(&Default::default(), difficulty, 1, 2);
+        assert_ne!(even, odd);
+        assert_eq!(even.len(), 8);
+        assert_eq!(odd.len(), 8);
     }
 }

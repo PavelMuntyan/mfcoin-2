@@ -16,6 +16,10 @@ pub struct Cli {
 	#[arg(long)]
 	pub pow_payout_account: Option<AccountId>,
 
+	/// Number of local CPU mining threads. Zero disables local hashing but retains external PoW work.
+	#[arg(long, default_value_t = 1)]
+	pub pow_mining_threads: usize,
+
 	/// Override the number of 64 KiB pages allocated to the runtime.
 	#[arg(long)]
 	pub runtime_heap_pages: Option<u64>,

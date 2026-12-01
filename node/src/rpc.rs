@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use crate::pow::PowRpc;
 use jsonrpsee::{
 	core::RpcResult,
 	proc_macros::rpc,
@@ -22,6 +23,7 @@ use pallet_freeland_records::{
 };
 use pallet_mfc_rewards::{MfcRewardsApi as MfcRewardsRuntimeApi, RewardObligation, RewardTotals};
 use sc_client_api::BlockBackend;
+use sc_consensus::JustificationSyncLink;
 use sc_transaction_pool_api::TransactionPool;
 use serde_json::{json, Value};
 use solochain_template_runtime::{opaque::Block, AccountId, Balance, Nonce};
@@ -32,11 +34,16 @@ use sp_consensus_grandpa::GrandpaApi;
 use sp_core::H256;
 
 /// Full client dependencies.
-pub struct FullDeps<C, P> {
+pub struct FullDeps<C, P, L, R>
+where
+	L: JustificationSyncLink<Block>,
+{
 	/// The client instance to use.
 	pub client: Arc<C>,
 	/// Transaction pool instance.
 	pub pool: Arc<P>,
+	/// External PoW mining handle.
+	pub pow: PowRpc<L, R>,
 }
 
 /// Read-only Freeland registry queries.
@@ -470,8 +477,8 @@ fn record_json(record: FreelandRecord<AccountId>) -> Value {
 }
 
 /// Instantiate all full RPC extensions.
-pub fn create_full<C, P>(
-	deps: FullDeps<C, P>,
+pub fn create_full<C, P, L, R>(
+	deps: FullDeps<C, P, L, R>,
 ) -> Result<RpcModule<()>, Box<dyn std::error::Error + Send + Sync>>
 where
 	C: ProvideRuntimeApi<Block>,
@@ -487,17 +494,21 @@ where
 	C::Api: MfcRewardsRuntimeApi<Block, AccountId, Balance>,
 	C::Api: sp_consensus_grandpa::GrandpaApi<Block>,
 	P: TransactionPool + 'static,
+	L: JustificationSyncLink<Block> + 'static,
+	R: Send + Sync + 'static,
 {
+	use crate::pow::PowMiningServer;
 	use pallet_transaction_payment_rpc::{TransactionPayment, TransactionPaymentApiServer};
 	use substrate_frame_rpc_system::{System, SystemApiServer};
 
 	let mut module = RpcModule::new(());
-	let FullDeps { client, pool } = deps;
+	let FullDeps { client, pool, pow } = deps;
 
 	module.merge(System::new(client.clone(), pool).into_rpc())?;
 	module.merge(TransactionPayment::new(client.clone()).into_rpc())?;
 	module.merge(FreelandRpc::new(client.clone()).into_rpc())?;
 	module.merge(MfcRewardsRpc::new(client).into_rpc())?;
+	module.merge(pow.into_rpc())?;
 
 	Ok(module)
 }

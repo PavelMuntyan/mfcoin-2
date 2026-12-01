@@ -140,6 +140,7 @@ pub fn new_full<
 	config: Configuration,
 	disable_pow_mining: bool,
 	pow_payout_account: Option<solochain_template_runtime::AccountId>,
+	pow_mining_threads: usize,
 ) -> Result<TaskManager, ServiceError> {
 	let sc_service::PartialComponents {
 		client,
@@ -218,15 +219,18 @@ pub fn new_full<
 	let name = config.network.node_name.clone();
 	let enable_grandpa = !config.disable_grandpa;
 	let prometheus_registry = config.prometheus_registry().cloned();
+	let pow_worker = Arc::new(std::sync::Mutex::new(None));
 
 	let rpc_extensions_builder = {
 		let client = client.clone();
 		let pool = transaction_pool.clone();
+		let pow_worker = pow_worker.clone();
 
 		Box::new(move |_| {
 			let deps = crate::rpc::FullDeps {
 				client: client.clone(),
 				pool: pool.clone(),
+				pow: crate::pow::PowRpc::new(pow_worker.clone(), client.clone()),
 			};
 			crate::rpc::create_full(deps).map_err(Into::into)
 		})
@@ -297,6 +301,8 @@ pub fn new_full<
 			Duration::from_secs(2),
 			Duration::from_secs(1),
 		);
+		*pow_worker.lock().map_err(|_| ServiceError::Other("PoW worker lock is poisoned".into()))? =
+			Some(worker.clone());
 
 		task_manager.spawn_essential_handle().spawn_blocking(
 			"pow-worker",
@@ -304,33 +310,42 @@ pub fn new_full<
 			worker_task,
 		);
 		let stop = Arc::new(AtomicBool::new(false));
-		let mining_stop = stop.clone();
-		let mining_handle = std::thread::spawn(move || {
-			futures::executor::block_on(async move {
-				let mut version = worker.version();
-				loop {
-					if mining_stop.load(Ordering::Relaxed) {
-						break;
-					}
-					let current_version = worker.version();
-					if current_version != version {
-						version = current_version;
-						continue;
-					}
-					if let Some(metadata) = worker.metadata() {
-						let seal = crate::pow::find_seal(&metadata.pre_hash, metadata.difficulty);
-						if worker.version() != version {
-							version = worker.version();
+		let mut mining_handles = Vec::new();
+		for thread_index in 0..pow_mining_threads {
+			let worker = worker.clone();
+			let mining_stop = stop.clone();
+			mining_handles.push(std::thread::spawn(move || {
+				futures::executor::block_on(async move {
+					let mut version = worker.version();
+					loop {
+						if mining_stop.load(Ordering::Relaxed) {
+							break;
+						}
+						let current_version = worker.version();
+						if current_version != version {
+							version = current_version;
 							continue;
 						}
-						worker.submit(seal).await;
-					} else {
-						futures_timer::Delay::new(Duration::from_millis(100)).await;
+						if let Some(metadata) = worker.metadata() {
+							let seal = crate::pow::find_seal_with_stride(
+								&metadata.pre_hash,
+								metadata.difficulty,
+								thread_index as u64,
+								pow_mining_threads as u64,
+							);
+							if worker.version() != version {
+								version = worker.version();
+								continue;
+							}
+							worker.submit(seal).await;
+						} else {
+							futures_timer::Delay::new(Duration::from_millis(100)).await;
+						}
 					}
-				}
-			});
-		});
-		let lifecycle = crate::pow::MiningLifecycle::new(stop, mining_handle);
+				});
+			}));
+		}
+		let lifecycle = crate::pow::MiningLifecycle::new(stop, mining_handles);
 		task_manager.spawn_essential_handle().spawn_blocking(
 			"pow-lifecycle",
 			Some("block-authoring"),
