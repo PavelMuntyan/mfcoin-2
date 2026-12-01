@@ -42,6 +42,8 @@ The miner checks every returned seal against OpenSSL and the target before print
 
 ## Online mining
 
+For the current Main Net PoW cadence, build the node from the `mainnet-gpu-backport` branch. The default `main` branch is used for Testnet 116.
+
 The node exposes `mfc_powWork` and `mfc_submitPowSeal` through its local JSON-RPC server. Start it with a payout account and `--pow-mining-threads 0` to disable local CPU hashing while retaining block proposal and external mining:
 
 ```bash
