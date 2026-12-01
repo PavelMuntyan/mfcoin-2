@@ -41,3 +41,7 @@ mining/mfcoin-cuda-miner \
 The miner checks every returned seal against OpenSSL and the target before printing it. `--blocks`, `--threads`, and `--iterations` override the default launch geometry of 2048 blocks, 256 threads, and 4096 hashes per thread per launch.
 
 This version is a standalone benchmark and seal-search tool. It does not yet retrieve work from a node, submit seals, or select a payout account.
+
+## Office RTX 4090 measurement
+
+The 300.010-second sustained benchmark completed 5,190,467,977,216 hashes at **17.301 GH/s**. All eight OpenSSL comparisons passed. During the run the GPU reached 74 °C, drew approximately 449 W, and sustained 2730–2760 MHz at 95–100% utilization.
