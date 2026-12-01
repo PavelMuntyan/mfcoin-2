@@ -1,0 +1,43 @@
+# Standalone CUDA SHA-256 miner
+
+`cuda-sha256.cu` computes the exact MFCoin PoW input: `SHA256(pre_hash || nonce_le64)`. It can benchmark sustained GPU throughput and search a supplied 256-bit target without connecting to a node or submitting blocks.
+
+Requirements:
+
+- NVIDIA GPU and driver
+- CUDA toolkit with `nvcc`
+- OpenSSL development headers and library
+
+On the office RTX 4090 host, CUDA 11.5 does not provide an `sm_89` cubin. Build with an `sm_80` cubin and embedded PTX so the installed driver can run it:
+
+```bash
+nvcc -O3 -std=c++14 \
+  -gencode arch=compute_80,code=sm_80 \
+  -gencode arch=compute_80,code=compute_80 \
+  mining/cuda-sha256.cu -lcrypto -o mining/mfcoin-cuda-miner
+```
+
+Validate GPU results against OpenSSL:
+
+```bash
+mining/mfcoin-cuda-miner --validate-only
+```
+
+Run a 300-second benchmark:
+
+```bash
+mining/mfcoin-cuda-miner --seconds 300
+```
+
+Search for a valid seal using a 32-byte pre-hash and big-endian 256-bit target:
+
+```bash
+mining/mfcoin-cuda-miner \
+  --seconds 60 \
+  --pre-hash 0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f \
+  --target 0x000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+```
+
+The miner checks every returned seal against OpenSSL and the target before printing it. `--blocks`, `--threads`, and `--iterations` override the default launch geometry of 2048 blocks, 256 threads, and 4096 hashes per thread per launch.
+
+This version is a standalone benchmark and seal-search tool. It does not yet retrieve work from a node, submit seals, or select a payout account.
