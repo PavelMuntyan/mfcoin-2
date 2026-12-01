@@ -1,13 +1,23 @@
 use crate::service::FullClient;
-use sc_consensus_pow::{Error, PowAlgorithm, PowAux};
+use jsonrpsee::{
+	core::RpcResult,
+	proc_macros::rpc,
+	types::{
+		error::{INTERNAL_ERROR_CODE, INVALID_PARAMS_CODE},
+		ErrorObjectOwned,
+	},
+};
+use sc_consensus::JustificationSyncLink;
+use sc_consensus_pow::{Error, MiningHandle, PowAlgorithm, PowAux};
+use serde_json::{json, Value};
 use solochain_template_runtime::{opaque::Block, MILLI_SECS_PER_BLOCK};
 use sp_api::ProvideRuntimeApi;
 use sp_consensus_pow::TimestampApi;
-use sp_core::U256;
+use sp_core::{Bytes, H256, U256};
 use sp_runtime::{generic::BlockId, traits::Header as HeaderT};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
+	atomic::{AtomicBool, Ordering},
+	Arc, Mutex,
 };
 use std::thread::JoinHandle;
 
@@ -186,6 +196,85 @@ pub fn find_seal_with_stride(pre_hash: &BlockHash, difficulty: U256, start: u64,
         }
         nonce = nonce.wrapping_add(stride);
     }
+}
+
+pub struct PowRpc<L, R>
+where
+	L: JustificationSyncLink<Block>,
+{
+	worker: Arc<Mutex<Option<MiningHandle<Block, Sha256Algorithm, L, R>>>>,
+	client: Arc<FullClient>,
+}
+
+impl<L, R> PowRpc<L, R>
+where
+	L: JustificationSyncLink<Block>,
+{
+	pub fn new(worker: Arc<Mutex<Option<MiningHandle<Block, Sha256Algorithm, L, R>>>>, client: Arc<FullClient>) -> Self {
+		Self { worker, client }
+	}
+
+	fn mining_handle(&self) -> RpcResult<Option<MiningHandle<Block, Sha256Algorithm, L, R>>> {
+		let worker = self.worker.lock().map_err(|_| {
+			ErrorObjectOwned::owned(INTERNAL_ERROR_CODE, "PoW worker lock is poisoned", None::<()>)
+		})?;
+		Ok(worker.clone())
+	}
+}
+
+#[rpc(server, namespace = "mfc")]
+pub trait PowMining {
+	#[method(name = "powWork")]
+	fn pow_work(&self) -> RpcResult<Option<Value>>;
+
+	#[method(name = "submitPowSeal", blocking)]
+	fn submit_pow_seal(&self, best_hash: H256, seal: String) -> RpcResult<bool>;
+}
+
+impl<L, R> PowMiningServer for PowRpc<L, R>
+where
+	L: JustificationSyncLink<Block> + 'static,
+	R: Send + Sync + 'static,
+{
+	fn pow_work(&self) -> RpcResult<Option<Value>> {
+		let Some(worker) = self.mining_handle()? else {
+			return Ok(None);
+		};
+		let Some(metadata) = worker.metadata() else {
+			return Ok(None);
+		};
+		let target = H256::from(work_to_target(metadata.difficulty).to_big_endian());
+		let timestamp = self.client.runtime_api().timestamp(metadata.best_hash).map_err(|error| {
+			ErrorObjectOwned::owned(INTERNAL_ERROR_CODE, error.to_string(), None::<()>)
+		})?;
+		Ok(Some(json!({
+			"bestHash": metadata.best_hash,
+			"preHash": metadata.pre_hash,
+			"difficulty": metadata.difficulty.to_string(),
+			"target": target,
+			"notBefore": timestamp + MILLI_SECS_PER_BLOCK,
+		})))
+	}
+
+	fn submit_pow_seal(&self, best_hash: H256, seal: String) -> RpcResult<bool> {
+		let Some(worker) = self.mining_handle()? else {
+			return Ok(false);
+		};
+		if worker.best_hash() != Some(best_hash) {
+			return Ok(false);
+		}
+		let seal: Bytes = seal.parse().map_err(|error| {
+			ErrorObjectOwned::owned(INVALID_PARAMS_CODE, format!("Invalid PoW seal hex: {error}"), None::<()>)
+		})?;
+		if seal.0.len() != 8 {
+			return Err(ErrorObjectOwned::owned(
+				INVALID_PARAMS_CODE,
+				"PoW seal must contain exactly eight bytes",
+				None::<()>,
+			));
+		}
+		Ok(futures::executor::block_on(worker.submit(seal.0)))
+	}
 }
 
 #[cfg(test)]

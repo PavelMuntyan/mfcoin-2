@@ -40,7 +40,34 @@ mining/mfcoin-cuda-miner \
 
 The miner checks every returned seal against OpenSSL and the target before printing it. `--blocks`, `--threads`, and `--iterations` override the default launch geometry of 2048 blocks, 256 threads, and 4096 hashes per thread per launch.
 
-This version is a standalone benchmark and seal-search tool. It does not yet retrieve work from a node, submit seals, or select a payout account.
+## Online mining
+
+The node exposes `mfc_powWork` and `mfc_submitPowSeal` through its local JSON-RPC server. Start it with a payout account and `--pow-mining-threads 0` to disable local CPU hashing while retaining block proposal and external mining:
+
+```bash
+solochain-template-node --validator \
+  --pow-payout-account FOUNDER_PAYOUT_ADDRESS \
+  --pow-mining-threads 0 \
+  --rpc-port 10091 \
+  # remaining chain, database and bootnode options
+```
+
+Run the CUDA miner continuously against that node:
+
+```bash
+mining/mfcoin-cuda-miner --rpc http://127.0.0.1:10091
+```
+
+The miner fetches a new `bestHash`, `preHash` and target after every short kernel launch and waits for the supplied `notBefore` timestamp. The node rejects seals submitted for an outdated parent. The payout account is selected only on the node; the CUDA process does not need a seed, private key or wallet password. Use plain HTTP only on localhost or another trusted private network. Without `--seconds`, online mode runs continuously and reconnects after RPC errors.
+
+For PM2 on the office host:
+
+```bash
+pm2 start /opt/mfcoin-gpu-miner/mfcoin-cuda-miner \
+  --name mfc116-gpu-miner --time -- \
+  --rpc http://127.0.0.1:10091
+pm2 save
+```
 
 ## Office RTX 4090 measurement
 

@@ -219,15 +219,18 @@ pub fn new_full<
 	let name = config.network.node_name.clone();
 	let enable_grandpa = !config.disable_grandpa;
 	let prometheus_registry = config.prometheus_registry().cloned();
+	let pow_worker = Arc::new(std::sync::Mutex::new(None));
 
 	let rpc_extensions_builder = {
 		let client = client.clone();
 		let pool = transaction_pool.clone();
+		let pow_worker = pow_worker.clone();
 
 		Box::new(move |_| {
 			let deps = crate::rpc::FullDeps {
 				client: client.clone(),
 				pool: pool.clone(),
+				pow: crate::pow::PowRpc::new(pow_worker.clone(), client.clone()),
 			};
 			crate::rpc::create_full(deps).map_err(Into::into)
 		})
@@ -298,6 +301,8 @@ pub fn new_full<
 			Duration::from_secs(2),
 			Duration::from_secs(1),
 		);
+		*pow_worker.lock().map_err(|_| ServiceError::Other("PoW worker lock is poisoned".into()))? =
+			Some(worker.clone());
 
 		task_manager.spawn_essential_handle().spawn_blocking(
 			"pow-worker",
@@ -306,7 +311,7 @@ pub fn new_full<
 		);
 		let stop = Arc::new(AtomicBool::new(false));
 		let mut mining_handles = Vec::new();
-		for thread_index in 0..pow_mining_threads.max(1) {
+		for thread_index in 0..pow_mining_threads {
 			let worker = worker.clone();
 			let mining_stop = stop.clone();
 			mining_handles.push(std::thread::spawn(move || {

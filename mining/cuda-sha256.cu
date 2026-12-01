@@ -6,11 +6,16 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <iomanip>
 #include <iostream>
+#include <netdb.h>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <sys/socket.h>
+#include <thread>
+#include <unistd.h>
 #include <vector>
 
 __device__ __constant__ uint32_t SHA256_K[64] = {
@@ -100,7 +105,6 @@ __global__ void mineKernel(const uint32_t* preHash, const uint32_t* target, uint
     const uint64_t thread = static_cast<uint64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
     const uint64_t first = base + thread * iterations;
     for (uint32_t iteration = 0; iteration < iterations; ++iteration) {
-        if (*result != ~0ULL) return;
         const uint64_t nonce = first + iteration;
         uint32_t digest[8];
         hashNonce(preHash, nonce, digest);
@@ -149,6 +153,177 @@ std::string sealHex(uint64_t nonce) {
     return output.str();
 }
 
+struct HttpEndpoint {
+    std::string host;
+    std::string port;
+    std::string path;
+};
+
+HttpEndpoint parseHttpEndpoint(const std::string& url) {
+    if (url.rfind("http://", 0) != 0) throw std::runtime_error("RPC URL must use plain http:// on a trusted network");
+    const std::string authority = url.substr(7);
+    const size_t slash = authority.find('/');
+    const std::string hostPort = authority.substr(0, slash);
+    const size_t colon = hostPort.rfind(':');
+    return {
+        colon == std::string::npos ? hostPort : hostPort.substr(0, colon),
+        colon == std::string::npos ? "80" : hostPort.substr(colon + 1),
+        slash == std::string::npos ? "/" : authority.substr(slash)
+    };
+}
+
+std::string httpPost(const std::string& url, const std::string& body) {
+    const auto endpoint = parseHttpEndpoint(url);
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* addresses = nullptr;
+    const int status = getaddrinfo(endpoint.host.c_str(), endpoint.port.c_str(), &hints, &addresses);
+    if (status != 0) throw std::runtime_error(std::string("RPC DNS lookup failed: ") + gai_strerror(status));
+    int socketFd = -1;
+    for (addrinfo* address = addresses; address; address = address->ai_next) {
+        socketFd = socket(address->ai_family, address->ai_socktype, address->ai_protocol);
+        if (socketFd < 0) continue;
+        timeval timeout{5, 0};
+        setsockopt(socketFd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        setsockopt(socketFd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+        if (connect(socketFd, address->ai_addr, address->ai_addrlen) == 0) break;
+        close(socketFd);
+        socketFd = -1;
+    }
+    freeaddrinfo(addresses);
+    if (socketFd < 0) throw std::runtime_error("RPC connection failed");
+    std::ostringstream request;
+    request << "POST " << endpoint.path << " HTTP/1.0\r\nHost: " << endpoint.host << ":" << endpoint.port << "\r\n"
+            << "Content-Type: application/json\r\nContent-Length: " << body.size() << "\r\nConnection: close\r\n\r\n" << body;
+    const std::string wire = request.str();
+    size_t sent = 0;
+    while (sent < wire.size()) {
+        const ssize_t count = send(socketFd, wire.data() + sent, wire.size() - sent, MSG_NOSIGNAL);
+        if (count <= 0) {
+            close(socketFd);
+            throw std::runtime_error("RPC write failed");
+        }
+        sent += static_cast<size_t>(count);
+    }
+    std::string response;
+    char buffer[8192];
+    while (true) {
+        const ssize_t count = recv(socketFd, buffer, sizeof(buffer), 0);
+        if (count < 0) {
+            close(socketFd);
+            throw std::runtime_error("RPC read failed");
+        }
+        if (count == 0) break;
+        response.append(buffer, static_cast<size_t>(count));
+    }
+    close(socketFd);
+    const size_t statusEnd = response.find("\r\n");
+    if (statusEnd == std::string::npos || response.substr(0, statusEnd).find(" 200 ") == std::string::npos) {
+        throw std::runtime_error("RPC returned a non-200 response: " + response.substr(0, statusEnd));
+    }
+    const size_t separator = response.find("\r\n\r\n");
+    if (separator == std::string::npos) throw std::runtime_error("Malformed RPC response");
+    return response.substr(separator + 4);
+}
+
+std::string rpcPost(const std::string& url, const std::string& method, const std::string& params) {
+    return httpPost(url, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\",\"params\":" + params + "}");
+}
+
+std::string jsonField(const std::string& json, const std::string& field) {
+    const std::string marker = "\"" + field + "\":\"";
+    const size_t start = json.find(marker);
+    if (start == std::string::npos) throw std::runtime_error("RPC response is missing " + field);
+    const size_t valueStart = start + marker.size();
+    const size_t end = json.find('"', valueStart);
+    if (end == std::string::npos) throw std::runtime_error("Malformed RPC field " + field);
+    return json.substr(valueStart, end - valueStart);
+}
+
+uint64_t jsonNumber(const std::string& json, const std::string& field) {
+    const std::string marker = "\"" + field + "\":";
+    const size_t start = json.find(marker);
+    if (start == std::string::npos) throw std::runtime_error("RPC response is missing " + field);
+    const size_t valueStart = start + marker.size();
+    const size_t end = json.find_first_not_of("0123456789", valueStart);
+    if (end == valueStart) throw std::runtime_error("Malformed numeric RPC field " + field);
+    return std::stoull(json.substr(valueStart, end - valueStart));
+}
+
+bool hostMeetsTarget(const std::array<uint8_t, 32>& digest, const std::vector<uint32_t>& target) {
+    const auto words = bigEndianWords(std::vector<uint8_t>(digest.begin(), digest.end()));
+    for (size_t index = 0; index < 8; ++index) {
+        if (words[index] < target[index]) return true;
+        if (words[index] > target[index]) return false;
+    }
+    return true;
+}
+
+void mineOnline(const std::string& url, uint32_t* devicePreHash, uint32_t* deviceTarget,
+                unsigned long long* deviceResult, uint32_t blocks, uint32_t threads,
+                uint32_t iterations, uint64_t secondsLimit) {
+    const uint64_t attemptsPerLaunch = static_cast<uint64_t>(blocks) * threads * iterations;
+    const unsigned long long notFound = ~0ULL;
+    uint64_t attempts = 0;
+    uint64_t base = 0;
+    double computeSeconds = 0;
+    const auto started = std::chrono::steady_clock::now();
+    auto report = started;
+    while (true) {
+        const double uptime = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+        if (secondsLimit && uptime >= secondsLimit) break;
+        try {
+            const std::string work = rpcPost(url, "mfc_powWork", "[]");
+            if (work.find("\"result\":null") != std::string::npos) {
+                std::this_thread::sleep_for(std::chrono::seconds(1));
+                continue;
+            }
+            const std::string bestHash = jsonField(work, "bestHash");
+            const auto preHashBytes = parseHex(jsonField(work, "preHash"), 32);
+            const auto preHash = bigEndianWords(preHashBytes);
+            const auto targetBytes = parseHex(jsonField(work, "target"), 32);
+            const auto target = bigEndianWords(targetBytes);
+            const uint64_t notBefore = jsonNumber(work, "notBefore");
+            const uint64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+            if (notBefore > nowMs) std::this_thread::sleep_for(std::chrono::milliseconds(notBefore - nowMs));
+            check(cudaMemcpy(devicePreHash, preHash.data(), preHash.size() * sizeof(uint32_t), cudaMemcpyHostToDevice), "copy online preHash");
+            check(cudaMemcpy(deviceTarget, target.data(), target.size() * sizeof(uint32_t), cudaMemcpyHostToDevice), "copy online target");
+            check(cudaMemcpy(deviceResult, &notFound, sizeof(notFound), cudaMemcpyHostToDevice), "reset online result");
+            const auto kernelStarted = std::chrono::steady_clock::now();
+            mineKernel<<<blocks, threads>>>(devicePreHash, deviceTarget, base, iterations, deviceResult);
+            check(cudaGetLastError(), "online mineKernel launch");
+            check(cudaDeviceSynchronize(), "online mineKernel synchronization");
+            computeSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - kernelStarted).count();
+            attempts += attemptsPerLaunch;
+            base += attemptsPerLaunch;
+            unsigned long long found = notFound;
+            check(cudaMemcpy(&found, deviceResult, sizeof(found), cudaMemcpyDeviceToHost), "copy online result");
+            if (found != notFound) {
+                const auto digest = referenceHash(preHashBytes, found);
+                if (!hostMeetsTarget(digest, target)) throw std::runtime_error("GPU returned an invalid online seal");
+                const std::string seal = sealHex(found);
+                const std::string submission = rpcPost(url, "mfc_submitPowSeal", "[\"" + bestHash + "\",\"" + seal + "\"]");
+                std::cout << (submission.find("\"result\":true") != std::string::npos ? "accepted: " : "stale or rejected: ")
+                          << bestHash << " · " << seal << "\n";
+            }
+            const auto now = std::chrono::steady_clock::now();
+            if (now - report >= std::chrono::seconds(5)) {
+                std::cout << "online: " << static_cast<uint64_t>(std::chrono::duration<double>(now - started).count())
+                          << " s · " << std::fixed << std::setprecision(3) << attempts / computeSeconds / 1e9
+                          << " GH/s · " << attempts << " hashes\n";
+                report = now;
+            }
+        } catch (const std::exception& error) {
+            std::cerr << "online error: " << error.what() << "\n";
+            std::this_thread::sleep_for(std::chrono::seconds(2));
+        }
+    }
+    std::cout << "online result: " << attempts << " hashes · " << std::fixed << std::setprecision(3)
+              << attempts / computeSeconds / 1e9 << " GH/s\n";
+}
+
 uint64_t positiveInteger(const char* value, const char* option) {
     const uint64_t parsed = std::strtoull(value, nullptr, 10);
     if (!parsed) throw std::runtime_error(std::string(option) + " must be a positive integer");
@@ -163,11 +338,13 @@ int main(int argc, char** argv) {
         uint32_t iterations = 4096;
         std::string preHashHex = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
         std::string targetHex;
+        std::string rpcUrl;
         bool validateOnly = false;
+        bool secondsSet = false;
         for (int index = 1; index < argc; ++index) {
             const std::string option = argv[index];
             if (option == "--help") {
-                std::cout << "Usage: mfcoin-cuda-miner [--seconds N] [--blocks N] [--threads N] [--iterations N]"
+                std::cout << "Usage: mfcoin-cuda-miner [--rpc HTTP_URL] [--seconds N] [--blocks N] [--threads N] [--iterations N]"
                              " [--pre-hash HEX32] [--target HEX32] [--validate-only]\n";
                 return 0;
             }
@@ -177,12 +354,13 @@ int main(int argc, char** argv) {
             }
             if (index + 1 >= argc) throw std::runtime_error("Missing value for " + option);
             const char* value = argv[++index];
-            if (option == "--seconds") seconds = positiveInteger(value, "--seconds");
+            if (option == "--seconds") { seconds = positiveInteger(value, "--seconds"); secondsSet = true; }
             else if (option == "--blocks") blocks = positiveInteger(value, "--blocks");
             else if (option == "--threads") threads = positiveInteger(value, "--threads");
             else if (option == "--iterations") iterations = positiveInteger(value, "--iterations");
             else if (option == "--pre-hash") preHashHex = value;
             else if (option == "--target") targetHex = value;
+            else if (option == "--rpc") rpcUrl = value;
             else throw std::runtime_error("Unknown option: " + option);
         }
         if (threads > 1024) throw std::runtime_error("--threads cannot exceed 1024");
@@ -230,8 +408,12 @@ int main(int argc, char** argv) {
         check(cudaGetDevice(&device), "cudaGetDevice");
         check(cudaGetDeviceProperties(&properties, device), "cudaGetDeviceProperties");
         std::cout << "device: " << properties.name << " · " << properties.multiProcessorCount << " SMs\n";
-        std::cout << "mode: " << (targetHex.empty() ? "benchmark" : "seal search") << " · blocks " << blocks
+        std::cout << "mode: " << (!rpcUrl.empty() ? "online" : targetHex.empty() ? "benchmark" : "seal search") << " · blocks " << blocks
                   << " · threads " << threads << " · iterations " << iterations << "\n";
+        if (!rpcUrl.empty()) {
+            mineOnline(rpcUrl, devicePreHash, deviceTarget, deviceResult, blocks, threads, iterations, secondsSet ? seconds : 0);
+            return 0;
+        }
 
         const unsigned long long notFound = ~0ULL;
         check(cudaMemcpy(deviceResult, &notFound, sizeof(notFound), cudaMemcpyHostToDevice), "initialize result");
