@@ -48,7 +48,7 @@ use super::{
 const NORMAL_DISPATCH_RATIO: Perbill = Perbill::from_percent(75);
 
 parameter_types! {
-	pub const BlockHashCount: BlockNumber = 2400;
+	pub const BlockHashCount: BlockNumber = 43_200;
 	pub const Version: RuntimeVersion = VERSION;
 
 	/// We allow for 2 seconds of compute with a 6 second average block time.
@@ -66,6 +66,7 @@ parameter_types! {
 #[allow(unused_parens)]
 type SingleBlockMigrations = (
 	pallet_assets::migration::next_asset_id::SetNextAssetId<ConstU32<1>, Runtime>,
+	pallet_mfc_rewards::migration::MigrateToV1<Runtime>,
 );
 
 /// The default types are being injected by [`derive_impl`](`frame_support::derive_impl`) from
@@ -116,12 +117,12 @@ impl pallet_timestamp::Config for Runtime {
 	type Moment = u64;
 	type OnTimestampSet = ();
 	type MinimumPeriod = ConstU64<{ SLOT_DURATION / 2 }>;
-	type WeightInfo = ();
+	type WeightInfo = pallet_timestamp::weights::SubstrateWeight<Runtime>;
 }
 
 impl pallet_balances::Config for Runtime {
 	type MaxLocks = ConstU32<50>;
-	type MaxReserves = ();
+	type MaxReserves = ConstU32<4>;
 	type ReserveIdentifier = [u8; 8];
 	/// The type for recording an account's balance.
 	type Balance = Balance;
@@ -163,6 +164,7 @@ impl pallet_assets::Config for Runtime {
 
 impl pallet_mfc_assets_meta::Config for Runtime {
 	type RuntimeEvent = RuntimeEvent;
+	type MetadataDepositPerByte = ConstU128<{ 100 * MICRO_UNIT }>;
 	type WeightInfo = pallet_mfc_assets_meta::weights::SubstrateWeight<Runtime>;
 }
 
@@ -207,7 +209,10 @@ impl pallet_transaction_payment::Config for Runtime {
 impl pallet_freeland_records::Config for Runtime {
 	type RuntimeEvent = RuntimeEvent;
 	type MaxRecordsPerBlock = ConstU32<64>;
-	type GovernanceDelay = ConstU32<20>;
+	type GovernanceDelay = ConstU32<{ 2 * DAYS }>;
+	type IssuerChangeWindow = ConstU32<DAYS>;
+	type MaxIssuerMigrationBatch = ConstU32<128>;
+	type GovernanceEpoch = pallet_mfc_governance::RuntimeGovernanceEpoch<Runtime>;
 	type GovernanceAccount = pallet_mfc_governance::RuntimeGovernanceAccount<Runtime>;
 	type WeightInfo = pallet_freeland_records::weights::SubstrateWeight<Runtime>;
 }
@@ -216,7 +221,7 @@ impl pallet_mfc_rewards::Config for Runtime {
 	type RuntimeEvent = RuntimeEvent;
 	type Currency = Balances;
 	type RewardMaturation = ConstU32<10>;
-	type EvidenceRetention = ConstU32<1200>;
+	type EvidenceRetention = ConstU32<43_200>;
 	type MaxEncodedEvidence = ConstU32<{ 256 * 1024 }>;
 	type WeightInfo = pallet_mfc_rewards::weights::SubstrateWeight<Runtime>;
 }
@@ -229,7 +234,7 @@ impl pallet_multisig::Config for Runtime {
 	type DepositBase = ConstU128<{ 500 * MICRO_UNIT }>;
 	type DepositFactor = ConstU128<{ 100 * MICRO_UNIT }>;
 	type MaxSignatories = ConstU32<16>;
-	type WeightInfo = ();
+	type WeightInfo = pallet_multisig::weights::SubstrateWeight<Runtime>;
 }
 
 impl pallet_mfc_governance::Config for Runtime {

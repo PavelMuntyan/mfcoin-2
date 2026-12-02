@@ -18,6 +18,7 @@ use sp_runtime::{
 pub use pallet::*;
 pub mod economics;
 pub mod evidence;
+pub mod migration;
 pub mod weights;
 #[cfg(feature = "runtime-benchmarks")]
 mod benchmarking;
@@ -74,6 +75,8 @@ pub struct RewardTotals<Balance> {
 	pub validator_accrued: Balance,
 	pub validator_paid: Balance,
 	pub validator_credit: Balance,
+	pub validator_expired: Balance,
+	pub legacy_validator_unissued: Balance,
 	pub pow_paid: Balance,
 	pub treasury_paid: Balance,
 }
@@ -217,6 +220,12 @@ pub mod pallet {
 	pub type ValidatorCreditTotal<T: Config> = StorageValue<_, BalanceOf<T>, ValueQuery>;
 
 	#[pallet::storage]
+	pub type ValidatorExpiredTotal<T: Config> = StorageValue<_, BalanceOf<T>, ValueQuery>;
+
+	#[pallet::storage]
+	pub type LegacyValidatorUnissuedTotal<T: Config> = StorageValue<_, BalanceOf<T>, ValueQuery>;
+
+	#[pallet::storage]
 	pub type PowPaid<T: Config> = StorageValue<_, BalanceOf<T>, ValueQuery>;
 
 	#[pallet::storage]
@@ -297,6 +306,10 @@ pub mod pallet {
 		},
 		ValidatorRewardHistoryPruned {
 			block: BlockNumberFor<T>,
+		},
+		ValidatorRewardExpired {
+			block: BlockNumberFor<T>,
+			amount: BalanceOf<T>,
 		},
 	}
 
@@ -618,6 +631,17 @@ pub mod pallet {
 			if expired > Zero::zero() && expired >= ActivationBlock::<T>::get() {
 				let had_obligation = ValidatorObligations::<T>::contains_key(expired);
 				let had_release = ValidatorReleases::<T>::contains_key(expired);
+				if had_obligation && !had_release {
+					if let Some(obligation) = ValidatorObligations::<T>::get(expired) {
+						ValidatorExpiredTotal::<T>::mutate(|total| {
+							*total = total.saturating_add(obligation.amount)
+						});
+						Self::deposit_event(Event::ValidatorRewardExpired {
+							block: expired,
+							amount: obligation.amount,
+						});
+					}
+				}
 				ValidatorObligations::<T>::remove(expired);
 				ValidatorReleases::<T>::remove(expired);
 				if had_obligation || had_release {

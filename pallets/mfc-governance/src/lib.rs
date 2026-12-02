@@ -63,6 +63,14 @@ impl<T: Config> frame_support::traits::Get<Option<T::AccountId>> for RuntimeGove
     }
 }
 
+pub struct RuntimeGovernanceEpoch<T>(core::marker::PhantomData<T>);
+
+impl<T: Config> frame_support::traits::Get<u64> for RuntimeGovernanceEpoch<T> {
+    fn get() -> u64 {
+        GovernanceEpoch::<T>::get()
+    }
+}
+
 #[frame_support::pallet]
 pub mod pallet {
     use super::*;
@@ -125,6 +133,7 @@ pub mod pallet {
         ProposalScheduled { proposal_id: H256, execute_at: BlockNumberFor<T>, expires_at: BlockNumberFor<T> },
         ProposalCancelled { proposal_id: H256 },
         ProposalExecuted { proposal_id: H256 },
+        ProposalPruned { proposal_id: H256 },
     }
 
     #[pallet::error]
@@ -136,14 +145,17 @@ pub mod pallet {
         ProposalAlreadyExists,
         ProposalNotFound,
         ProposalExpired,
+        ProposalNotExpired,
         StaleProposal,
         EmptyAuthorities,
+        DuplicateAuthority,
+        ZeroAuthorityWeight,
     }
 
     #[pallet::call]
     impl<T: Config> Pallet<T> {
         #[pallet::call_index(0)]
-        #[pallet::weight(Pallet::<T>::schedule_weight(code.len()))]
+        #[pallet::weight((Pallet::<T>::schedule_weight(code.len()), DispatchClass::Operational))]
         pub fn set_code(
             origin: OriginFor<T>,
             code: RuntimeCode,
@@ -154,7 +166,7 @@ pub mod pallet {
         }
 
         #[pallet::call_index(1)]
-        #[pallet::weight(Pallet::<T>::schedule_weight(0))]
+        #[pallet::weight((Pallet::<T>::schedule_weight(0), DispatchClass::Operational))]
         pub fn note_stalled(
             origin: OriginFor<T>,
             delay: BlockNumberFor<T>,
@@ -166,7 +178,7 @@ pub mod pallet {
         }
 
         #[pallet::call_index(2)]
-        #[pallet::weight(Pallet::<T>::schedule_weight(0))]
+        #[pallet::weight((Pallet::<T>::schedule_weight(0), DispatchClass::Operational))]
         pub fn rotate_grandpa(
             origin: OriginFor<T>,
             next_authorities: GovernanceAuthorities,
@@ -176,11 +188,18 @@ pub mod pallet {
         ) -> DispatchResult {
             Self::ensure_governance(origin)?;
             ensure!(!next_authorities.is_empty(), Error::<T>::EmptyAuthorities);
+            for (index, (authority, weight)) in next_authorities.iter().enumerate() {
+                ensure!(*weight > 0, Error::<T>::ZeroAuthorityWeight);
+                ensure!(
+                    next_authorities.iter().take(index).all(|(existing, _)| existing != authority),
+                    Error::<T>::DuplicateAuthority
+                );
+            }
             Self::schedule(Proposal::RotateGrandpa { next_authorities, in_blocks, forced, execute_at })
         }
 
         #[pallet::call_index(3)]
-        #[pallet::weight(Pallet::<T>::schedule_weight(0))]
+        #[pallet::weight((Pallet::<T>::schedule_weight(0), DispatchClass::Operational))]
         pub fn set_governance_account(
             origin: OriginFor<T>,
             new: T::AccountId,
@@ -191,7 +210,7 @@ pub mod pallet {
         }
 
         #[pallet::call_index(4)]
-        #[pallet::weight(Pallet::<T>::execute_weight(*proposal_id))]
+        #[pallet::weight((Pallet::<T>::execute_weight(*proposal_id), DispatchClass::Operational))]
         pub fn execute(origin: OriginFor<T>, proposal_id: H256) -> DispatchResult {
             let _ = ensure_signed(origin)?;
             let proposal = Proposals::<T>::get(proposal_id).ok_or(Error::<T>::ProposalNotFound)?;
@@ -224,12 +243,26 @@ pub mod pallet {
         }
 
         #[pallet::call_index(5)]
-        #[pallet::weight(Pallet::<T>::schedule_weight(0))]
+        #[pallet::weight((Pallet::<T>::schedule_weight(0), DispatchClass::Operational))]
         pub fn cancel(origin: OriginFor<T>, proposal_id: H256) -> DispatchResult {
             Self::ensure_governance(origin)?;
             ensure!(Proposals::<T>::contains_key(proposal_id), Error::<T>::ProposalNotFound);
             Self::remove_proposal(proposal_id);
             Self::deposit_event(Event::ProposalCancelled { proposal_id });
+            Ok(())
+        }
+
+        #[pallet::call_index(6)]
+        #[pallet::weight((Pallet::<T>::schedule_weight(0), DispatchClass::Operational))]
+        pub fn prune_expired(origin: OriginFor<T>, proposal_id: H256) -> DispatchResult {
+            let _ = ensure_signed(origin)?;
+            let proposal = Proposals::<T>::get(proposal_id).ok_or(Error::<T>::ProposalNotFound)?;
+            let now = frame_system::Pallet::<T>::block_number();
+            let expires_at = ProposalExpiries::<T>::get(proposal_id)
+                .unwrap_or_else(|| proposal.execute_at().saturating_add(T::ExecutionWindow::get()));
+            ensure!(now > expires_at, Error::<T>::ProposalNotExpired);
+            Self::remove_proposal(proposal_id);
+            Self::deposit_event(Event::ProposalPruned { proposal_id });
             Ok(())
         }
     }
@@ -276,14 +309,10 @@ pub mod pallet {
         }
 
         pub(crate) fn execute_weight(proposal_id: H256) -> Weight {
-            let code_len = Proposals::<T>::get(proposal_id)
-                .map(|proposal| match proposal {
-                    Proposal::SetCode { code, .. } => code.len(),
-                    _ => 0,
-                })
-                .unwrap_or(0);
+            if matches!(Proposals::<T>::get(proposal_id), Some(Proposal::SetCode { .. })) {
+                return T::BlockWeights::get().max_block;
+            }
             Weight::from_parts(200_000_000, 1024)
-                .saturating_add(Weight::from_parts(code_len as u64 * 1_000, code_len as u64))
         }
     }
 }

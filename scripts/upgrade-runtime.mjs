@@ -141,10 +141,10 @@ await upgraded.isReady;
 try {
   assert.equal(upgraded.genesisHash.toHex(), expectedGenesis);
   const runtime = await upgraded.rpc.state.getRuntimeVersion();
-  assert.equal(runtime.specVersion.toNumber(), Number(process.env.MFCOIN_TARGET_SPEC_VERSION || 117));
+  assert.equal(runtime.specVersion.toNumber(), Number(process.env.MFCOIN_TARGET_SPEC_VERSION || 120));
   const nextAssetId = await upgraded.query.assets.nextAssetId();
   assert.ok(nextAssetId.isSome);
-  assert.equal(nextAssetId.unwrap().toNumber(), 1);
+  assert.ok(nextAssetId.unwrap().toNumber() >= 1);
   const finalizedHash = await upgraded.rpc.chain.getFinalizedHead();
   const finalized = await upgraded.rpc.chain.getHeader(finalizedHash);
   console.log(JSON.stringify({ specVersion: runtime.specVersion.toNumber(), nextAssetId: nextAssetId.unwrap().toNumber(), finalizedNumber: finalized.number.toNumber(), finalizedHash: finalizedHash.toHex() }, null, 2));

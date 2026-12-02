@@ -43,6 +43,7 @@ pub trait WeightInfo {
 	fn set_issuer() -> Weight;
 	fn submit_record() -> Weight;
 	fn on_finalize() -> Weight;
+	fn migrate_subject_issuers(count: u32) -> Weight;
 }
 
 /// Weights measured with the Substrate benchmark CLI.
@@ -100,5 +101,10 @@ impl<T: frame_system::Config> WeightInfo for SubstrateWeight<T> {
 			.saturating_add(Weight::from_parts(0, 3535))
 			.saturating_add(T::DbWeight::get().reads(3))
 			.saturating_add(T::DbWeight::get().writes(2))
+	}
+	fn migrate_subject_issuers(count: u32) -> Weight {
+		Weight::from_parts(10_000_000u64.saturating_mul(count.into()), 2_500u64.saturating_mul(count.into()))
+			.saturating_add(T::DbWeight::get().reads(u64::from(count).saturating_mul(2)))
+			.saturating_add(T::DbWeight::get().writes(u64::from(count)))
 	}
 }

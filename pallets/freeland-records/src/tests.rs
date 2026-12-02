@@ -141,6 +141,48 @@ fn issuer_change_requires_governance_and_timelock() {
 }
 
 #[test]
+fn issuer_rotation_moves_subject_authority_without_rewriting_history() {
+	new_test_ext().execute_with(|| {
+		allow(RecordKind::Passport, 1);
+		assert_ok!(submit(1, RecordKind::Passport, RecordAction::Issue, 0));
+		System::set_block_number(4);
+		assert_ok!(FreelandRecords::schedule_issuer_rotation(
+			RuntimeOrigin::signed(1),
+			RecordKind::Passport,
+			1,
+			2,
+		));
+		let (proposal_id, rotation) = crate::IssuerRotations::<Test>::iter().next().unwrap();
+		assert_eq!(rotation.execute_at, 6);
+		assert_noop!(
+			FreelandRecords::activate_issuer_rotation(RuntimeOrigin::signed(99), proposal_id),
+			Error::<Test>::ProposalNotReady
+		);
+		System::set_block_number(6);
+		assert_ok!(FreelandRecords::activate_issuer_rotation(RuntimeOrigin::signed(99), proposal_id));
+		assert!(!IssuerPermissions::<Test>::get(RecordKind::Passport, 1));
+		assert!(IssuerPermissions::<Test>::get(RecordKind::Passport, 2));
+		assert_noop!(
+			submit(1, RecordKind::Passport, RecordAction::Update, 1),
+			Error::<Test>::UnauthorizedIssuer
+		);
+		assert_ok!(FreelandRecords::migrate_subject_issuers(
+			RuntimeOrigin::signed(99),
+			proposal_id,
+			vec![hash(10)].try_into().unwrap(),
+		));
+		assert_eq!(crate::SubjectIssuers::<Test>::get(RecordKind::Passport, hash(10)), Some(2));
+		assert_ok!(submit(2, RecordKind::Passport, RecordAction::Update, 0));
+		let history = crate::LatestRecords::<Test>::get(RecordKind::Passport, hash(10)).unwrap();
+		assert_eq!(history.issuer, 2);
+		assert_noop!(
+			FreelandRecords::cancel_issuer_rotation(RuntimeOrigin::signed(1), proposal_id),
+			Error::<Test>::IssuerRotationAlreadyActive
+		);
+	});
+}
+
+#[test]
 fn replay_is_rejected_and_next_nonce_is_accepted() {
 	new_test_ext().execute_with(|| {
 		allow(RecordKind::Document, 1);

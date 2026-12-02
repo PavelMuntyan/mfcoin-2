@@ -290,6 +290,8 @@ where
 			"validatorAccrued": totals.validator_accrued.to_string(),
 			"validatorPaid": totals.validator_paid.to_string(),
 			"validatorCredit": totals.validator_credit.to_string(),
+			"validatorExpired": totals.validator_expired.to_string(),
+			"legacyValidatorUnissued": totals.legacy_validator_unissued.to_string(),
 			"powPaid": totals.pow_paid.to_string(),
 			"treasuryPaid": totals.treasury_paid.to_string(),
 		}))

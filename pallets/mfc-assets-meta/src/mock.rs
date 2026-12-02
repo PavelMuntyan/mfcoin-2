@@ -42,7 +42,7 @@ impl frame_system::Config for Test {
 
 impl pallet_balances::Config for Test {
 	type MaxLocks = ConstU32<50>;
-	type MaxReserves = ();
+	type MaxReserves = ConstU32<4>;
 	type ReserveIdentifier = [u8; 8];
 	type Balance = u64;
 	type DustRemoval = ();
@@ -82,6 +82,7 @@ impl pallet_assets::Config for Test {
 
 impl pallet_mfc_assets_meta::Config for Test {
 	type RuntimeEvent = RuntimeEvent;
+	type MetadataDepositPerByte = ConstU64<1>;
 	type WeightInfo = ();
 }
 

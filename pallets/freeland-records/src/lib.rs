@@ -166,6 +166,32 @@ pub struct IssuerChange<AccountId> {
 	pub execute_at: u32,
 }
 
+#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, RuntimeDebug, TypeInfo)]
+pub struct IssuerChangeMetadata {
+	pub expires_at: u32,
+	pub governance_epoch: u64,
+}
+
+#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, RuntimeDebug, TypeInfo)]
+pub struct IssuerRotation<AccountId> {
+	pub kind: RecordKind,
+	pub old_issuer: AccountId,
+	pub new_issuer: AccountId,
+	pub execute_at: u32,
+	pub expires_at: u32,
+	pub governance_epoch: u64,
+	pub activated: bool,
+}
+
+pub fn issuer_rotation_id<AccountId: Encode>(
+	kind: RecordKind,
+	old_issuer: AccountId,
+	new_issuer: AccountId,
+	execute_at: u32,
+) -> H256 {
+	hash_with_domain(b"MFC/issuer-rotation/v1", &(kind, old_issuer, new_issuer, execute_at).encode())
+}
+
 pub fn issuer_change_id<AccountId: Encode>(
 	kind: RecordKind,
 	issuer: AccountId,
@@ -242,6 +268,9 @@ pub mod pallet {
 		type RuntimeEvent: From<Event<Self>> + IsType<<Self as frame_system::Config>::RuntimeEvent>;
 		type MaxRecordsPerBlock: Get<u32>;
 		type GovernanceDelay: Get<u32>;
+		type IssuerChangeWindow: Get<u32>;
+		type MaxIssuerMigrationBatch: Get<u32>;
+		type GovernanceEpoch: Get<u64>;
 		type GovernanceAccount: Get<Option<Self::AccountId>>;
 		type WeightInfo: WeightInfo;
 	}
@@ -305,6 +334,14 @@ pub mod pallet {
 	#[pallet::storage]
 	pub type PendingIssuerChanges<T: Config> =
 		StorageMap<_, Blake2_128Concat, H256, IssuerChange<T::AccountId>, OptionQuery>;
+
+	#[pallet::storage]
+	pub type IssuerChangeMetadataOf<T: Config> =
+		StorageMap<_, Blake2_128Concat, H256, IssuerChangeMetadata, OptionQuery>;
+
+	#[pallet::storage]
+	pub type IssuerRotations<T: Config> =
+		StorageMap<_, Blake2_128Concat, H256, IssuerRotation<T::AccountId>, OptionQuery>;
 
 	#[pallet::storage]
 	pub type NextNonce<T: Config> = StorageMap<_, Blake2_128Concat, T::AccountId, u64, ValueQuery>;
@@ -375,6 +412,18 @@ pub mod pallet {
 			execute_at: u32,
 		},
 		IssuerUpdated { kind: RecordKind, issuer: T::AccountId, allowed: bool },
+		IssuerChangeCancelled { proposal_id: H256 },
+		IssuerRotationScheduled {
+			proposal_id: H256,
+			kind: RecordKind,
+			old_issuer: T::AccountId,
+			new_issuer: T::AccountId,
+			execute_at: u32,
+			expires_at: u32,
+		},
+		IssuerRotationActivated { proposal_id: H256 },
+		IssuerRotationCancelled { proposal_id: H256 },
+		SubjectIssuersMigrated { proposal_id: H256, count: u32 },
 		RecordSubmitted {
 			record_id: H256,
 			kind: RecordKind,
@@ -401,6 +450,13 @@ pub mod pallet {
 		ProposalAlreadyExists,
 		ProposalNotFound,
 		ProposalNotReady,
+		ProposalExpired,
+		ProposalNotExpired,
+		StaleProposal,
+		SameIssuer,
+		IssuerRotationNotActive,
+		IssuerRotationAlreadyActive,
+		EmptyMigrationBatch,
 	}
 
 	#[pallet::hooks]
@@ -481,6 +537,13 @@ pub mod pallet {
 				proposal_id,
 				Some(IssuerChange { kind, issuer: issuer.clone(), allowed, execute_at }),
 			);
+			IssuerChangeMetadataOf::<T>::set(
+				proposal_id,
+				Some(IssuerChangeMetadata {
+					expires_at: execute_at.saturating_add(T::IssuerChangeWindow::get()),
+					governance_epoch: T::GovernanceEpoch::get(),
+				}),
+			);
 			Self::deposit_event(Event::IssuerChangeScheduled { proposal_id, kind, issuer, allowed, execute_at });
 			Ok(())
 		}
@@ -490,17 +553,122 @@ pub mod pallet {
 		pub fn execute_issuer_change(origin: OriginFor<T>, proposal_id: H256) -> DispatchResult {
 			let _ = ensure_signed(origin)?;
 			let change = PendingIssuerChanges::<T>::get(proposal_id).ok_or(Error::<T>::ProposalNotFound)?;
-			ensure!(
-				frame_system::Pallet::<T>::block_number().saturated_into::<u32>() >= change.execute_at,
-				Error::<T>::ProposalNotReady
-			);
+			let metadata = IssuerChangeMetadataOf::<T>::get(proposal_id).ok_or(Error::<T>::StaleProposal)?;
+			ensure!(metadata.governance_epoch == T::GovernanceEpoch::get(), Error::<T>::StaleProposal);
+			let now = frame_system::Pallet::<T>::block_number().saturated_into::<u32>();
+			ensure!(now >= change.execute_at, Error::<T>::ProposalNotReady);
+			ensure!(now <= metadata.expires_at, Error::<T>::ProposalExpired);
 			PendingIssuerChanges::<T>::remove(proposal_id);
+			IssuerChangeMetadataOf::<T>::remove(proposal_id);
 			IssuerPermissions::<T>::set(change.kind, change.issuer.clone(), change.allowed);
 			Self::deposit_event(Event::IssuerUpdated {
 				kind: change.kind,
 				issuer: change.issuer,
 				allowed: change.allowed,
 			});
+			Ok(())
+		}
+
+		#[pallet::call_index(3)]
+		#[pallet::weight(T::WeightInfo::set_issuer())]
+		pub fn cancel_issuer_change(origin: OriginFor<T>, proposal_id: H256) -> DispatchResult {
+			let who = ensure_signed(origin)?;
+			ensure!(T::GovernanceAccount::get() == Some(who), Error::<T>::UnauthorizedGovernance);
+			ensure!(PendingIssuerChanges::<T>::contains_key(proposal_id), Error::<T>::ProposalNotFound);
+			PendingIssuerChanges::<T>::remove(proposal_id);
+			IssuerChangeMetadataOf::<T>::remove(proposal_id);
+			Self::deposit_event(Event::IssuerChangeCancelled { proposal_id });
+			Ok(())
+		}
+
+		#[pallet::call_index(4)]
+		#[pallet::weight(T::WeightInfo::set_issuer())]
+		pub fn schedule_issuer_rotation(
+			origin: OriginFor<T>,
+			kind: RecordKind,
+			old_issuer: T::AccountId,
+			new_issuer: T::AccountId,
+		) -> DispatchResult {
+			let who = ensure_signed(origin)?;
+			ensure!(T::GovernanceAccount::get() == Some(who), Error::<T>::UnauthorizedGovernance);
+			ensure!(old_issuer != new_issuer, Error::<T>::SameIssuer);
+			let execute_at = frame_system::Pallet::<T>::block_number()
+				.saturating_add(T::GovernanceDelay::get().saturated_into())
+				.saturated_into::<u32>();
+			let proposal_id = issuer_rotation_id(kind, old_issuer.clone(), new_issuer.clone(), execute_at);
+			ensure!(!IssuerRotations::<T>::contains_key(proposal_id), Error::<T>::ProposalAlreadyExists);
+			let expires_at = execute_at.saturating_add(T::IssuerChangeWindow::get());
+			IssuerRotations::<T>::set(
+				proposal_id,
+				Some(IssuerRotation {
+					kind,
+					old_issuer: old_issuer.clone(),
+					new_issuer: new_issuer.clone(),
+					execute_at,
+					expires_at,
+					governance_epoch: T::GovernanceEpoch::get(),
+					activated: false,
+				}),
+			);
+			Self::deposit_event(Event::IssuerRotationScheduled {
+				proposal_id,
+				kind,
+				old_issuer,
+				new_issuer,
+				execute_at,
+				expires_at,
+			});
+			Ok(())
+		}
+
+		#[pallet::call_index(5)]
+		#[pallet::weight(T::WeightInfo::set_issuer())]
+		pub fn activate_issuer_rotation(origin: OriginFor<T>, proposal_id: H256) -> DispatchResult {
+			let _ = ensure_signed(origin)?;
+			let mut rotation = IssuerRotations::<T>::get(proposal_id).ok_or(Error::<T>::ProposalNotFound)?;
+			ensure!(rotation.governance_epoch == T::GovernanceEpoch::get(), Error::<T>::StaleProposal);
+			ensure!(!rotation.activated, Error::<T>::IssuerRotationAlreadyActive);
+			let now = frame_system::Pallet::<T>::block_number().saturated_into::<u32>();
+			ensure!(now >= rotation.execute_at, Error::<T>::ProposalNotReady);
+			ensure!(now <= rotation.expires_at, Error::<T>::ProposalExpired);
+			IssuerPermissions::<T>::set(rotation.kind, &rotation.old_issuer, false);
+			IssuerPermissions::<T>::set(rotation.kind, &rotation.new_issuer, true);
+			rotation.activated = true;
+			IssuerRotations::<T>::set(proposal_id, Some(rotation));
+			Self::deposit_event(Event::IssuerRotationActivated { proposal_id });
+			Ok(())
+		}
+
+		#[pallet::call_index(6)]
+		#[pallet::weight(T::WeightInfo::migrate_subject_issuers(subjects.len() as u32))]
+		pub fn migrate_subject_issuers(
+			origin: OriginFor<T>,
+			proposal_id: H256,
+			subjects: BoundedVec<H256, T::MaxIssuerMigrationBatch>,
+		) -> DispatchResult {
+			let _ = ensure_signed(origin)?;
+			let rotation = IssuerRotations::<T>::get(proposal_id).ok_or(Error::<T>::ProposalNotFound)?;
+			ensure!(rotation.activated, Error::<T>::IssuerRotationNotActive);
+			ensure!(!subjects.is_empty(), Error::<T>::EmptyMigrationBatch);
+			for subject in subjects.iter() {
+				let current = SubjectIssuers::<T>::get(rotation.kind, subject)
+					.or_else(|| LatestRecords::<T>::get(rotation.kind, subject).map(|record| record.issuer));
+				ensure!(current == Some(rotation.old_issuer.clone()), Error::<T>::SubjectIssuerMismatch);
+				SubjectIssuers::<T>::set(rotation.kind, subject, Some(rotation.new_issuer.clone()));
+			}
+			Self::deposit_event(Event::SubjectIssuersMigrated { proposal_id, count: subjects.len() as u32 });
+			Ok(())
+		}
+
+		#[pallet::call_index(7)]
+		#[pallet::weight(T::WeightInfo::set_issuer())]
+		pub fn cancel_issuer_rotation(origin: OriginFor<T>, proposal_id: H256) -> DispatchResult {
+			let who = ensure_signed(origin)?;
+			ensure!(T::GovernanceAccount::get() == Some(who), Error::<T>::UnauthorizedGovernance);
+			let rotation = IssuerRotations::<T>::get(proposal_id).ok_or(Error::<T>::ProposalNotFound)?;
+			ensure!(!rotation.activated, Error::<T>::IssuerRotationAlreadyActive);
+			IssuerRotations::<T>::remove(proposal_id);
+			Self::deposit_event(Event::IssuerRotationCancelled { proposal_id });
 			Ok(())
 		}
 

@@ -354,6 +354,24 @@ fn authority_transition_pays_old_set_then_rotates_to_new_set() {
 }
 
 #[test]
+fn expired_unreleased_obligation_is_accounted_without_minting() {
+	new_test_ext(true).execute_with(|| {
+		finalize(1, 42);
+		finalize(2, 42);
+		finalize(3, 42);
+		finalize(4, 42);
+		finalize(5, 42);
+		let validator = split_subsidy(block_subsidy(0)).1 as u64;
+		assert_eq!(ValidatorExpiredTotal::<Test>::get(), validator);
+		assert!(ValidatorObligations::<Test>::get(1).is_none());
+		assert_eq!(ValidatorPaid::<Test>::get(), 0);
+		assert_emission_invariant();
+		let _ = <crate::migration::MigrateToV1<Test> as frame_support::traits::OnRuntimeUpgrade>::on_runtime_upgrade();
+		assert_eq!(LegacyValidatorUnissuedTotal::<Test>::get(), validator);
+	});
+}
+
+#[test]
 fn disabled_rewards_do_not_require_a_digest_or_issue_anything() {
 	new_test_ext(false).execute_with(|| {
 		System::set_block_number(100);

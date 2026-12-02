@@ -63,6 +63,9 @@ impl pallet_freeland_records::Config for Test {
 	type RuntimeEvent = RuntimeEvent;
 	type MaxRecordsPerBlock = ConstU32<64>;
 	type GovernanceDelay = ConstU32<2>;
+	type IssuerChangeWindow = ConstU32<20>;
+	type MaxIssuerMigrationBatch = ConstU32<128>;
+	type GovernanceEpoch = pallet_mfc_governance::RuntimeGovernanceEpoch<Test>;
 	type GovernanceAccount = pallet_mfc_governance::RuntimeGovernanceAccount<Test>;
 	type WeightInfo = pallet_freeland_records::weights::SubstrateWeight<Test>;
 }

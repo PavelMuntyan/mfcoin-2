@@ -130,6 +130,8 @@ fn expired_proposal_cannot_execute() {
             MfcGovernance::execute(RuntimeOrigin::signed(governance()), proposal_id),
             Error::<Test>::ProposalExpired
         );
+        assert_ok!(MfcGovernance::prune_expired(RuntimeOrigin::signed(AccountId32::new([2; 32])), proposal_id));
+        assert!(Proposals::<Test>::get(proposal_id).is_none());
     });
 }
 
@@ -154,11 +156,22 @@ fn proposals_from_previous_governance_epoch_are_stale() {
 }
 
 #[test]
-fn empty_or_oversized_inputs_are_rejected() {
+fn invalid_authority_sets_are_rejected() {
     new_test_ext().execute_with(|| {
         assert_noop!(
             MfcGovernance::rotate_grandpa(RuntimeOrigin::signed(governance()), GovernanceAuthorities::default(), 5, None, 10),
             Error::<Test>::EmptyAuthorities
+        );
+        let authority: pallet_grandpa::AuthorityId = Ed25519Keyring::Alice.public().into();
+        let duplicate = GovernanceAuthorities::try_from(vec![(authority.clone(), 1), (authority.clone(), 1)]).unwrap();
+        assert_noop!(
+            MfcGovernance::rotate_grandpa(RuntimeOrigin::signed(governance()), duplicate, 5, None, 10),
+            Error::<Test>::DuplicateAuthority
+        );
+        let zero = GovernanceAuthorities::try_from(vec![(authority, 0)]).unwrap();
+        assert_noop!(
+            MfcGovernance::rotate_grandpa(RuntimeOrigin::signed(governance()), zero, 5, None, 10),
+            Error::<Test>::ZeroAuthorityWeight
         );
         assert!(GovernanceAuthorities::try_from(vec![(Ed25519Keyring::Alice.public().into(), 1); 33]).is_err());
         assert!(RuntimeCode::try_from(vec![0; 3_000_001]).is_err());
@@ -166,7 +179,7 @@ fn empty_or_oversized_inputs_are_rejected() {
 }
 
 #[test]
-fn execution_weight_accounts_for_runtime_code_size() {
+fn set_code_execution_uses_the_full_block_weight() {
     new_test_ext().execute_with(|| {
         let small: Proposal<AccountId32, u64> = Proposal::SetCode { code: code(vec![1]), execute_at: 10 };
         let large: Proposal<AccountId32, u64> = Proposal::SetCode { code: code(vec![0; 100_000]), execute_at: 10 };
@@ -174,10 +187,13 @@ fn execution_weight_accounts_for_runtime_code_size() {
         let large_id = large.id();
         Proposals::<Test>::insert(small_id, small);
         Proposals::<Test>::insert(large_id, large);
-        let small_weight = MfcGovernance::execute_weight(small_id);
-        let large_weight = MfcGovernance::execute_weight(large_id);
-        assert!(small_weight.ref_time() < large_weight.ref_time());
-        assert!(small_weight.proof_size() < large_weight.proof_size());
+        let max_block = <<Test as frame_system::Config>::BlockWeights as frame_support::traits::Get<frame_system::limits::BlockWeights>>::get().max_block;
+        assert_eq!(MfcGovernance::execute_weight(small_id), max_block);
+        assert_eq!(MfcGovernance::execute_weight(large_id), max_block);
+        let rotation: Proposal<AccountId32, u64> = Proposal::RotateGrandpa { next_authorities: authorities(), in_blocks: 5, forced: None, execute_at: 10 };
+        let rotation_id = rotation.id();
+        Proposals::<Test>::insert(rotation_id, rotation);
+        assert!(MfcGovernance::execute_weight(rotation_id).all_lt(max_block));
     });
 }
 
