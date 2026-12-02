@@ -11,7 +11,7 @@ This document records manual and automated project review, including AI-assisted
 | Active runtime 117 | `211630eb3aad4b6e986422a7ddc24cde44d9aa9e` |
 | Runtime 118/119 source | `d2fc04665e5140527b2128214c196c698a591d82` |
 | Runtime upgrade tooling | `8267a6415e9f09125ad679f0c6e0f13e059b8ad4` |
-| Wallet 0.7.14 | `8566a7a75349de6f11ac32b5ee5cb723b2fa1d73` |
+| Wallet 0.7.15 | `8566a7a75349de6f11ac32b5ee5cb723b2fa1d73` |
 | Website, Explorer, assistant and release content | `5d23205a44bd165dc0309c1a9c55426c245d49e7` |
 | On-chain runtime-119 proposal | `0xda7e8503622d306ffd41ced4eebf9db0ef4e5813c8733bf92af1ac3c1f93e38e` |
 
@@ -30,7 +30,7 @@ Main Net is live with runtime 117. Testnet 116 is live with runtime 118, while T
 
 ## Verification evidence
 
-- Wallet 0.7.14: 55 tests and TypeScript checking passed; Android build and lint passed.
+- Wallet 0.7.15: 56 tests and TypeScript checking passed; Android build and lint passed.
 - Website: 101 tests passed and one optional PostgreSQL migration test was skipped.
 - MFC20 SDK: TypeScript checking and clean package verification passed.
 - Runtime: the complete Rust workspace test suite passed. The runtime-119 CI run also passed.
@@ -43,7 +43,7 @@ Main Net is live with runtime 117. Testnet 116 is live with runtime 118, while T
 
 - Landing and assistant text no longer describes Main Net as an unlaunched candidate or Testnet 112 as current.
 - Burn guidance distinguishes zero-account transfers from supply-reducing `pallet_assets.burn` and runtime-119 `burnOwned`.
-- Roadmap and release content now identify Testnet 116, Wallet 0.7.14, 10-event Tokens Activity pages and the scheduled runtime-119 upgrade.
+- Roadmap and release content now identify Testnet 116, Wallet 0.7.15, 10-event Tokens Activity pages and the scheduled runtime-119 upgrade.
 - The asset-creation review race described above is fixed and covered by dedicated tests.
 
 ## Remaining gates and limitations
