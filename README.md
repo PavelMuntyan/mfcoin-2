@@ -190,7 +190,7 @@ Protect the generated `secret_ed25519` file. Then start PoW authoring with the l
              /ip4/213.207.149.6/tcp/30464/ws/p2p/12D3KooWQXjywsSggq4jHvZS7d3pARwB3iw9iWyg318rHjVVLtQL
 ```
 
-Existing miners need only replace `--bootnodes`; the chain spec, genesis, database and payout keys stay unchanged. Use a fresh database only if the node previously built a fork.
+Existing miners need only replace `--bootnodes`; the chain spec, genesis, database and payout keys stay unchanged. Use a fresh database only if the node previously built a fork. Mining RPC methods are disabled by default; add `--enable-pow-rpc` only on a trusted node that serves an external GPU miner over localhost or a private network.
 
 Replace the intentionally invalid placeholder with your own public address. `--validator` enables PoW authoring in this implementation; it does not make the node a GRANDPA authority. Only `Successfully mined block` denotes your own block, while `Imported` blocks arrived from peers. The 45% PoW share is deposited automatically after 10 canonical blocks and does not depend on the GRANDPA validator-reward relayer. Authored blocks and rewards are not guaranteed; verify them through Main Net Explorer.
 

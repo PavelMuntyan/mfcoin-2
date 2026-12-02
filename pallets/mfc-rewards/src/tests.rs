@@ -164,6 +164,27 @@ fn validator_release_pays_actual_signers_once() {
 }
 
 #[test]
+fn descendant_justification_releases_mature_ancestor_reward() {
+	new_test_ext(true).execute_with(|| {
+		finalize(1, 42);
+		assert_ok!(register(Ed25519Keyring::Alice, 42, 0));
+		assert_ok!(register(Ed25519Keyring::Bob, 43, 0));
+		finalize(2, 42);
+		finalize(3, 42);
+		finalize(4, 42);
+		let validator = split_subsidy(block_subsidy(0)).1 as u64;
+		assert_noop!(
+			release(1, justification(0, 7, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob])),
+			Error::<Test>::TargetMismatch
+		);
+		assert_ok!(release(1, justification(3, 7, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob])));
+		assert_eq!(ValidatorPaid::<Test>::get(), validator);
+		assert!(ValidatorReleases::<Test>::get(1).is_some());
+		assert_emission_invariant();
+	});
+}
+
+#[test]
 fn unregistered_signer_receives_credit_without_blocking_others() {
 	new_test_ext(true).execute_with(|| {
 		finalize(1, 42);

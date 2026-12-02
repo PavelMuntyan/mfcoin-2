@@ -42,8 +42,8 @@ where
 	pub client: Arc<C>,
 	/// Transaction pool instance.
 	pub pool: Arc<P>,
-	/// External PoW mining handle.
-	pub pow: PowRpc<L, R>,
+	/// External PoW mining handle when mining RPC is explicitly enabled.
+	pub pow: Option<PowRpc<L, R>>,
 }
 
 /// Read-only Freeland registry queries.
@@ -508,7 +508,9 @@ where
 	module.merge(TransactionPayment::new(client.clone()).into_rpc())?;
 	module.merge(FreelandRpc::new(client.clone()).into_rpc())?;
 	module.merge(MfcRewardsRpc::new(client).into_rpc())?;
-	module.merge(pow.into_rpc())?;
+	if let Some(pow) = pow {
+		module.merge(pow.into_rpc())?;
+	}
 
 	Ok(module)
 }

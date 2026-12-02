@@ -3,10 +3,11 @@ use jsonrpsee::{core::client::ClientT, http_client::HttpClientBuilder, rpc_param
 use serde::{Deserialize, Serialize};
 use sp_core::H256;
 use std::{path::{Path, PathBuf}, str::FromStr};
-use subxt::{dynamic::Value, OnlineClient, PolkadotConfig};
+use subxt::{config::DefaultExtrinsicParamsBuilder, dynamic::Value, OnlineClient, PolkadotConfig};
 use subxt_signer::{sr25519::{self, Keypair}, SecretUri};
 
 const MAX_PENDING: usize = 1200;
+const RELEASE_BATCH_SIZE: usize = 64;
 
 fn proof_counts(proof: &[u8]) -> Result<(u32, u32), Box<dyn std::error::Error>> {
 	let justification = sc_consensus_grandpa::GrandpaJustification::<
@@ -85,52 +86,82 @@ async fn reward(
 		.await?)
 }
 
-async fn submit_release(
+async fn submit_releases(
 	api: &OnlineClient<PolkadotConfig>,
 	http: &jsonrpsee::http_client::HttpClient,
 	signer: &Keypair,
-	target: u32,
-	proof: Vec<u8>,
+	pending: &[PendingProof],
 ) -> Result<(), Box<dyn std::error::Error>> {
-	let (signer_count, ancestry_count) = proof_counts(&proof)?;
-	let release = subxt::dynamic::tx(
-		"MfcRewards",
-		"release_validator_reward",
-		vec![
-			Value::u128(target.into()),
-			Value::from_bytes(proof),
-			Value::u128(signer_count.into()),
-			Value::u128(ancestry_count.into()),
-		],
-	);
-	let result = loop {
-		let result = async {
-			api.tx()
-				.sign_and_submit_then_watch_default(&release, signer)
-				.await?
-				.wait_for_finalized_success()
-				.await
-		}
-		.await;
-		match &result {
-			Err(error) if error.to_string().contains("Inability to pay some fees") => {
-				eprintln!("validator_relay_insufficient_fees=true target={target} retry_seconds=60");
-				tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+	let account_id = <Keypair as subxt::tx::Signer<PolkadotConfig>>::account_id(signer);
+	let mut nonce = api.tx().account_nonce(&account_id).await?;
+	let mut submitted = Vec::new();
+	let mut submission_error = None;
+	for pending in pending {
+		let (signer_count, ancestry_count) = proof_counts(&pending.proof)?;
+		let release = subxt::dynamic::tx(
+			"MfcRewards",
+			"release_validator_reward",
+			vec![
+				Value::u128(pending.target.into()),
+				Value::from_bytes(&pending.proof),
+				Value::u128(signer_count.into()),
+				Value::u128(ancestry_count.into()),
+			],
+		);
+		let params = DefaultExtrinsicParamsBuilder::default().nonce(nonce).build();
+		match api.tx().sign_and_submit_then_watch(&release, signer, params).await {
+			Ok(progress) => {
+				submitted.push((pending.target, progress));
+				nonce += 1;
 			},
-			_ => break result,
-		}
-	};
-	if let Err(error) = result {
-		let obligation = reward(http, target).await?;
-		if obligation.is_null() {
-			println!("validator_relay_expired_skipped=true target={target}");
-			return Ok(());
-		}
-		if obligation["released"].is_null() {
-			return Err(format!("Release failed for target {target}: {error}").into());
+			Err(error) => {
+				submission_error = Some((pending.target, error));
+				break;
+			},
 		}
 	}
-	println!("validator_relay_finalized=true target={target}");
+
+	let mut finalization_error = None;
+	for (target, progress) in submitted {
+		match progress.wait_for_finalized_success().await {
+			Ok(_) => println!("validator_relay_finalized=true target={target}"),
+			Err(error) => {
+				let obligation = reward(http, target).await?;
+				if obligation.is_null() {
+					println!("validator_relay_expired_skipped=true target={target}");
+				} else if obligation["released"].is_null() {
+					finalization_error = Some((target, error));
+					break;
+				} else {
+					println!("validator_relay_finalized=true target={target}");
+				}
+			},
+		}
+	}
+	if let Some((target, error)) = submission_error {
+		if error.to_string().contains("Inability to pay some fees") {
+			eprintln!("validator_relay_insufficient_fees=true target={target}");
+		}
+		return Err(format!("Release submission failed for target {target}: {error}").into());
+	}
+	if let Some((target, error)) = finalization_error {
+		return Err(format!("Release failed for target {target}: {error}").into());
+	}
+	Ok(())
+}
+
+async fn flush_pending(
+	api: &OnlineClient<PolkadotConfig>,
+	http: &jsonrpsee::http_client::HttpClient,
+	signer: &Keypair,
+	queue_path: &Path,
+	queue: &mut Queue,
+) -> Result<(), Box<dyn std::error::Error>> {
+	let pending = std::mem::take(&mut queue.pending);
+	for chunk in pending.chunks(RELEASE_BATCH_SIZE) {
+		submit_releases(api, http, signer, chunk).await?;
+	}
+	save_queue(queue_path, queue)?;
 	Ok(())
 }
 
@@ -179,18 +210,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	if batch_interval > 1 && queue.next_batch_at == 0 {
 		queue.next_batch_at = queue.next_target.max(start);
 	}
+	let mut last_lag_report = std::time::Instant::now() - std::time::Duration::from_secs(60);
 
 	loop {
-		for index in 0..queue.pending.len() {
-			let pending = &queue.pending[index];
-			if reward(&http, pending.target).await?.is_null() {
+		let pending = std::mem::take(&mut queue.pending);
+		for pending in pending {
+			let obligation = reward(&http, pending.target).await?;
+			if obligation.is_null() {
 				println!("validator_relay_expired_skipped=true target={}", pending.target);
-				continue;
+			} else if obligation["released"].is_null() {
+				queue.pending.push(pending);
 			}
-			submit_release(&api, &http, &signer, pending.target, pending.proof.clone()).await?;
 		}
-		queue.pending.clear();
 		save_queue(&queue_path, &queue)?;
+		flush_pending(&api, &http, &signer, &queue_path, &mut queue).await?;
 
 		let finalized_hash = http.request::<H256, _>("chain_getFinalizedHead", rpc_params![]).await?;
 		let header = http
@@ -200,6 +233,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 			header["number"].as_str().ok_or("Missing finalized number")?.trim_start_matches("0x"),
 			16,
 		)?;
+		if last_lag_report.elapsed() >= std::time::Duration::from_secs(60) {
+			println!(
+				"validator_relay_lag={} finalized={} next_target={}",
+				finalized.saturating_sub(queue.next_target),
+				finalized,
+				queue.next_target
+			);
+			last_lag_report = std::time::Instant::now();
+		}
 		let current_mature = end.map_or_else(
 			|| finalized.saturating_sub(10),
 			|target| target.min(finalized.saturating_sub(10)),
@@ -235,13 +277,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 			if queue.pending.len() >= MAX_PENDING {
 				return Err("Reward relayer queue is full".into());
 			}
-			queue.pending.push(PendingProof { target, proof: proof.clone() });
-			save_queue(&queue_path, &queue)?;
-			submit_release(&api, &http, &signer, target, proof).await?;
-			queue.pending.retain(|pending| pending.target != target);
+			queue.pending.push(PendingProof { target, proof });
 			queue.next_target += 1;
 			save_queue(&queue_path, &queue)?;
+			if queue.pending.len() >= RELEASE_BATCH_SIZE {
+				flush_pending(&api, &http, &signer, &queue_path, &mut queue).await?;
+			}
 		}
+		flush_pending(&api, &http, &signer, &queue_path, &mut queue).await?;
 		if batch_interval > 1 && batch_due {
 			queue.next_batch_at = queue.next_target.saturating_add(batch_interval - 1);
 			save_queue(&queue_path, &queue)?;

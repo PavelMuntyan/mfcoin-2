@@ -370,7 +370,7 @@ pub mod pallet {
 				Error::<T>::EvidenceWeightMismatch
 			);
 			ensure!(
-				justification.commit.target_number == target,
+				justification.commit.target_number >= target,
 				Error::<T>::TargetMismatch
 			);
 			ensure!(
@@ -380,7 +380,7 @@ pub mod pallet {
 				Error::<T>::EvidenceTooLarge
 			);
 			ensure!(
-				frame_system::Pallet::<T>::block_hash(target)
+				frame_system::Pallet::<T>::block_hash(justification.commit.target_number)
 					== justification.commit.target_hash,
 				Error::<T>::NonCanonicalTarget
 			);

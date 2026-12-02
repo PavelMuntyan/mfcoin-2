@@ -160,12 +160,22 @@ impl PowAlgorithm<Block> for Sha256Algorithm {
         &self,
         _parent: &BlockId<Block>,
         pre_hash: &BlockHash,
-        _pre_digest: Option<&[u8]>,
+        pre_digest: Option<&[u8]>,
         seal: &Vec<u8>,
         difficulty: Self::Difficulty,
     ) -> Result<bool, Error<Block>> {
-        let mut payload = pre_hash.as_bytes().to_vec();
-        payload.extend_from_slice(seal);
+        if seal.len() != 8 {
+            return Ok(false);
+        }
+        let Some(digest) = pre_digest else {
+            return Ok(false);
+        };
+        if digest.len() != 33 || digest[0] != pallet_mfc_rewards::PAYOUT_VERSION {
+            return Ok(false);
+        }
+        let mut payload = [0u8; 40];
+        payload[..32].copy_from_slice(pre_hash.as_bytes());
+        payload[32..].copy_from_slice(seal);
         let hash = sp_crypto_hashing::sha2_256(&payload);
         Ok(U256::from_big_endian(&hash) <= work_to_target(difficulty))
     }
@@ -182,20 +192,28 @@ fn retarget(current: U256, elapsed: u64, window: u32) -> U256 {
     next.max(minimum).min(maximum)
 }
 
-pub fn find_seal_with_stride(pre_hash: &BlockHash, difficulty: U256, start: u64, stride: u64) -> Vec<u8> {
+pub fn find_seal_with_stride(
+    pre_hash: &BlockHash,
+    difficulty: U256,
+    nonce: &mut u64,
+    stride: u64,
+) -> Option<Vec<u8>> {
+    const BATCH_SIZE: usize = 65_536;
+
     let target = work_to_target(difficulty);
-    let mut nonce = start;
     let stride = stride.max(1);
-    loop {
-        let seal = nonce.to_le_bytes().to_vec();
-        let mut payload = pre_hash.as_bytes().to_vec();
-        payload.extend_from_slice(&seal);
+    let mut payload = [0u8; 40];
+    payload[..32].copy_from_slice(pre_hash.as_bytes());
+    for _ in 0..BATCH_SIZE {
+        let seal = nonce.to_le_bytes();
+        *nonce = nonce.wrapping_add(stride);
+        payload[32..].copy_from_slice(&seal);
         let hash = sp_crypto_hashing::sha2_256(&payload);
         if U256::from_big_endian(&hash) <= target {
-            return seal;
+            return Some(seal.to_vec());
         }
-        nonce = nonce.wrapping_add(stride);
     }
+    None
 }
 
 pub struct PowRpc<L, R>
@@ -281,13 +299,25 @@ where
 mod tests {
     use super::*;
 
+    fn payout_digest() -> [u8; 33] {
+        [0; 33]
+    }
+
+    fn find_seal(pre_hash: &BlockHash, difficulty: U256, nonce: &mut u64, stride: u64) -> Vec<u8> {
+        loop {
+            if let Some(seal) = find_seal_with_stride(pre_hash, difficulty, nonce, stride) {
+                return seal;
+            }
+        }
+    }
+
     #[test]
     fn accepts_seal_when_target_is_maximum() {
         let algorithm = Sha256Algorithm { target: U256::MAX, ..Default::default() };
         let parent = BlockId::Hash(Default::default());
         let pre_hash = Default::default();
         assert!(algorithm
-            .verify(&parent, &pre_hash, None, &vec![0], target_to_work(U256::MAX))
+            .verify(&parent, &pre_hash, Some(&payout_digest()), &vec![0; 8], target_to_work(U256::MAX))
             .unwrap());
     }
 
@@ -297,19 +327,31 @@ mod tests {
         let parent = BlockId::Hash(Default::default());
         let pre_hash = Default::default();
         assert!(!algorithm
-            .verify(&parent, &pre_hash, None, &vec![0], U256::from(0))
+            .verify(&parent, &pre_hash, Some(&payout_digest()), &vec![0; 8], U256::from(0))
             .unwrap());
+    }
+
+    #[test]
+    fn rejects_malformed_seals_and_payout_digests() {
+        let algorithm = Sha256Algorithm { target: U256::MAX, ..Default::default() };
+        let parent = BlockId::Hash(Default::default());
+        let pre_hash = Default::default();
+        let difficulty = target_to_work(U256::MAX);
+        assert!(!algorithm.verify(&parent, &pre_hash, Some(&payout_digest()), &vec![0; 7], difficulty).unwrap());
+        assert!(!algorithm.verify(&parent, &pre_hash, None, &vec![0; 8], difficulty).unwrap());
+        assert!(!algorithm.verify(&parent, &pre_hash, Some(&[0; 32]), &vec![0; 8], difficulty).unwrap());
+        assert!(!algorithm.verify(&parent, &pre_hash, Some(&[1; 33]), &vec![0; 8], difficulty).unwrap());
     }
 
     #[test]
     fn finds_valid_seal() {
         let pre_hash = Default::default();
         let difficulty = target_to_work(U256::MAX / 25_000);
-        let seal = find_seal_with_stride(&pre_hash, difficulty, 0, 1);
+        let seal = find_seal(&pre_hash, difficulty, &mut 0, 1);
         let algorithm = Sha256Algorithm::default();
         let parent = BlockId::Hash(Default::default());
         assert!(algorithm
-            .verify(&parent, &pre_hash, None, &seal, difficulty)
+            .verify(&parent, &pre_hash, Some(&payout_digest()), &seal, difficulty)
             .unwrap());
     }
 
@@ -386,10 +428,17 @@ mod tests {
     #[test]
     fn mining_strides_do_not_start_with_duplicate_nonces() {
         let difficulty = target_to_work(U256::MAX / 25_000);
-        let even = find_seal_with_stride(&Default::default(), difficulty, 0, 2);
-        let odd = find_seal_with_stride(&Default::default(), difficulty, 1, 2);
+        let even = find_seal(&Default::default(), difficulty, &mut 0, 2);
+        let odd = find_seal(&Default::default(), difficulty, &mut 1, 2);
         assert_ne!(even, odd);
         assert_eq!(even.len(), 8);
         assert_eq!(odd.len(), 8);
+    }
+
+    #[test]
+    fn mining_batches_resume_after_the_last_scanned_nonce() {
+        let mut nonce = 7;
+        assert_eq!(find_seal_with_stride(&Default::default(), U256::zero(), &mut nonce, 3), None);
+        assert_eq!(nonce, 7 + 65_536 * 3);
     }
 }

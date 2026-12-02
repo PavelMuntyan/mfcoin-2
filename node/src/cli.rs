@@ -30,6 +30,10 @@ pub struct Cli {
 	#[arg(long, default_value_t = 1)]
 	pub pow_mining_threads: usize,
 
+	/// Expose mining work and seal submission RPC methods on a trusted mining node.
+	#[arg(long)]
+	pub enable_pow_rpc: bool,
+
 	/// Override the number of 64 KiB pages allocated to the runtime.
 	#[arg(long)]
 	pub runtime_heap_pages: Option<u64>,

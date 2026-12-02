@@ -75,7 +75,7 @@ for index in "$START" "$((START + 1))"; do
   args=(
     --validator --chain "$ROOT/chain-spec-raw.json" --base-path "$base"
     --rpc-port "$((9979 + index))" --port "$((30459 + index))"
-    --rpc-methods safe --no-mdns --no-prometheus --pow-payout-account "$payout"
+    --rpc-methods safe --no-mdns --no-prometheus --enable-pow-rpc --pow-payout-account "$payout"
   )
   if [[ -n "$BOOTNODE" ]]; then
     args+=(--bootnodes "$BOOTNODE")

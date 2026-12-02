@@ -141,6 +141,7 @@ pub fn new_full<
 	disable_pow_mining: bool,
 	pow_payout_account: Option<solochain_template_runtime::AccountId>,
 	pow_mining_threads: usize,
+	enable_pow_rpc: bool,
 ) -> Result<TaskManager, ServiceError> {
 	let sc_service::PartialComponents {
 		client,
@@ -230,7 +231,7 @@ pub fn new_full<
 			let deps = crate::rpc::FullDeps {
 				client: client.clone(),
 				pool: pool.clone(),
-				pow: crate::pow::PowRpc::new(pow_worker.clone(), client.clone()),
+				pow: enable_pow_rpc.then(|| crate::pow::PowRpc::new(pow_worker.clone(), client.clone())),
 			};
 			crate::rpc::create_full(deps).map_err(Into::into)
 		})
@@ -317,6 +318,7 @@ pub fn new_full<
 			mining_handles.push(std::thread::spawn(move || {
 				futures::executor::block_on(async move {
 					let mut version = worker.version();
+					let mut nonce = thread_index as u64;
 					loop {
 						if mining_stop.load(Ordering::Relaxed) {
 							break;
@@ -324,20 +326,24 @@ pub fn new_full<
 						let current_version = worker.version();
 						if current_version != version {
 							version = current_version;
+							nonce = thread_index as u64;
 							continue;
 						}
 						if let Some(metadata) = worker.metadata() {
 							let seal = crate::pow::find_seal_with_stride(
 								&metadata.pre_hash,
 								metadata.difficulty,
-								thread_index as u64,
+								&mut nonce,
 								pow_mining_threads as u64,
 							);
 							if worker.version() != version {
 								version = worker.version();
+								nonce = thread_index as u64;
 								continue;
 							}
-							worker.submit(seal).await;
+							if let Some(seal) = seal {
+								worker.submit(seal).await;
+							}
 						} else {
 							futures_timer::Delay::new(Duration::from_millis(100)).await;
 						}
