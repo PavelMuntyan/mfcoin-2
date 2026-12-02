@@ -186,8 +186,8 @@ Protect the generated `secret_ed25519` file. Then start PoW authoring with the l
   --no-mdns \
   --no-prometheus \
   --pow-payout-account mfcx1YOUR_MAINNET_ADDRESS \
-  --bootnodes /ip4/213.207.149.6/tcp/30464/ws/p2p/12D3KooWQXjywsSggq4jHvZS7d3pARwB3iw9iWyg318rHjVVLtQL \
-             /ip4/65.108.230.60/tcp/30464/ws/p2p/12D3KooWQJn3KvvgRtXC3VXAfqkdDru2MrXyD732DDc4DrmTugMP
+  --bootnodes /ip4/132.243.165.2/tcp/30464/ws/p2p/12D3KooWNo4VnGRSA8NPX9j2NGg7mRktHD9Ha5BCck9zWJYUJaae \
+             /ip4/213.207.149.6/tcp/30464/ws/p2p/12D3KooWQXjywsSggq4jHvZS7d3pARwB3iw9iWyg318rHjVVLtQL
 ```
 
 Existing miners need only replace `--bootnodes`; the chain spec, genesis, database and payout keys stay unchanged. Use a fresh database only if the node previously built a fork.
