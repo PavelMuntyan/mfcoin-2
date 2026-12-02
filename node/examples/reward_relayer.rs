@@ -24,6 +24,8 @@ struct Queue {
 	pending: Vec<PendingProof>,
 	#[serde(default)]
 	bootstrap_complete: bool,
+	#[serde(default)]
+	next_batch_at: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -158,6 +160,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		.ok()
 		.map(|value| value.parse::<u32>())
 		.transpose()?;
+	let batch_interval = std::env::var("MFC_RELAYER_BATCH_INTERVAL")
+		.ok()
+		.map(|value| value.parse::<u32>())
+		.transpose()?
+		.unwrap_or(1);
+	if batch_interval == 0 {
+		return Err("MFC_RELAYER_BATCH_INTERVAL must be positive".into());
+	}
 	let once = std::env::var("MFC_RELAYER_ONCE").unwrap_or_default() == "1";
 	let mut once_mature = None;
 	let api = OnlineClient::<PolkadotConfig>::from_insecure_url(&url).await?;
@@ -165,6 +175,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	let mut queue = load_queue(&queue_path)?;
 	if queue.next_target == 0 {
 		queue.next_target = start;
+	}
+	if batch_interval > 1 && queue.next_batch_at == 0 {
+		queue.next_batch_at = queue.next_target.max(start);
 	}
 
 	loop {
@@ -192,7 +205,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 			|target| target.min(finalized.saturating_sub(10)),
 		);
 		let mature = if once { *once_mature.get_or_insert(current_mature) } else { current_mature };
-		while queue.next_target <= mature {
+		let batch_due = batch_interval == 1 || mature >= queue.next_batch_at;
+		while queue.next_target <= mature && batch_due {
 			let target = queue.next_target;
 			let obligation = reward(&http, target).await?;
 			if obligation.is_null() || !obligation["released"].is_null() {
@@ -227,6 +241,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 			queue.pending.retain(|pending| pending.target != target);
 			queue.next_target += 1;
 			save_queue(&queue_path, &queue)?;
+		}
+		if batch_interval > 1 && batch_due {
+			queue.next_batch_at = queue.next_target.saturating_add(batch_interval - 1);
+			save_queue(&queue_path, &queue)?;
+			println!("validator_relay_batch_scheduled=true next_batch_at={}", queue.next_batch_at);
 		}
 		if once {
 			return Ok(());

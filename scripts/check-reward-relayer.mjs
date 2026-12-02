@@ -96,6 +96,19 @@ try {
   assert.doesNotMatch(second, /Release failed/);
   queue = JSON.parse(await fs.readFile(queuePath, "utf8"));
   assert.equal(queue.pending.length, 0);
+
+  const batchQueuePath = path.join(root, "batch-queue.json");
+  const batchEnv = { ...relayerEnv, MFC_RELAYER_START_TARGET: "13", MFC_RELAYER_END_TARGET: "14", MFC_RELAYER_QUEUE: batchQueuePath, MFC_RELAYER_BATCH_INTERVAL: "1000" };
+  const batch = run(relayer, batchEnv);
+  assert.match(batch, /validator_relay_batch_scheduled=true/);
+  const batchQueue = JSON.parse(await fs.readFile(batchQueuePath, "utf8"));
+  assert.equal(batchQueue.next_batch_at, batchQueue.next_target + 999);
+  const waiting = run(relayer, batchEnv);
+  assert.doesNotMatch(waiting, /validator_relay_finalized/);
+  const waitingQueue = JSON.parse(await fs.readFile(batchQueuePath, "utf8"));
+  assert.equal(waitingQueue.next_target, batchQueue.next_target);
+  assert.equal(waitingQueue.next_batch_at, batchQueue.next_batch_at);
+
   const totals = await rpc("mfc_rewardTotals", [null]);
   assert.ok(BigInt(totals.validatorPaid) > 0n);
   console.log(first.trim());
