@@ -107,7 +107,9 @@ function runExample(binary, environment = {}) {
     timeout: 180_000,
     maxBuffer: 16 * 1024 * 1024
   });
-  if (result.status !== 0) throw new Error(`Example failed: ${result.stdout}\n${result.stderr}`);
+  if (result.status !== 0) {
+    throw new Error(`Example failed: status=${result.status} signal=${result.signal} error=${result.error?.message}\n${result.stdout}\n${result.stderr}`);
+  }
   return result.stdout;
 }
 

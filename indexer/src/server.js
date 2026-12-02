@@ -84,7 +84,8 @@ export function createApiServer(sql, rpc, indexer) {
 
       json(response, 404, { error: "not_found" });
     } catch (error) {
-      json(response, 500, { error: "internal_error", message: error.message });
+      console.error("Freeland API request failed", error);
+      json(response, 500, { error: "internal_error" });
     }
   });
 }

@@ -144,3 +144,41 @@ test("sync preserves history across reorg and reports finality delay", async () 
   assert.throws(() => assertFinalityHealthy(6, 1, 2), error => error.code === "finality_delayed");
   await sql.end();
 });
+
+
+test("finality rolls back a stale fork instead of finalizing its records", async () => {
+  const sql = postgres(databaseUrl, { max: 4 });
+  const genesis = block("0x00", "0x00", 0);
+  const a1 = block("0xa1", genesis.hash, 1);
+  const a2 = block("0xa2", a1.hash, 2, [record()]);
+  const a3 = block("0xa3", a2.hash, 3);
+  const b2 = block("0xb2", a1.hash, 2);
+  const b3 = block("0xb3", b2.hash, 3);
+  const b4 = block("0xb4", b3.hash, 4);
+  const chain = new MockChain([genesis, a1, a2, a3], a3.hash, a1.hash);
+  const indexer = new FreelandIndexer(sql, chain.rpc);
+  await indexer.init();
+  await sql`TRUNCATE freeland_records, freeland_block_info, indexer_state RESTART IDENTITY CASCADE`;
+  await indexer.init();
+  await indexer.sync();
+  const beforeReorg = await sql`SELECT block_hash, status FROM freeland_block_info WHERE block_number = 2`;
+  assert.deepEqual(beforeReorg.map(row => [row.block_hash, row.status]), [[a2.hash, "included"]]);
+
+  chain.blocks.set(b2.hash, b2);
+  chain.blocks.set(b3.hash, b3);
+  chain.blocks.set(b4.hash, b4);
+  chain.canonical.set(2, b2.hash);
+  chain.canonical.set(3, b3.hash);
+  chain.canonical.set(4, b4.hash);
+  chain.bestHash = b4.hash;
+  chain.finalizedHash = b2.hash;
+  await indexer.updateFinality();
+
+  const at2 = await sql`SELECT block_hash, status FROM freeland_block_info WHERE block_number = 2 ORDER BY block_hash`;
+  const staleRecord = await sql`SELECT status FROM freeland_records WHERE block_hash = ${a2.hash}`;
+  assert.deepEqual(at2.map(row => [row.block_hash, row.status]), [[a2.hash, "orphaned"], [b2.hash, "finalized"]].sort());
+  assert.equal(staleRecord[0].status, "orphaned");
+  const state = await indexer.state();
+  assert.equal(state.finalized_hash, b2.hash);
+  await sql.end();
+});

@@ -176,6 +176,25 @@ export class FreelandIndexer {
     const hash = await this.rpc("chain_getFinalizedHead");
     const header = await this.rpc("chain_getHeader", [hash]);
     const number = blockNumber(header);
+    const canonicalAt = async () => (await this.sql`
+      SELECT block_hash FROM freeland_block_info
+      WHERE block_number = ${number} AND status != 'orphaned'
+      LIMIT 1
+    `)[0]?.block_hash;
+
+    let state = await this.state();
+    if (state.best_number >= number && (await canonicalAt()) !== hash) {
+      await this.rollback(hash, number);
+      state = await this.state();
+    }
+    while (state.best_number < number) {
+      await this.syncNext();
+      state = await this.state();
+    }
+    if ((await canonicalAt()) !== hash) {
+      throw new Error(`Refusing to finalize unindexed or non-canonical block ${number} ${hash}`);
+    }
+
     await this.sql.begin(async sql => {
       await sql`
         UPDATE freeland_records SET status = 'finalized'
