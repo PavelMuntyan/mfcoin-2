@@ -5,15 +5,15 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 const root = path.resolve(".devnet/reward-relayer-v1");
-const binary = path.resolve("target/release/solochain-template-node");
+const binary = path.resolve(process.env.MFC_TEST_NODE_BINARY || "target/release/solochain-template-node");
 const relayer = path.resolve("target/release/examples/reward_relayer");
 const example = path.resolve("target/release/examples/validator_rewards");
 const registerPayout = path.resolve("target/release/examples/register_validator_payout");
 const queuePath = path.join(root, "queue.json");
 const children = [];
 
-async function rpc(method, params = []) {
-  const response = await fetch("http://127.0.0.1:9958", {
+async function rpc(method, params = [], port = 9958) {
+  const response = await fetch(`http://127.0.0.1:${port}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
@@ -39,13 +39,17 @@ async function waitFor(description, check, timeout = 90_000) {
   throw new Error(`Timed out: ${description}${lastError ? ` (${lastError.message})` : ""}`);
 }
 
-async function stopAll() {
-  await Promise.all(children.map(child => new Promise(resolve => {
-    if (child.exitCode !== null) return resolve();
+async function stopChild(child) {
+  if (child.exitCode !== null) return;
+  await new Promise(resolve => {
     child.once("exit", resolve);
     child.kill("SIGINT");
     setTimeout(() => child.kill("SIGKILL"), 20_000).unref();
-  })));
+  });
+}
+
+async function stopAll() {
+  await Promise.all(children.map(stopChild));
 }
 
 function run(binary, env) {
@@ -81,7 +85,11 @@ try {
     MFC_RELAYER_START_TARGET: "11",
     MFC_RELAYER_QUEUE: queuePath
   };
-  const first = run(relayer, relayerEnv);
+  const first = run(relayer, {
+    ...relayerEnv,
+    DEVNET_WS_URL: "ws://127.0.0.1:1",
+    MFC_RELAYER_FALLBACK_WS_URLS: "ws://127.0.0.1:9958"
+  });
   assert.match(first, /validator_relay_finalized=true target=11/);
   let queue = JSON.parse(await fs.readFile(queuePath, "utf8"));
   assert.equal(queue.nextTarget ?? queue.next_target, 12);
@@ -111,9 +119,48 @@ try {
 
   const totals = await rpc("mfc_rewardTotals", [null]);
   assert.ok(BigInt(totals.validatorPaid) > 0n);
+
+  const secondaryRoot = path.join(root, "secondary");
+  await fs.mkdir(secondaryRoot, { recursive: true });
+  const secondaryLog = createWriteStream(path.join(root, "secondary.log"));
+  const secondary = spawn(binary, ["--dev", "--base-path", secondaryRoot, "--rpc-port", "9959", "--port", "30442", "--no-mdns", "--no-prometheus"], {
+    env: { ...process.env, MFCOIN_GRANDPA_JUSTIFICATION_PERIOD: "1" },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  secondary.stdout.pipe(secondaryLog);
+  secondary.stderr.pipe(secondaryLog);
+  children.push(secondary);
+  const genesis = await rpc("chain_getBlockHash", [0]);
+  await waitFor("secondary RPC with the same genesis", async () => await rpc("chain_getBlockHash", [0], 9959) === genesis);
+
+  const failover = spawn(relayer, [], {
+    env: {
+      ...process.env,
+      DEVNET_WS_URL: "ws://127.0.0.1:9958",
+      MFC_RELAYER_FALLBACK_WS_URLS: "ws://127.0.0.1:9959",
+      MFC_RELAYER_START_TARGET: "4000000000",
+      MFC_RELAYER_QUEUE: path.join(root, "failover-queue.json")
+    },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+  let failoverOutput = "";
+  failover.stdout.on("data", chunk => { failoverOutput += chunk; });
+  failover.stderr.on("data", chunk => { failoverOutput += chunk; });
+  try {
+    await waitFor("primary RPC connection", () => failoverOutput.includes("validator_relay_rpc_connected=true endpoint=ws://127.0.0.1:9958"), 20_000);
+    await stopChild(child);
+    await waitFor("fallback RPC connection after primary shutdown", () => failoverOutput.includes("validator_relay_rpc_connected=true endpoint=ws://127.0.0.1:9959"), 20_000);
+    assert.equal(failover.exitCode, null, failoverOutput);
+  } finally {
+    await stopChild(failover);
+  }
+  const failoverQueue = JSON.parse(await fs.readFile(path.join(root, "failover-queue.json"), "utf8"));
+  assert.equal(failoverQueue.next_target, 4_000_000_000);
+  assert.equal(failoverQueue.pending.length, 0);
+
   console.log(first.trim());
   console.log(claim.trim());
-  console.log(JSON.stringify({ durableRelayerQueue: true, restartSafe: true, totals }, null, 2));
+  console.log(JSON.stringify({ durableRelayerQueue: true, restartSafe: true, liveFailover: true, totals }, null, 2));
 } catch (error) {
   console.error(error);
   console.error(`Node logs: ${root}`);

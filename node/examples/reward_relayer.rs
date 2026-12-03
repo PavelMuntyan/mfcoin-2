@@ -2,297 +2,418 @@ use codec::DecodeAll;
 use jsonrpsee::{core::client::ClientT, http_client::HttpClientBuilder, rpc_params};
 use serde::{Deserialize, Serialize};
 use sp_core::H256;
-use std::{path::{Path, PathBuf}, str::FromStr};
+use std::{
+    path::{Path, PathBuf},
+    str::FromStr,
+};
 use subxt::{config::DefaultExtrinsicParamsBuilder, dynamic::Value, OnlineClient, PolkadotConfig};
-use subxt_signer::{sr25519::{self, Keypair}, SecretUri};
+use subxt_signer::{
+    sr25519::{self, Keypair},
+    SecretUri,
+};
 
 const MAX_PENDING: usize = 1200;
 const RELEASE_BATCH_SIZE: usize = 64;
 
 fn proof_counts(proof: &[u8]) -> Result<(u32, u32), Box<dyn std::error::Error>> {
-	let justification = sc_consensus_grandpa::GrandpaJustification::<
-		solochain_template_runtime::opaque::Block,
-	>::decode_all(&mut &proof[..])?;
-	Ok((
-		justification.justification.commit.precommits.len() as u32,
-		justification.justification.votes_ancestries.len() as u32,
-	))
+    let justification = sc_consensus_grandpa::GrandpaJustification::<
+        solochain_template_runtime::opaque::Block,
+    >::decode_all(&mut &proof[..])?;
+    Ok((
+        justification.justification.commit.precommits.len() as u32,
+        justification.justification.votes_ancestries.len() as u32,
+    ))
 }
 
 #[derive(Default, Serialize, Deserialize)]
 struct Queue {
-	next_target: u32,
-	pending: Vec<PendingProof>,
-	#[serde(default)]
-	bootstrap_complete: bool,
-	#[serde(default)]
-	next_batch_at: u32,
+    next_target: u32,
+    pending: Vec<PendingProof>,
+    #[serde(default)]
+    bootstrap_complete: bool,
+    #[serde(default)]
+    next_batch_at: u32,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct PendingProof {
-	target: u32,
-	proof: Vec<u8>,
+    target: u32,
+    proof: Vec<u8>,
 }
 
 fn justification_bytes(block: &serde_json::Value) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-	let entries = block["justifications"].as_array().ok_or("Missing justifications")?;
-	for entry in entries {
-		let is_grandpa = entry[0]
-			.as_array()
-			.map(|id| id.iter().map(|byte| byte.as_u64().unwrap_or_default()).collect::<Vec<_>>() == vec![70, 82, 78, 75])
-			.unwrap_or(false);
-		if is_grandpa {
-			if let Some(bytes) = entry[1].as_array() {
-				return bytes
-					.iter()
-					.map(|byte| {
-						byte
-							.as_u64()
-							.and_then(|value| u8::try_from(value).ok())
-							.ok_or_else(|| "Invalid FRNK byte".into())
-					})
-					.collect();
-			}
-			return Ok(sp_core::bytes::from_hex(entry[1].as_str().ok_or("Missing FRNK proof")?)?);
-		}
-	}
-	Err("No FRNK justification in target block".into())
+    let entries = block["justifications"]
+        .as_array()
+        .ok_or("Missing justifications")?;
+    for entry in entries {
+        let is_grandpa = entry[0]
+            .as_array()
+            .map(|id| {
+                id.iter()
+                    .map(|byte| byte.as_u64().unwrap_or_default())
+                    .collect::<Vec<_>>()
+                    == vec![70, 82, 78, 75]
+            })
+            .unwrap_or(false);
+        if is_grandpa {
+            if let Some(bytes) = entry[1].as_array() {
+                return bytes
+                    .iter()
+                    .map(|byte| {
+                        byte.as_u64()
+                            .and_then(|value| u8::try_from(value).ok())
+                            .ok_or_else(|| "Invalid FRNK byte".into())
+                    })
+                    .collect();
+            }
+            return Ok(sp_core::bytes::from_hex(
+                entry[1].as_str().ok_or("Missing FRNK proof")?,
+            )?);
+        }
+    }
+    Err("No FRNK justification in target block".into())
 }
 
 fn load_queue(path: &Path) -> Result<Queue, Box<dyn std::error::Error>> {
-	if !path.exists() {
-		return Ok(Queue::default());
-	}
-	Ok(serde_json::from_slice(&std::fs::read(path)?)?)
+    if !path.exists() {
+        return Ok(Queue::default());
+    }
+    Ok(serde_json::from_slice(&std::fs::read(path)?)?)
 }
 
 fn save_queue(path: &Path, queue: &Queue) -> Result<(), Box<dyn std::error::Error>> {
-	if let Some(parent) = path.parent() {
-		std::fs::create_dir_all(parent)?;
-	}
-	let temporary = path.with_extension("tmp");
-	std::fs::write(&temporary, serde_json::to_vec(queue)?)?;
-	std::fs::rename(temporary, path)?;
-	Ok(())
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let temporary = path.with_extension("tmp");
+    std::fs::write(&temporary, serde_json::to_vec(queue)?)?;
+    std::fs::rename(temporary, path)?;
+    Ok(())
 }
 
 async fn reward(
-	http: &jsonrpsee::http_client::HttpClient,
-	target: u32,
+    http: &jsonrpsee::http_client::HttpClient,
+    target: u32,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
-	Ok(http
-		.request("mfc_validatorReward", rpc_params![target, Option::<H256>::None])
-		.await?)
+    Ok(http
+        .request(
+            "mfc_validatorReward",
+            rpc_params![target, Option::<H256>::None],
+        )
+        .await?)
 }
 
 async fn submit_releases(
-	api: &OnlineClient<PolkadotConfig>,
-	http: &jsonrpsee::http_client::HttpClient,
-	signer: &Keypair,
-	pending: &[PendingProof],
+    api: &OnlineClient<PolkadotConfig>,
+    http: &jsonrpsee::http_client::HttpClient,
+    signer: &Keypair,
+    pending: &[PendingProof],
 ) -> Result<(), Box<dyn std::error::Error>> {
-	let account_id = <Keypair as subxt::tx::Signer<PolkadotConfig>>::account_id(signer);
-	let mut nonce = api.tx().await?.account_nonce(&account_id).await?;
-	let mut submitted = Vec::new();
-	let mut submission_error = None;
-	for pending in pending {
-		let (signer_count, ancestry_count) = proof_counts(&pending.proof)?;
-		let release = subxt::dynamic::tx(
-			"MfcRewards",
-			"release_validator_reward",
-			vec![
-				Value::u128(pending.target.into()),
-				Value::from_bytes(&pending.proof),
-				Value::u128(signer_count.into()),
-				Value::u128(ancestry_count.into()),
-			],
-		);
-		let params = DefaultExtrinsicParamsBuilder::default().nonce(nonce).build();
-		match api.tx().await?.sign_and_submit_then_watch(&release, signer, params).await {
-			Ok(progress) => {
-				submitted.push((pending.target, progress));
-				nonce += 1;
-			},
-			Err(error) => {
-				submission_error = Some((pending.target, error));
-				break;
-			},
-		}
-	}
+    let account_id = <Keypair as subxt::tx::Signer<PolkadotConfig>>::account_id(signer);
+    let mut nonce = api.tx().await?.account_nonce(&account_id).await?;
+    let mut submitted = Vec::new();
+    let mut submission_error = None;
+    for pending in pending {
+        let (signer_count, ancestry_count) = proof_counts(&pending.proof)?;
+        println!(
+            "validator_relay_submitting=true target={} signers={signer_count} ancestry={ancestry_count} proof_bytes={}",
+            pending.target,
+            pending.proof.len()
+        );
+        let release = subxt::dynamic::tx(
+            "MfcRewards",
+            "release_validator_reward",
+            vec![
+                Value::u128(pending.target.into()),
+                Value::from_bytes(&pending.proof),
+                Value::u128(signer_count.into()),
+                Value::u128(ancestry_count.into()),
+            ],
+        );
+        let params = DefaultExtrinsicParamsBuilder::default()
+            .nonce(nonce)
+            .build();
+        match api
+            .tx()
+            .await?
+            .sign_and_submit_then_watch(&release, signer, params)
+            .await
+        {
+            Ok(progress) => {
+                submitted.push((pending.target, progress));
+                nonce += 1;
+            }
+            Err(error) => {
+                submission_error = Some((pending.target, error));
+                break;
+            }
+        }
+    }
 
-	let mut finalization_error = None;
-	for (target, progress) in submitted {
-		match progress.wait_for_finalized_success().await {
-			Ok(_) => println!("validator_relay_finalized=true target={target}"),
-			Err(error) => {
-				let obligation = reward(http, target).await?;
-				if obligation.is_null() {
-					println!("validator_relay_expired_skipped=true target={target}");
-				} else if obligation["released"].is_null() {
-					finalization_error = Some((target, error));
-					break;
-				} else {
-					println!("validator_relay_finalized=true target={target}");
-				}
-			},
-		}
-	}
-	if let Some((target, error)) = submission_error {
-		if error.to_string().contains("Inability to pay some fees") {
-			eprintln!("validator_relay_insufficient_fees=true target={target}");
-		}
-		return Err(format!("Release submission failed for target {target}: {error}").into());
-	}
-	if let Some((target, error)) = finalization_error {
-		return Err(format!("Release failed for target {target}: {error}").into());
-	}
-	Ok(())
+    let mut finalization_error = None;
+    for (target, progress) in submitted {
+        match progress.wait_for_finalized_success().await {
+            Ok(_) => println!("validator_relay_finalized=true target={target}"),
+            Err(error) => {
+                let obligation = reward(http, target).await?;
+                if obligation.is_null() {
+                    println!("validator_relay_expired_skipped=true target={target}");
+                } else if obligation["released"].is_null() {
+                    finalization_error = Some((target, error));
+                    break;
+                } else {
+                    println!("validator_relay_finalized=true target={target}");
+                }
+            }
+        }
+    }
+    if let Some((target, error)) = submission_error {
+        if error.to_string().contains("Inability to pay some fees") {
+            eprintln!("validator_relay_insufficient_fees=true target={target}");
+        }
+        return Err(format!("Release submission failed for target {target}: {error}").into());
+    }
+    if let Some((target, error)) = finalization_error {
+        return Err(format!("Release failed for target {target}: {error}").into());
+    }
+    Ok(())
 }
 
 async fn flush_pending(
-	api: &OnlineClient<PolkadotConfig>,
-	http: &jsonrpsee::http_client::HttpClient,
-	signer: &Keypair,
-	queue_path: &Path,
-	queue: &mut Queue,
+    api: &OnlineClient<PolkadotConfig>,
+    http: &jsonrpsee::http_client::HttpClient,
+    signer: &Keypair,
+    queue_path: &Path,
+    queue: &mut Queue,
 ) -> Result<(), Box<dyn std::error::Error>> {
-	let pending = std::mem::take(&mut queue.pending);
-	for chunk in pending.chunks(RELEASE_BATCH_SIZE) {
-		submit_releases(api, http, signer, chunk).await?;
-	}
-	save_queue(queue_path, queue)?;
-	Ok(())
+    let pending = std::mem::take(&mut queue.pending);
+    for (index, chunk) in pending.chunks(RELEASE_BATCH_SIZE).enumerate() {
+        if let Err(error) = submit_releases(api, http, signer, chunk).await {
+            queue
+                .pending
+                .extend_from_slice(&pending[index * RELEASE_BATCH_SIZE..]);
+            save_queue(queue_path, queue)?;
+            return Err(error);
+        }
+    }
+    save_queue(queue_path, queue)?;
+    Ok(())
+}
+
+async fn connect(
+    url: &str,
+) -> Result<
+    (
+        OnlineClient<PolkadotConfig>,
+        jsonrpsee::http_client::HttpClient,
+    ),
+    Box<dyn std::error::Error>,
+> {
+    let api = OnlineClient::<PolkadotConfig>::from_insecure_url(url).await?;
+    let http = HttpClientBuilder::default().build(url.replace("ws://", "http://"))?;
+    Ok((api, http))
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-	let url = std::env::var("DEVNET_WS_URL").unwrap_or_else(|_| "ws://127.0.0.1:9944".to_string());
-	let local = url.starts_with("ws://127.0.0.1:") || url.starts_with("ws://localhost:");
-	let signer = if let Ok(seed) = std::env::var("MFC_RELAYER_SEED") {
-		let uri = SecretUri::from_str(&seed)?;
-		Keypair::from_uri(&uri)?
-	} else if local {
-		sr25519::dev::alice()
-	} else {
-		return Err("MFC_RELAYER_SEED is required outside the development network".into());
-	};
-	let queue_path = match std::env::var("MFC_RELAYER_QUEUE") {
-		Ok(path) => PathBuf::from(path),
-		Err(_) if local => PathBuf::from(".devnet/reward-relayer-queue.json"),
-		Err(_) => return Err("MFC_RELAYER_QUEUE is required outside the development network".into()),
-	};
-	let start = std::env::var("MFC_RELAYER_START_TARGET")
-		.ok()
-		.map(|value| value.parse::<u32>())
-		.transpose()?
-		.unwrap_or(1);
-	let end = std::env::var("MFC_RELAYER_END_TARGET")
-		.ok()
-		.map(|value| value.parse::<u32>())
-		.transpose()?;
-	let batch_interval = std::env::var("MFC_RELAYER_BATCH_INTERVAL")
-		.ok()
-		.map(|value| value.parse::<u32>())
-		.transpose()?
-		.unwrap_or(1);
-	if batch_interval == 0 {
-		return Err("MFC_RELAYER_BATCH_INTERVAL must be positive".into());
-	}
-	let once = std::env::var("MFC_RELAYER_ONCE").unwrap_or_default() == "1";
-	let mut once_mature = None;
-	let api = OnlineClient::<PolkadotConfig>::from_insecure_url(&url).await?;
-	let http = HttpClientBuilder::default().build(url.replace("ws://", "http://"))?;
-	let mut queue = load_queue(&queue_path)?;
-	if queue.next_target == 0 {
-		queue.next_target = start;
-	}
-	if batch_interval > 1 && queue.next_batch_at == 0 {
-		queue.next_batch_at = queue.next_target.max(start);
-	}
-	let mut last_lag_report = std::time::Instant::now() - std::time::Duration::from_secs(60);
+    let url = std::env::var("DEVNET_WS_URL").unwrap_or_else(|_| "ws://127.0.0.1:9944".to_string());
+    let local = url.starts_with("ws://127.0.0.1:") || url.starts_with("ws://localhost:");
+    let signer = if let Ok(seed) = std::env::var("MFC_RELAYER_SEED") {
+        let uri = SecretUri::from_str(&seed)?;
+        Keypair::from_uri(&uri)?
+    } else if local {
+        sr25519::dev::alice()
+    } else {
+        return Err("MFC_RELAYER_SEED is required outside the development network".into());
+    };
+    let queue_path = match std::env::var("MFC_RELAYER_QUEUE") {
+        Ok(path) => PathBuf::from(path),
+        Err(_) if local => PathBuf::from(".devnet/reward-relayer-queue.json"),
+        Err(_) => {
+            return Err("MFC_RELAYER_QUEUE is required outside the development network".into())
+        }
+    };
+    let start = std::env::var("MFC_RELAYER_START_TARGET")
+        .ok()
+        .map(|value| value.parse::<u32>())
+        .transpose()?
+        .unwrap_or(1);
+    let end = std::env::var("MFC_RELAYER_END_TARGET")
+        .ok()
+        .map(|value| value.parse::<u32>())
+        .transpose()?;
+    let batch_interval = std::env::var("MFC_RELAYER_BATCH_INTERVAL")
+        .ok()
+        .map(|value| value.parse::<u32>())
+        .transpose()?
+        .unwrap_or(1);
+    if batch_interval == 0 {
+        return Err("MFC_RELAYER_BATCH_INTERVAL must be positive".into());
+    }
+    let once = std::env::var("MFC_RELAYER_ONCE").unwrap_or_default() == "1";
+    let mut once_mature = None;
+    let mut urls = vec![url];
+    if let Ok(fallbacks) = std::env::var("MFC_RELAYER_FALLBACK_WS_URLS") {
+        urls.extend(
+            fallbacks
+                .split(',')
+                .filter(|value| !value.trim().is_empty())
+                .map(|value| value.trim().to_string()),
+        );
+    }
+    let mut active = 0;
+    let (mut api, mut http) = loop {
+        match connect(&urls[active]).await {
+            Ok(client) => break client,
+            Err(error) => {
+                eprintln!(
+                    "validator_relay_rpc_error=true endpoint={} error={error}",
+                    urls[active]
+                );
+                active = (active + 1) % urls.len();
+                if active == 0 {
+                    return Err(error);
+                }
+            }
+        }
+    };
+    println!(
+        "validator_relay_rpc_connected=true endpoint={}",
+        urls[active]
+    );
+    let mut queue = load_queue(&queue_path)?;
+    if queue.next_target == 0 {
+        queue.next_target = start;
+    }
+    if batch_interval > 1 && queue.next_batch_at == 0 {
+        queue.next_batch_at = queue.next_target.max(start);
+    }
+    let mut last_lag_report = std::time::Instant::now() - std::time::Duration::from_secs(60);
 
-	loop {
-		let pending = std::mem::take(&mut queue.pending);
-		for pending in pending {
-			let obligation = reward(&http, pending.target).await?;
-			if obligation.is_null() {
-				println!("validator_relay_expired_skipped=true target={}", pending.target);
-			} else if obligation["released"].is_null() {
-				queue.pending.push(pending);
-			}
-		}
-		save_queue(&queue_path, &queue)?;
-		flush_pending(&api, &http, &signer, &queue_path, &mut queue).await?;
+    loop {
+        let result: Result<(), Box<dyn std::error::Error>> = async {
+            let mut unreleased = Vec::new();
+            for pending in &queue.pending {
+                let obligation = reward(&http, pending.target).await?;
+                if obligation.is_null() {
+                    println!(
+                        "validator_relay_expired_skipped=true target={}",
+                        pending.target
+                    );
+                } else if obligation["released"].is_null() {
+                    unreleased.push(pending.clone());
+                }
+            }
+            queue.pending = unreleased;
+            save_queue(&queue_path, &queue)?;
+            flush_pending(&api, &http, &signer, &queue_path, &mut queue).await?;
 
-		let finalized_hash = http.request::<H256, _>("chain_getFinalizedHead", rpc_params![]).await?;
-		let header = http
-			.request::<serde_json::Value, _>("chain_getHeader", rpc_params![finalized_hash])
-			.await?;
-		let finalized = u32::from_str_radix(
-			header["number"].as_str().ok_or("Missing finalized number")?.trim_start_matches("0x"),
-			16,
-		)?;
-		if last_lag_report.elapsed() >= std::time::Duration::from_secs(60) {
-			println!(
-				"validator_relay_lag={} finalized={} next_target={}",
-				finalized.saturating_sub(queue.next_target),
-				finalized,
-				queue.next_target
-			);
-			last_lag_report = std::time::Instant::now();
-		}
-		let current_mature = end.map_or_else(
-			|| finalized.saturating_sub(10),
-			|target| target.min(finalized.saturating_sub(10)),
-		);
-		let mature = if once { *once_mature.get_or_insert(current_mature) } else { current_mature };
-		let batch_due = batch_interval == 1 || mature >= queue.next_batch_at;
-		while queue.next_target <= mature && batch_due {
-			let target = queue.next_target;
-			let obligation = reward(&http, target).await?;
-			if obligation.is_null() || !obligation["released"].is_null() {
-				queue.next_target += 1;
-				save_queue(&queue_path, &queue)?;
-				continue;
-			}
-			let target_hash = http.request::<H256, _>("chain_getBlockHash", rpc_params![target]).await?;
-			let block = http
-				.request::<serde_json::Value, _>("chain_getBlock", rpc_params![target_hash])
-				.await?;
-			let proof = match justification_bytes(&block) {
-				Ok(proof) => proof,
-				Err(error) => {
-					let reason = error.to_string();
-					if reason == "Missing justifications" || reason == "No FRNK justification in target block" {
-						println!("validator_relay_unfinalized_skipped=true target={target}");
-						queue.next_target += 1;
-						save_queue(&queue_path, &queue)?;
-						continue;
-					}
-					return Err(format!("Cannot release target {target}: {reason}").into());
-				}
-			};
-			queue.bootstrap_complete = true;
-			if queue.pending.len() >= MAX_PENDING {
-				return Err("Reward relayer queue is full".into());
-			}
-			queue.pending.push(PendingProof { target, proof });
-			queue.next_target += 1;
-			save_queue(&queue_path, &queue)?;
-			if queue.pending.len() >= RELEASE_BATCH_SIZE {
-				flush_pending(&api, &http, &signer, &queue_path, &mut queue).await?;
-			}
-		}
-		flush_pending(&api, &http, &signer, &queue_path, &mut queue).await?;
-		if batch_interval > 1 && batch_due {
-			queue.next_batch_at = queue.next_target.saturating_add(batch_interval - 1);
-			save_queue(&queue_path, &queue)?;
-			println!("validator_relay_batch_scheduled=true next_batch_at={}", queue.next_batch_at);
-		}
-		if once {
-			return Ok(());
-		}
-		tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-	}
+            let finalized_hash = http
+                .request::<H256, _>("chain_getFinalizedHead", rpc_params![])
+                .await?;
+            let header = http
+                .request::<serde_json::Value, _>("chain_getHeader", rpc_params![finalized_hash])
+                .await?;
+            let finalized = u32::from_str_radix(
+                header["number"]
+                    .as_str()
+                    .ok_or("Missing finalized number")?
+                    .trim_start_matches("0x"),
+                16,
+            )?;
+            if last_lag_report.elapsed() >= std::time::Duration::from_secs(60) {
+                println!(
+                    "validator_relay_lag={} finalized={} next_target={}",
+                    finalized.saturating_sub(queue.next_target),
+                    finalized,
+                    queue.next_target
+                );
+                last_lag_report = std::time::Instant::now();
+            }
+            let current_mature = end.map_or_else(
+                || finalized.saturating_sub(10),
+                |target| target.min(finalized.saturating_sub(10)),
+            );
+            let mature = if once {
+                *once_mature.get_or_insert(current_mature)
+            } else {
+                current_mature
+            };
+            let batch_due = batch_interval == 1 || mature >= queue.next_batch_at;
+            while queue.next_target <= mature && batch_due {
+                let target = queue.next_target;
+                let obligation = reward(&http, target).await?;
+                if obligation.is_null() || !obligation["released"].is_null() {
+                    queue.next_target += 1;
+                    save_queue(&queue_path, &queue)?;
+                    continue;
+                }
+                let target_hash = http
+                    .request::<H256, _>("chain_getBlockHash", rpc_params![target])
+                    .await?;
+                let block = http
+                    .request::<serde_json::Value, _>("chain_getBlock", rpc_params![target_hash])
+                    .await?;
+                let proof = match justification_bytes(&block) {
+                    Ok(proof) => proof,
+                    Err(error) => {
+                        let reason = error.to_string();
+                        if reason == "Missing justifications"
+                            || reason == "No FRNK justification in target block"
+                        {
+                            println!("validator_relay_unfinalized_skipped=true target={target}");
+                            queue.next_target += 1;
+                            save_queue(&queue_path, &queue)?;
+                            continue;
+                        }
+                        return Err(format!("Cannot release target {target}: {reason}").into());
+                    }
+                };
+                queue.bootstrap_complete = true;
+                if queue.pending.len() >= MAX_PENDING {
+                    return Err("Reward relayer queue is full".into());
+                }
+                queue.pending.push(PendingProof { target, proof });
+                queue.next_target += 1;
+                save_queue(&queue_path, &queue)?;
+                if queue.pending.len() >= RELEASE_BATCH_SIZE {
+                    flush_pending(&api, &http, &signer, &queue_path, &mut queue).await?;
+                }
+            }
+            flush_pending(&api, &http, &signer, &queue_path, &mut queue).await?;
+            if batch_interval > 1 && batch_due {
+                queue.next_batch_at = queue.next_target.saturating_add(batch_interval - 1);
+                save_queue(&queue_path, &queue)?;
+                println!(
+                    "validator_relay_batch_scheduled=true next_batch_at={}",
+                    queue.next_batch_at
+                );
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(error) = result {
+            eprintln!(
+                "validator_relay_rpc_error=true endpoint={} error={error}",
+                urls[active]
+            );
+            if urls.len() == 1 {
+                return Err(error);
+            }
+            active = (active + 1) % urls.len();
+            let (new_api, new_http) = connect(&urls[active]).await?;
+            api = new_api;
+            http = new_http;
+            println!(
+                "validator_relay_rpc_connected=true endpoint={}",
+                urls[active]
+            );
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            continue;
+        }
+        if once {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    }
 }
