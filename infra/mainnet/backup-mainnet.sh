@@ -21,7 +21,7 @@ for required in "$ROOT/production.mainnet.json" "$ROOT/chain-spec-raw.json" "$RO
 done
 
 install -d -m 700 "$BACKUP_ROOT" "$GPG_HOME"
-GNUPGHOME="$GPG_HOME" gpg --batch --import "$PUBLIC_KEY" >/dev/null 2>&1
+GNUPGHOME="$GPG_HOME" gpg --batch --import "$PUBLIC_KEY"
 RECIPIENT=${MFC_MAINNET_BACKUP_GPG_RECIPIENT:-$(GNUPGHOME="$GPG_HOME" gpg --list-keys --with-colons | awk -F: '$1 == "pub" { print $5; exit }')}
 if [[ -z "$RECIPIENT" ]]; then
   echo "No GPG recipient found in $PUBLIC_KEY" >&2
