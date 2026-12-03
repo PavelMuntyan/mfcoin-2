@@ -43,7 +43,7 @@ fs.writeFileSync(output, `MFC_NODE=${quote('/opt/mfcoin-mainnet/target/release/s
 NODE
 . "$ENV_FILE"
 [[ "$MFC_NODE" == "/opt/mfcoin-mainnet/target/release/solochain-template-node" ]]
-[[ "$RPC_PORT" == "998$INDEX" ]]
+((RPC_PORT == 9979 + INDEX))
 
 cat > "$UNIT" <<EOF
 [Unit]
