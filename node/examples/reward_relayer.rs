@@ -174,9 +174,97 @@ async fn submit_releases(
         return Err(format!("Release submission failed for target {target}: {error}").into());
     }
     if let Some((target, error)) = finalization_error {
+        if error.to_string().contains("Inability to pay some fees") {
+            eprintln!("validator_relay_insufficient_fees=true target={target}");
+        }
         return Err(format!("Release failed for target {target}: {error}").into());
     }
     Ok(())
+}
+
+fn should_failover(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    [
+        "transport error",
+        "connection refused",
+        "connection closed",
+        "connection reset",
+        "broken pipe",
+        "request timeout",
+        "request timed out",
+        "timed out",
+        "deadline elapsed",
+        "websocket",
+        "unexpected eof",
+        "incomplete message",
+        "dns error",
+        "network error",
+    ]
+    .iter()
+    .any(|needle| message.contains(needle))
+}
+
+fn should_retry(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    message.contains("transaction is outdated") || message.contains("priority is too low")
+}
+
+fn error_chain(mut error: &dyn std::error::Error) -> String {
+    let mut message = error.to_string();
+    while let Some(source) = error.source() {
+        message.push_str(&format!(" {source}"));
+        error = source;
+    }
+    message
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_transport_errors_trigger_failover() {
+        for message in [
+            "RPC error: Request timeout",
+            "Transport error: connection refused",
+            "WebSocket connection closed",
+            "unexpected EOF",
+        ] {
+            assert!(super::should_failover(message), "{message}");
+        }
+        for message in [
+            "Release failed: Invalid transaction: Inability to pay some fees",
+            "Invalid Transaction (1010)",
+            "Transaction is outdated",
+            "Priority is too low",
+            "Reward relayer queue is full",
+            "Permission denied",
+        ] {
+            assert!(!super::should_failover(message), "{message}");
+        }
+
+        #[derive(Debug)]
+        struct Outer(std::io::Error);
+        impl std::fmt::Display for Outer {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("client error (Connect)")
+            }
+        }
+        impl std::error::Error for Outer {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+        let error = Outer(std::io::Error::new(
+            std::io::ErrorKind::ConnectionRefused,
+            "Connection refused",
+        ));
+        assert!(super::should_failover(&super::error_chain(&error)));
+        assert!(super::should_retry(
+            "Invalid transaction: Transaction is outdated"
+        ));
+        assert!(super::should_retry("Priority is too low"));
+        assert!(!super::should_retry("Inability to pay some fees"));
+        assert!(!super::should_retry("Connection refused"));
+    }
 }
 
 async fn flush_pending(
@@ -393,11 +481,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         .await;
         if let Err(error) = result {
+            let message = error_chain(error.as_ref());
+            if should_retry(&message) {
+                eprintln!(
+                    "validator_relay_nonce_retry=true endpoint={} error={error}",
+                    urls[active]
+                );
+                tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+                continue;
+            }
+            let failover = urls.len() > 1 && should_failover(&message);
             eprintln!(
-                "validator_relay_rpc_error=true endpoint={} error={error}",
+                "validator_relay_{}_error=true endpoint={} error={error}",
+                if failover { "rpc" } else { "fatal" },
                 urls[active]
             );
-            if urls.len() == 1 {
+            if !failover {
                 return Err(error);
             }
             active = (active + 1) % urls.len();

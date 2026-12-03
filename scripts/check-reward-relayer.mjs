@@ -133,6 +133,32 @@ try {
   const genesis = await rpc("chain_getBlockHash", [0]);
   await waitFor("secondary RPC with the same genesis", async () => await rpc("chain_getBlockHash", [0], 9959) === genesis);
 
+  const finalizedHash = await rpc("chain_getFinalizedHead");
+  const unfundedTarget = Number((await rpc("chain_getHeader", [finalizedHash])).number) - 10;
+  const unfundedQueuePath = path.join(root, "unfunded-queue.json");
+  const unfunded = spawnSync(relayer, [], {
+    env: {
+      ...process.env,
+      DEVNET_WS_URL: "ws://127.0.0.1:9958",
+      MFC_RELAYER_FALLBACK_WS_URLS: "ws://127.0.0.1:9959",
+      MFC_RELAYER_SEED: "//Unfunded",
+      MFC_RELAYER_ONCE: "1",
+      MFC_RELAYER_START_TARGET: String(unfundedTarget),
+      MFC_RELAYER_END_TARGET: String(unfundedTarget),
+      MFC_RELAYER_QUEUE: unfundedQueuePath
+    },
+    encoding: "utf8",
+    timeout: 30_000,
+    maxBuffer: 16 * 1024 * 1024
+  });
+  assert.notEqual(unfunded.status, 0, `${unfunded.stdout}\n${unfunded.stderr}`);
+  assert.match(unfunded.stderr, /validator_relay_insufficient_fees=true/);
+  assert.match(unfunded.stderr, /validator_relay_fatal_error=true/);
+  assert.doesNotMatch(unfunded.stdout, /validator_relay_rpc_connected=true endpoint=ws:\/\/127.0.0.1:9959/);
+  const unfundedQueue = JSON.parse(await fs.readFile(unfundedQueuePath, "utf8"));
+  assert.equal(unfundedQueue.next_target, unfundedTarget + 1);
+  assert.deepEqual(unfundedQueue.pending.map(entry => entry.target), [unfundedTarget]);
+
   const failover = spawn(relayer, [], {
     env: {
       ...process.env,
@@ -149,7 +175,8 @@ try {
   try {
     await waitFor("primary RPC connection", () => failoverOutput.includes("validator_relay_rpc_connected=true endpoint=ws://127.0.0.1:9958"), 20_000);
     await stopChild(child);
-    await waitFor("fallback RPC connection after primary shutdown", () => failoverOutput.includes("validator_relay_rpc_connected=true endpoint=ws://127.0.0.1:9959"), 20_000);
+    await waitFor("fallback RPC connection after primary shutdown", () => failoverOutput.includes("validator_relay_rpc_connected=true endpoint=ws://127.0.0.1:9959"), 20_000)
+      .catch(error => { throw new Error(`${error.message}\n${failoverOutput}`); });
     assert.equal(failover.exitCode, null, failoverOutput);
   } finally {
     await stopChild(failover);
@@ -160,7 +187,7 @@ try {
 
   console.log(first.trim());
   console.log(claim.trim());
-  console.log(JSON.stringify({ durableRelayerQueue: true, restartSafe: true, liveFailover: true, totals }, null, 2));
+  console.log(JSON.stringify({ durableRelayerQueue: true, restartSafe: true, liveFailover: true, paymentFailClosed: true, totals }, null, 2));
 } catch (error) {
   console.error(error);
   console.error(`Node logs: ${root}`);
