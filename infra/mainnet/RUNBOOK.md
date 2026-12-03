@@ -10,7 +10,7 @@ Main Net must not start until Testnet 115 has executed runtime 117 after its sch
 | Office `213.207.149.6` | 3, 4 | 9982, 9983 | 30462, 30463 | 9984 / 30464 |
 | Primary web host `65.108.230.60` | stopped | stopped | stopped | stopped |
 
-Active hosts stage files in `/opt/mfcoin-mainnet`. Chain data is in `/var/lib/mfcoin-mainnet`. Validators 1 and 2 run as the unprivileged `mfcoin` user under systemd with `ProtectSystem=strict`, `ProtectHome=yes`, `NoNewPrivileges=yes`, `PrivateTmp=yes` and write access limited to chain data and logs. Their PM2 entries remain stopped; systemd owns restart policy. The migration is idempotent and restores PM2 on a failed health check.
+Active hosts stage files in `/opt/mfcoin-mainnet`. Chain data is in `/var/lib/mfcoin-mainnet`. Validators 1–4 run as the unprivileged `mfcoin` user under systemd with `ProtectSystem=strict`, `ProtectHome=yes`, `NoNewPrivileges=yes`, `PrivateTmp=yes`, `AF_NETLINK` permitted for litep2p interface discovery and write access limited to each validator's actual chain data and logs. Their PM2 entries remain stopped; systemd owns restart policy. The migration is idempotent, reads each validator's `--base-path` from PM2 and restores PM2 on a failed health check.
 
 Each host stores only its own two validator and historical payout documents. After the reward-relayer launch, each host also stores only its own relayer document with mode 600 for the persistent local process. Treasury documents stay in the protected deployment secret store and are exposed only to short-lived jobs. Governance documents remain in independent signer vaults and must not be uploaded to GitHub, workflow artifacts or either host. Bootstrap needs only the public governance addresses from `production.mainnet.json`. Never print secret JSON, seed phrases or private keys. Validator RPC ports 9980–9985 are local-only. Public clients use the archive gateway, never a validator. On a host that also serves the website, set `MFC_WEB_PORTS="80 443"` when configuring UFW; never enable default-deny incoming without preserving existing public services.
 
@@ -28,7 +28,7 @@ Before launch, at least two signers must each hold their own document in an inde
 
 ## Start
 
-Run backup commands as `root`, not as the web deployment user. Validators 1 and 2 run as `mfcoin` under systemd; check them with `systemctl status mfc-mainnet-validator-1 mfc-mainnet-validator-2` and their local RPC ports, not with PM2.
+Run backup commands as `root`, not as the web deployment user. Validators 1–4 run as `mfcoin` under systemd; check the services and their local RPC ports on the corresponding host, not with PM2.
 
 ```bash
 MFC_MAINNET_START=1 MFC_MAINNET_DATA=/var/lib/mfcoin-mainnet \
@@ -56,11 +56,11 @@ Before upgrading or replacing a node, create a backup, validate its OpenPGP pack
 
 ## Controlled restart
 
-The `Stop Main Net` workflow stops validators, archives and relayers on both hosts without deleting chain data or relayer queues. Restart validators with the same expected genesis and `founder-payouts.mainnet.json`, then start only one relayer with the reviewed binary. Do not treat the restart as complete until finality advances and fresh PoW and GRANDPA payouts are verified on-chain.
+A controlled stop targets validators 1–4 through their systemd services, plus archives and relayers through PM2 on the corresponding hosts, without deleting chain data or relayer queues. Restart validators with the same expected genesis and `founder-payouts.mainnet.json`, then start only one relayer with the reviewed binary. Do not treat the restart as complete until finality advances and fresh PoW and GRANDPA payouts are verified on-chain.
 
 ## Stop, cancel and recover
 
-For a planned stop, use `pm2 stop` on the Main Net archive and validator processes, then `pm2 save`. Stop archives before validators. Do not delete chain data.
+For a planned stop, stop archives and relayers with `pm2 stop`, then stop validators 1–4 with `systemctl stop mfc-mainnet-validator-INDEX` on their corresponding hosts and run `pm2 save`. Stop archives before validators. Do not delete chain data.
 
 To cancel a not-yet-public launch, stop all `mfc-mainnet-*` processes on both servers, disable any Main Net gateway virtual host, and preserve data and backups for diagnosis. Do not reuse the same genesis after a public launch; a restart requires an explicitly versioned chain ID and newly reviewed configuration.
 

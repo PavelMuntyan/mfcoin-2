@@ -15,7 +15,9 @@ UNIT_DIR=${MFC_SYSTEMD_UNIT_DIR:-/etc/systemd/system}
 UNIT="$UNIT_DIR/$SERVICE"
 ENV_DIR=${MFC_SYSTEMD_ENV_DIR:-/etc/mfcoin-mainnet}
 ENV_FILE="$ENV_DIR/$NAME.env"
-DATA=${MFC_MAINNET_VALIDATOR_DATA:-/var/lib/mfcoin-mainnet/validator-$INDEX}
+DATA_ROOT=${MFC_MAINNET_DATA_ROOT:-/var/lib/mfcoin-mainnet}
+DATA=${MFC_MAINNET_VALIDATOR_DATA:-$DATA_ROOT/validator-$INDEX}
+LOG_DIR=${MFC_MAINNET_LOG_DIR:-/var/log/mfcoin-mainnet}
 
 rollback() {
   systemctl stop "$SERVICE" 2>/dev/null || true
@@ -38,12 +40,16 @@ const args = Array.isArray(app.pm2_env.args) ? app.pm2_env.args : String(app.pm2
 if (!args.length || args.some(value => /[\r\n]/.test(value))) throw new Error('Unsafe PM2 arguments');
 const rpcIndex = args.indexOf('--rpc-port');
 if (rpcIndex < 0 || !/^\d+$/.test(args[rpcIndex + 1])) throw new Error('Validator RPC port is missing');
+const baseIndex = args.indexOf('--base-path');
+if (baseIndex >= 0 && !args[baseIndex + 1]?.startsWith('/')) throw new Error('Validator base path must be absolute');
 const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
-fs.writeFileSync(output, `MFC_NODE=${quote('/opt/mfcoin-mainnet/target/release/solochain-template-node')}\nMFC_ARGS=${quote(args.join(' '))}\nRPC_PORT=${quote(args[rpcIndex + 1])}\n`, { mode: 0o600 });
+fs.writeFileSync(output, `MFC_NODE=${quote('/opt/mfcoin-mainnet/target/release/solochain-template-node')}\nMFC_ARGS=${quote(args.join(' '))}\nRPC_PORT=${quote(args[rpcIndex + 1])}\nDATA_PATH=${baseIndex >= 0 ? quote(args[baseIndex + 1]) : "''"}\n`, { mode: 0o600 });
 NODE
 . "$ENV_FILE"
 [[ "$MFC_NODE" == "/opt/mfcoin-mainnet/target/release/solochain-template-node" ]]
 ((RPC_PORT == 9979 + INDEX))
+if [[ -z "${MFC_MAINNET_VALIDATOR_DATA:-}" && -n "$DATA_PATH" ]]; then DATA="$DATA_PATH"; fi
+case "$DATA" in "$DATA_ROOT"/*) ;; *) echo "Validator data is outside $DATA_ROOT: $DATA" >&2; exit 1 ;; esac
 
 cat > "$UNIT" <<EOF
 [Unit]
@@ -73,8 +79,8 @@ ProtectKernelModules=yes
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
 RestrictNamespaces=yes
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-ReadWritePaths=/var/lib/mfcoin-mainnet /var/log/mfcoin-mainnet
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ReadWritePaths=$DATA_ROOT $DATA $LOG_DIR
 
 [Install]
 WantedBy=multi-user.target
@@ -82,10 +88,11 @@ EOF
 chmod 644 "$UNIT"
 systemd-analyze verify "$UNIT"
 pm2 stop "$NAME"
-chown root:mfcoin /var/lib/mfcoin-mainnet /var/log/mfcoin-mainnet
-chmod 750 /var/lib/mfcoin-mainnet /var/log/mfcoin-mainnet
+install -d -m 750 "$DATA_ROOT" "$LOG_DIR"
+chown root:mfcoin "$DATA_ROOT" "$LOG_DIR"
+chmod 750 "$DATA_ROOT" "$LOG_DIR"
 chown -R mfcoin:mfcoin "$DATA"
-for log in "/var/log/mfcoin-mainnet/$NAME-out.log" "/var/log/mfcoin-mainnet/$NAME-error.log"; do
+for log in "$LOG_DIR/$NAME-out.log" "$LOG_DIR/$NAME-error.log"; do
   if [[ -f "$log" ]]; then
     chown mfcoin:mfcoin "$log"
   fi
