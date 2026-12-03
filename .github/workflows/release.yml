@@ -12,6 +12,8 @@ jobs:
   release-docker:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
 
@@ -55,9 +57,13 @@ jobs:
         run: cargo build --locked --release
         timeout-minutes: 90
 
+      - name: Create SHA-256 checksums
+        run: sha256sum target/release/solochain-template-node target/release/wbuild/solochain-template-runtime/solochain_template_runtime.compact.compressed.wasm > SHA256SUMS
+
       - name: Upload the binaries
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
         with:
           files: |
             target/release/solochain-template-node
             target/release/wbuild/solochain-template-runtime/solochain_template_runtime.compact.compressed.wasm
+            SHA256SUMS
