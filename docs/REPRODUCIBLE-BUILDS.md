@@ -2,13 +2,13 @@
 
 ## Build the runtime
 
-Use Rust 1.88.0 with the `wasm32-unknown-unknown` target, LLVM/libclang and `protoc`. Node-based verification scripts require `@polkadot/api` 16.4.4; install it locally without changing the repository manifest with `npm install --no-save --package-lock=false @polkadot/api@16.4.4`.
+Use Rust 1.93.0 with the `wasm32-unknown-unknown` target, LLVM/libclang and `protoc`. Node-based verification scripts require `@polkadot/api` 16.4.4; install it locally without changing the repository manifest with `npm install --no-save --package-lock=false @polkadot/api@16.4.4`.
 
 ```sh
 git clone https://github.com/PavelMuntyan/mfcoin-2.git
 cd mfcoin-2
 git checkout 211630eb3aad4b6e986422a7ddc24cde44d9aa9e
-cargo +1.88.0 build --locked --release
+cargo +1.93.0 build --locked --release
 ```
 
 The runtime artifact is:
@@ -31,11 +31,11 @@ The public CI artifact is stored as `runtime-117` in workflow run `45493192039` 
 
 The deployment workflow's `verify_only` mode stops after these checks and submits no transaction. Execution uses the same artifact and proposal ID only after the scheduled finalized block.
 
-## Runtime-119 proposal provenance
+## Expired Runtime-119 proposal and Runtime 120
 
-The Main Net proposal `0xda7e8503622d306ffd41ced4eebf9db0ef4e5813c8733bf92af1ac3c1f93e38e` is scheduled for block 52731 and contains code with Blake2-256 hash `0xcc0e5d10c2e6c1c1ce4e5a4f89408ab2c96932d97b5c19ccd96ddeb4ea5b7e38`. Runtime/pallet source is identical between `d2fc04665e5140527b2128214c196c698a591d82` and `8267a6415e9f09125ad679f0c6e0f13e059b8ad4`; the latter changes only the upgrade delay in the operator script.
+The Main Net proposal `0xda7e8503622d306ffd41ced4eebf9db0ef4e5813c8733bf92af1ac3c1f93e38e` at block 52731 expired without execution. A local compressed rebuild did not reproduce its code hash `0xcc0e5d10c2e6c1c1ce4e5a4f89408ab2c96932d97b5c19ccd96ddeb4ea5b7e38`, so it was never presented as a matching artifact. The exact proposed code was instead extracted into an isolated genesis chain and executed directly: it reported runtime 119, stored project metadata and passed a real `burnOwned` balance/supply check.
 
-A local compressed rebuild did not reproduce that hash. Do not describe it as a matching artifact. The exact on-chain code was instead extracted into an isolated genesis chain and executed directly: it reported runtime 119, stored project metadata and passed a real `burnOwned` balance/supply check. See `AUDIT.md` for the evidence and the remaining reproducibility limitation.
+Runtime 120 source `1c0c6c6dace8e65d30409b9f99f9c4af31e1916c` was later built reproducibly with srtool in run `47036793588`. The newer SDK candidate is reviewed separately on `sdk-upgrade`; neither artifact is active on Main Net.
 
 ## Verify Main Net genesis without starting a node
 
@@ -62,7 +62,7 @@ Compare the raw-spec SHA-256 across every production host before launch. After v
 ## Regression checks
 
 ```sh
-cargo +1.88.0 test --workspace
+cargo +1.93.0 test --workspace
 node scripts/check-production.mjs
 node scripts/check-production-rewards.mjs
 cd packages/address && npm test

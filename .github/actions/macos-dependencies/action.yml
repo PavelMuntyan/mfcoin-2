@@ -7,7 +7,7 @@ runs:
     - run: |
         curl https://sh.rustup.rs -sSf -y | sh
         brew install protobuf
-        rustup toolchain install 1.88.0 --profile minimal --component rustfmt,clippy,rust-src,llvm-tools-preview --target wasm32-unknown-unknown
+        rustup toolchain install 1.93.0 --profile minimal --component rustfmt,clippy,rust-src,llvm-tools-preview --target wasm32-unknown-unknown
         brew install llvm
         export LLVM_PATH=$(brew --prefix llvm)
         echo "LIBCLANG_PATH=$LLVM_PATH/lib" >> $GITHUB_ENV

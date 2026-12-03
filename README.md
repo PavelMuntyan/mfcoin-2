@@ -97,7 +97,7 @@ MFCOIN_PRODUCTION_CONFIG=production.example.json \
 The following check exports that genesis, starts an isolated two-validator local network, exercises multisig/timelock governance and verifies a finalized registry proof. It uses public development keys only and stops all processes on exit:
 
 ```sh
-cargo +1.88.0 build --release --example freeland_devnet
+cargo +1.93.0 build --release --example freeland_devnet
 node scripts/check-production.mjs
 ```
 
@@ -128,7 +128,7 @@ The info root is deposited as an `MFCF` digest during `on_finalize`. `governance
 
 ## Build
 
-The root `rust-toolchain.toml` pins Rust `1.88.0`, `rust-src` and the `wasm32-unknown-unknown` target. Rustup uses it automatically from the repository root. LLVM/libclang and `protoc` are also required; Node.js is used by the devnet RPC checks.
+The root `rust-toolchain.toml` pins Rust `1.93.0`, `rust-src` and the `wasm32-unknown-unknown` target. Rustup uses it automatically from the repository root. LLVM/libclang and `protoc` are also required; Node.js is used by the devnet RPC checks.
 
 On Ubuntu 22.04/24.04 or Debian Linux:
 
@@ -209,9 +209,9 @@ The check confirms block production and finality, requires PoW and Freeland dige
 ## Benchmarks and multi-node checks
 
 ```sh
-cargo +1.88.0 test -p pallet-freeland-records --features runtime-benchmarks
-cargo +1.88.0 test --release -p pallet-freeland-records synthetic_33k_registry_and_proofs -- --ignored --nocapture
-cargo +1.88.0 build --release
+cargo +1.93.0 test -p pallet-freeland-records --features runtime-benchmarks
+cargo +1.93.0 test --release -p pallet-freeland-records synthetic_33k_registry_and_proofs -- --ignored --nocapture
+cargo +1.93.0 build --release
 node scripts/check-multinode.mjs
 ```
 
@@ -233,7 +233,7 @@ To verify a proof independently:
 
 ```sh
 FREELAND_KIND=passport FREELAND_SUBJECT=0x... FREELAND_AT=0x... \
-  cargo +1.88.0 run --release -p solochain-template-node --example verify_freeland_proof
+  cargo +1.93.0 run --release -p solochain-template-node --example verify_freeland_proof
 ```
 
 `DEVNET_HTTP_URL` defaults to `http://127.0.0.1:9944`; set it to `http://127.0.0.1:9945` for the batch example above.
@@ -253,7 +253,7 @@ FREELAND_KIND=passport FREELAND_SUBJECT=0x... FREELAND_AT=0x... \
 On a fresh local devnet, the development-only example approves an issuer change through the 2-of-3 multisig, waits for the timelock, executes it, then submits and verifies a signed test record:
 
 ```sh
-cargo +1.88.0 run --release -p solochain-template-node --example freeland_devnet
+cargo +1.93.0 run --release -p solochain-template-node --example freeland_devnet
 ```
 
 It connects only to localhost, uses the public development Alice key and contains no real personal data or production credentials.
