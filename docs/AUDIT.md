@@ -52,7 +52,7 @@ Main Net remains on runtime 117. The runtime-119 and validator-4 proposals at bl
 3. The remaining Rust advisories come from the latest published upstream Substrate/libp2p dependency set. They were not hidden by disabling `cargo audit`; a compatible patched upstream set or a reviewed backport is still required.
 4. Android 0.7.15 has a protected production-signed package with application ID `life.mf.wallet.mainnet`, installable beside the legacy debug package. Physical-device biometric, persistence, signing and distribution checks remain separate milestones.
 5. `lockMint` sets issuer to zero, so it also prevents later issuer-approved project-metadata changes. Custom project metadata is not automatically removed when an asset is fully destroyed. These are design limitations for a future cleanup/metadata lifecycle review, not evidence of unauthorized access.
-6. Validator host migration, non-root systemd isolation, encryption of local secret archives and GRANDPA equivocation reporting remain open operational hardening work.
+6. Validators 1 and 2 now run as `mfcoin` under sandboxed systemd services. Validator 3/4 process isolation and the office-local plaintext snapshot still need a working deployment credential; offsite copies are OpenPGP-encrypted and were verified in R2. GRANDPA equivocation reporting remains open.
 7. Historical unissued validator obligations require an explicit governance accounting policy; new payouts must not be presented as recovery of the historical gap.
 
 Further independent review, including external security professionals and reproducible build specialists, remains welcome. Report vulnerabilities through the process in `SECURITY.md`.

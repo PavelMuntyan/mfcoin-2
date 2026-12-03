@@ -6,12 +6,13 @@ Main Net must not start until Testnet 115 has executed runtime 117 after its sch
 
 | Server | Validators | Validator RPC | Validator P2P | Archive RPC / P2P |
 | --- | --- | --- | --- | --- |
-| Primary `65.108.230.60` | 1, 2 | 9980, 9981 | 30460, 30461 | 9984 / 30464 |
-| Failover `138.201.131.105` | 3, 4 | 9982, 9983 | 30462, 30463 | 9985 / 30465 |
+| Moldova `132.243.165.2` | 1, 2 | 9980, 9981 | 30460, 30461 | 9984 / 30464 |
+| Office `213.207.149.6` | 3, 4 | 9982, 9983 | 30462, 30463 | 9984 / 30464 |
+| Primary web host `65.108.230.60` | stopped | stopped | stopped | stopped |
 
-Both servers stage files in `/opt/mfcoin-mainnet`. Chain data is in `/var/lib/mfcoin-mainnet`.
+Active hosts stage files in `/opt/mfcoin-mainnet`. Chain data is in `/var/lib/mfcoin-mainnet`. Validators 1 and 2 run as the unprivileged `mfcoin` user under systemd with `ProtectSystem=strict`, `ProtectHome=yes`, `NoNewPrivileges=yes`, `PrivateTmp=yes` and write access limited to chain data and logs. Their PM2 entries remain stopped; systemd owns restart policy. The migration is idempotent and restores PM2 on a failed health check.
 
-Each server stores only its own two validator and historical payout documents. After the reward-relayer launch, each host also stores only its own relayer document with mode 600 for the persistent local process. Treasury documents stay in the protected deployment secret store and are exposed only to short-lived jobs. Governance documents remain in independent signer vaults and must not be uploaded to GitHub, workflow artifacts or either host. Bootstrap needs only the public governance addresses from `production.mainnet.json`. Never print secret JSON, seed phrases or private keys. Validator RPC ports 9980–9985 are local-only. Public clients use the archive gateway, never a validator. On a host that also serves the website, set `MFC_WEB_PORTS="80 443"` when configuring UFW; never enable default-deny incoming without preserving existing public services.
+Each host stores only its own two validator and historical payout documents. After the reward-relayer launch, each host also stores only its own relayer document with mode 600 for the persistent local process. Treasury documents stay in the protected deployment secret store and are exposed only to short-lived jobs. Governance documents remain in independent signer vaults and must not be uploaded to GitHub, workflow artifacts or either host. Bootstrap needs only the public governance addresses from `production.mainnet.json`. Never print secret JSON, seed phrases or private keys. Validator RPC ports 9980–9985 are local-only. Public clients use the archive gateway, never a validator. On a host that also serves the website, set `MFC_WEB_PORTS="80 443"` when configuring UFW; never enable default-deny incoming without preserving existing public services.
 
 ## Governance custody
 
@@ -27,7 +28,7 @@ Before launch, at least two signers must each hold their own document in an inde
 
 ## Start
 
-Run node and backup commands as `root`, not as the web deployment user.
+Run backup commands as `root`, not as the web deployment user. Validators 1 and 2 run as `mfcoin` under systemd; check them with `systemctl status mfc-mainnet-validator-1 mfc-mainnet-validator-2` and their local RPC ports, not with PM2.
 
 ```bash
 MFC_MAINNET_START=1 MFC_MAINNET_DATA=/var/lib/mfcoin-mainnet \
