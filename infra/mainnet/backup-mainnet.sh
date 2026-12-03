@@ -56,7 +56,7 @@ chmod 600 "$plaintext"
 tar -tzf "$plaintext" >/dev/null
 GNUPGHOME="$GPG_HOME" gpg --batch --yes --trust-model always --recipient "$RECIPIENT" --encrypt --output "$archive" "$plaintext"
 chmod 600 "$archive"
-packets=$(gpg --list-packets "$archive" 2>&1)
+packets=$(gpg --list-packets "$archive" 2>&1 || true)
 grep -q ':pubkey enc packet:' <<< "$packets"
 grep -Eq ':(aead encrypted packet|encrypted data packet):' <<< "$packets"
 shred -u "$plaintext" 2>/dev/null || rm -f "$plaintext"
