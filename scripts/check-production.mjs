@@ -88,6 +88,7 @@ async function startNode(name, rpcPort, p2pPort, bootnodes = []) {
     log.end();
   });
   await waitFor(`${name} RPC`, () => rpc(rpcPort, "chain_getHeader"), 45_000);
+  assert.equal(await rpc(rpcPort, "system_chain"), "MFCoin 2.0", `${name} RPC belongs to a different chain`);
 }
 
 async function stopNode(entry) {
@@ -115,7 +116,9 @@ try {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024
   });
-  if (exported.status !== 0) throw new Error(`Could not export production genesis: ${exported.stderr}`);
+  if (exported.status !== 0) {
+    throw new Error(`Could not export production genesis: status=${exported.status} signal=${exported.signal} error=${exported.error?.message} stderr=${exported.stderr}`);
+  }
   const spec = JSON.parse(exported.stdout);
   const genesis = spec.genesis.runtimeGenesis;
   const runtime = genesis.config ?? genesis.patch;
@@ -128,14 +131,14 @@ try {
   assert.ok(runtime.grandpa.authorities.every(([id]) => typeof id === "string"));
   assert.ok(runtime.freelandRecords.governanceAccount);
 
-  await startNode("alice", 9960, 30440);
-  await waitFor("Alice PoW blocks", async () => Number((await rpc(9960, "chain_getHeader")).number) >= 2);
-  const peerId = await rpc(9960, "system_localPeerId");
-  await startNode("bob", 9961, 30441, [`/ip4/127.0.0.1/tcp/30440/p2p/${peerId}`]);
-  await waitFor("two-validator finality", async () => (await finalized(9960)).number >= 3);
+  await startNode("alice", 19660, 30640);
+  await waitFor("Alice PoW blocks", async () => Number((await rpc(19660, "chain_getHeader")).number) >= 2);
+  const peerId = await rpc(19660, "system_localPeerId");
+  await startNode("bob", 19661, 30641, [`/ip4/127.0.0.1/tcp/30640/p2p/${peerId}`]);
+  await waitFor("two-validator finality", async () => (await finalized(19660)).number >= 3);
 
   const governance = spawnSync(example, [], {
-    env: { ...env, DEVNET_WS_URL: "ws://127.0.0.1:9960" },
+    env: { ...env, DEVNET_WS_URL: "ws://127.0.0.1:19660" },
     encoding: "utf8",
     timeout: 180_000,
     maxBuffer: 16 * 1024 * 1024
@@ -143,18 +146,18 @@ try {
   if (governance.status !== 0) throw new Error(`Governance example failed: ${governance.stdout}\n${governance.stderr}`);
 
   const { head, evidence } = await waitFor("two-validator GRANDPA evidence", async () => {
-    const head = await finalized(9960);
-    const evidence = await rpc(9960, "mfc_validatorEvidence", [head.hash]);
+    const head = await finalized(19660);
+    const evidence = await rpc(19660, "mfc_validatorEvidence", [head.hash]);
     return { head, evidence };
   });
   assert.equal(evidence.verified, true);
   assert.equal(evidence.precommitCount, 2);
-  const info = await rpc(9960, "freeland_latestBlockInfo", [head.hash]);
-  const record = await rpc(9960, "freeland_latestRecord", ["passport", `0x${"11".repeat(32)}`, head.hash]);
+  const info = await rpc(19660, "freeland_latestBlockInfo", [head.hash]);
+  const record = await rpc(19660, "freeland_latestRecord", ["passport", `0x${"11".repeat(32)}`, head.hash]);
   assert.ok(record, "Synthetic passport record was not finalized");
   assert.ok(info?.infoRoot, "Missing Freeland info root");
-  assert.equal(await rpc(9960, "system_chain"), "MFCoin 2.0");
-  const chainType = await rpc(9960, "system_chainType");
+  assert.equal(await rpc(19660, "system_chain"), "MFCoin 2.0");
+  const chainType = await rpc(19660, "system_chainType");
   assert.equal(chainType.chainType || chainType, "Live");
 
   console.log(governance.stdout.trim());

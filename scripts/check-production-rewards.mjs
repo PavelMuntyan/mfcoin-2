@@ -84,6 +84,7 @@ async function startNode(name, rpcPort, p2pPort, bootnodes = [], disableGrandpa 
     log.end();
   });
   await waitFor(`${name} RPC`, () => rpc(rpcPort, "chain_getHeader"), 45_000);
+  assert.equal(await rpc(rpcPort, "system_chain"), "MFCoin Rewards Test", `${name} RPC belongs to a different chain`);
   return entry;
 }
 
@@ -102,7 +103,7 @@ async function stopAll() {
 
 function runExample(binary, environment = {}) {
   const result = spawnSync(binary, [], {
-    env: { ...process.env, DEVNET_WS_URL: "ws://127.0.0.1:9960", ...environment },
+    env: { ...process.env, DEVNET_WS_URL: "ws://127.0.0.1:19660", ...environment },
     encoding: "utf8",
     timeout: 180_000,
     maxBuffer: 16 * 1024 * 1024
@@ -136,20 +137,20 @@ try {
   assert.equal(runtime.mfcRewards.enabled, true);
   assert.equal(runtime.mfcRewards.activationBlock, 12);
 
-  let alice = await startNode("alice", 9960, 30440, [], delayFinality);
-  await waitFor("Alice PoW blocks", async () => Number((await rpc(9960, "chain_getHeader")).number) >= (delayFinality ? 24 : 2));
+  let alice = await startNode("alice", 19660, 30640, [], delayFinality);
+  await waitFor("Alice PoW blocks", async () => Number((await rpc(19660, "chain_getHeader")).number) >= (delayFinality ? 24 : 2));
   if (delayFinality) {
-    const genesisHash = await rpc(9960, "chain_getBlockHash", [0]);
-    assert.equal(await rpc(9960, "chain_getFinalizedHead"), genesisHash);
+    const genesisHash = await rpc(19660, "chain_getBlockHash", [0]);
+    assert.equal(await rpc(19660, "chain_getFinalizedHead"), genesisHash);
     await stopNode(alice);
-    alice = await startNode("alice", 9960, 30440);
+    alice = await startNode("alice", 19660, 30640);
     assert.ok(alice);
   }
-  const peerId = await rpc(9960, "system_localPeerId");
-  await startNode("bob", 9961, 30441, [`/ip4/127.0.0.1/tcp/30440/p2p/${peerId}`]);
+  const peerId = await rpc(19660, "system_localPeerId");
+  await startNode("bob", 19661, 30641, [`/ip4/127.0.0.1/tcp/30640/p2p/${peerId}`]);
   await waitFor("mature two-validator finality", async () => {
-    const hash = await rpc(9960, "chain_getFinalizedHead");
-    const header = await rpc(9960, "chain_getHeader", [hash]);
+    const hash = await rpc(19660, "chain_getFinalizedHead");
+    const header = await rpc(19660, "chain_getHeader", [hash]);
     return Number(header.number) >= (delayFinality ? 30 : 22);
   });
 
@@ -178,7 +179,7 @@ try {
     assert.match(claim, /duplicate_release_rejected=true/);
   }
   assert.match(claim, /validator_credit_claimed=true/);
-  const totals = await rpc(9960, "mfc_rewardTotals", [null]);
+  const totals = await rpc(19660, "mfc_rewardTotals", [null]);
   assert.ok(BigInt(totals.validatorPaid) > 0n);
   assert.equal(
     BigInt(totals.minted),
