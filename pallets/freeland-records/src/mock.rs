@@ -77,3 +77,13 @@ pub fn new_test_ext() -> sp_io::TestExternalities {
 		.unwrap();
 	storage.into()
 }
+
+pub fn new_test_ext_with_issuers(
+	issuers: Vec<(crate::RecordKind, sp_core::crypto::AccountId32, bool)>,
+) -> sp_io::TestExternalities {
+	let mut storage = frame_system::GenesisConfig::<Test>::default().build_storage().unwrap();
+	crate::GenesisConfig::<Test> { issuers, ..Default::default() }
+		.assimilate_storage(&mut storage)
+		.unwrap();
+	storage.into()
+}

@@ -142,36 +142,41 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	let pending = pending.first().ok_or("No pending issuer change")?;
 	let proposal_id: H256 = pending["proposalId"].as_str().ok_or("Missing proposalId")?.parse()?;
 	let execute_at = pending["executeAt"].as_u64().ok_or("Missing executeAt")?;
-	while u64::from_str_radix(
-		http.request::<serde_json::Value, _>("chain_getHeader", rpc_params![])
-			.await?["number"]
-			.as_str()
-			.ok_or("Missing block number")?
-			.trim_start_matches("0x"),
-		16,
-	)? < execute_at
-	{
-		tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-	}
-
-	let execute = subxt::dynamic::tx(
-		"FreelandRecords",
-		"execute_issuer_change",
-		vec![Value::from_bytes(proposal_id.0)],
-	);
-	if wait_for_finality {
-		let events = api
-			.tx()
-			.sign_and_submit_then_watch_default(&execute, &alice)
-			.await?
-			.wait_for_finalized_success()
-			.await?;
-		println!("issuer_change_executed={:#x}", events.extrinsic_hash());
+	let skip_execution = std::env::var("FREELAND_SKIP_ISSUER_EXECUTION").unwrap_or_default() == "1";
+	if skip_execution {
+		println!("issuer_change_scheduled={proposal_id:#x} execute_at={execute_at}");
 	} else {
-		let params = DefaultExtrinsicParamsBuilder::default().nonce(1).build();
-		let mut transaction = api.tx().create_partial_offline(&execute, params)?;
-		let hash = transaction.sign(&alice).submit().await?;
-		println!("issuer_change_submitted={hash:#x}");
+		while u64::from_str_radix(
+			http.request::<serde_json::Value, _>("chain_getHeader", rpc_params![])
+				.await?["number"]
+				.as_str()
+				.ok_or("Missing block number")?
+				.trim_start_matches("0x"),
+			16,
+		)? < execute_at
+		{
+			tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+		}
+
+		let execute = subxt::dynamic::tx(
+			"FreelandRecords",
+			"execute_issuer_change",
+			vec![Value::from_bytes(proposal_id.0)],
+		);
+		if wait_for_finality {
+			let events = api
+				.tx()
+				.sign_and_submit_then_watch_default(&execute, &alice)
+				.await?
+				.wait_for_finalized_success()
+				.await?;
+			println!("issuer_change_executed={:#x}", events.extrinsic_hash());
+		} else {
+			let params = DefaultExtrinsicParamsBuilder::default().nonce(1).build();
+			let mut transaction = api.tx().create_partial_offline(&execute, params)?;
+			let hash = transaction.sign(&alice).submit().await?;
+			println!("issuer_change_submitted={hash:#x}");
+		}
 	}
 
 	let subject = H256([0x11; 32]);

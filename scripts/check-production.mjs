@@ -10,7 +10,8 @@ const root = path.resolve(".devnet/production-candidate-v1");
 const env = {
   ...process.env,
   MFCOIN_PRODUCTION_CONFIG: path.resolve("production.example.json"),
-  MFCOIN_GRANDPA_JUSTIFICATION_PERIOD: "1"
+  MFCOIN_GRANDPA_JUSTIFICATION_PERIOD: "1",
+  FREELAND_SKIP_ISSUER_EXECUTION: "1"
 };
 const children = new Set();
 

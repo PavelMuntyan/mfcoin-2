@@ -281,6 +281,8 @@ pub mod pallet {
 		#[serde(default)]
 		pub records: Vec<FreelandRecord<sp_core::crypto::AccountId32>>,
 		#[serde(default)]
+		pub issuers: Vec<(RecordKind, sp_core::crypto::AccountId32, bool)>,
+		#[serde(default)]
 		pub governance_account: Option<sp_core::crypto::AccountId32>,
 		#[serde(skip)]
 		pub _phantom: core::marker::PhantomData<T>,
@@ -289,6 +291,11 @@ pub mod pallet {
 	#[pallet::genesis_build]
 	impl<T: Config> BuildGenesisConfig for GenesisConfig<T> {
 		fn build(&self) {
+			for (kind, issuer, allowed) in &self.issuers {
+				let issuer = T::AccountId::decode(&mut &issuer.encode()[..])
+					.expect("genesis issuer uses the runtime account encoding");
+				IssuerPermissions::<T>::set(kind, issuer, *allowed);
+			}
 			for record in &self.records {
 				assert_eq!(record.version, RECORD_VERSION, "unsupported genesis record version");
 				let record = FreelandRecord::<T::AccountId> {

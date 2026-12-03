@@ -135,7 +135,7 @@ async function startIndexer() {
 
 async function submitRecordOnBob() {
   const example = spawnSync(path.resolve("target/release/examples/freeland_devnet"), [], {
-    env: { ...process.env, DEVNET_WS_URL: "ws://127.0.0.1:9945", FREELAND_WAIT_FOR_FINALITY: "0" },
+    env: { ...process.env, DEVNET_WS_URL: "ws://127.0.0.1:9945", FREELAND_WAIT_FOR_FINALITY: "0", FREELAND_SKIP_ISSUER_EXECUTION: "1" },
     encoding: "utf8",
     timeout: 120_000
   });

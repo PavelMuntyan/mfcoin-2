@@ -198,6 +198,17 @@ fn replay_is_rejected_and_next_nonce_is_accepted() {
 }
 
 #[test]
+fn genesis_issuers_are_applied() {
+	let issuer = sp_core::crypto::AccountId32::new([1; 32]);
+	let issuer_bytes: &[u8; 32] = issuer.as_ref();
+	let expected = u64::from_le_bytes(issuer_bytes[..8].try_into().unwrap());
+	new_test_ext_with_issuers(vec![(RecordKind::Passport, issuer.clone(), true)]).execute_with(|| {
+		assert!(IssuerPermissions::<Test>::get(RecordKind::Passport, expected));
+		assert!(!IssuerPermissions::<Test>::get(RecordKind::Document, expected));
+	});
+}
+
+#[test]
 fn invalid_action_and_revoked_issuer_are_rejected() {
 	new_test_ext().execute_with(|| {
 		allow(RecordKind::Passport, 1);

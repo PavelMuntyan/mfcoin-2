@@ -60,9 +60,16 @@ pub fn development_chain_spec() -> Result<ChainSpec, String> {
 	.with_genesis_config_preset_name(sp_genesis_builder::DEV_RUNTIME_PRESET);
 	let builder = match synthetic_records()? {
 		Some(records) => builder.with_genesis_config_patch(json!({
-			"freelandRecords": { "records": records }
+			"freelandRecords": {
+				"records": records,
+				"issuers": [["passport", Sr25519Keyring::Alice.to_account_id(), true]]
+			}
 		})),
-		None => builder,
+		None => builder.with_genesis_config_patch(json!({
+			"freelandRecords": {
+				"issuers": [["passport", Sr25519Keyring::Alice.to_account_id(), true]]
+			}
+		})),
 	};
 	Ok(builder.build())
 }
@@ -100,6 +107,8 @@ struct ProductionConfig {
 	governance_signatories: Vec<AccountId32>,
 	#[serde(default)]
 	governance_threshold: Option<u16>,
+	#[serde(default)]
+	genesis_issuers: Vec<(RecordKind, AccountId32, bool)>,
 	endowed_accounts: Vec<(AccountId32, u128)>,
 	#[serde(default)]
 	network: Option<ProductionNetwork>,
@@ -219,7 +228,7 @@ fn production_chain_spec_from_config(config: ProductionConfig) -> Result<ChainSp
 		"balances": { "balances": config.endowed_accounts },
 		"grandpa": { "authorities": authorities },
 		"mfcGovernance": { "governanceAccount": governance_account.clone() },
-		"freelandRecords": { "governanceAccount": governance_account },
+		"freelandRecords": { "governanceAccount": governance_account, "issuers": config.genesis_issuers },
 		"assets": { "nextAssetId": 1 },
 	});
 	if let Some(rewards) = config.rewards {
@@ -272,6 +281,7 @@ mod tests {
 				Sr25519Keyring::Alice.to_account_id(),
 			],
 			governance_threshold: None,
+			genesis_issuers: vec![],
 			endowed_accounts: vec![
 				(Sr25519Keyring::Alice.to_account_id(), 1_000_000_000_000),
 				(Sr25519Keyring::Bob.to_account_id(), 1_000_000_000_000),
