@@ -100,6 +100,8 @@ done
 
 systemctl daemon-reload
 systemctl enable --now "$SERVICE"
+AUTHORITY=$(curl -fsS --max-time 3 -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"grandpa_authorities","params":[]}' "http://127.0.0.1:$RPC_PORT" | node -e 'let input="";process.stdin.on("data",chunk=>input+=chunk).on("end",()=>{const value=JSON.parse(input);const authority=value.result?.[Number(process.argv[1])-1]?.[0];if(!authority)process.exit(1);process.stdout.write(authority.replace(/^0x/,""))})' "$INDEX")
+[[ -f "$DATA/chains/mfcoin2-mainnet-mfc20/keystore/6772616e$AUTHORITY" ]]
 for attempt in $(seq 1 40); do
   if [[ "$(systemctl is-active "$SERVICE" || true)" == "active" ]] && curl -fsS --max-time 3 -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"system_health","params":[]}' "http://127.0.0.1:$RPC_PORT" | node -e 'let input="";process.stdin.on("data",chunk=>input+=chunk).on("end",()=>{const value=JSON.parse(input);if(value.result&&value.result.peers>=1)process.exit(0);process.exit(1)})'; then
     pm2 save
