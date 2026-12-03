@@ -181,7 +181,7 @@ A transfer to the zero account locks native MFC but does not decrease `Balances.
 
 ### Passport rehearsal website
 
-The `/passport` list and `/passports/create` on `https://mf.life` require the viewer credential. Individual `/passport/UUID` pages are intentionally public to anyone who knows the exact link, without a Private view key, so a verifier can inspect the shared record. Do not invent a UUID, enumerate private records or ask the user for passport scans, MRZ or other private KYC. These website records are not evidence that Main Net is live; on-chain Freeland records contain commitments and hashes, not the raw passport fields shown by the rehearsal service.
+The `/passport` list and `/passports/create` on `https://mf.life` require the viewer credential. Individual `/passport/UUID` pages expose only the public identifier, issuer, status and payload commitment to anyone who knows the exact link. Personal fields, photos and the embedded passport JSON require a short-lived viewer session established with the viewer credential. Do not invent a UUID, enumerate private records or ask the user for passport scans, MRZ or other private KYC. These website records are not evidence that Main Net is live; on-chain Freeland records contain commitments and hashes, not raw passport fields.
 
 ### Password or backup problems
 
