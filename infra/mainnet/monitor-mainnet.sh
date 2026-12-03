@@ -43,7 +43,7 @@ rewards=$(rpc "$REWARD_PORT" mfc_rewardTotals '[null]')
 validator_paid=$(node -pe 'JSON.parse(require("fs").readFileSync(0, "utf8")).result.validatorPaid' <<< "$rewards")
 treasury_paid=$(node -pe 'JSON.parse(require("fs").readFileSync(0, "utf8")).result.treasuryPaid' <<< "$rewards")
 now=$(date +%s)
-read -r previous_validator_time previous_treasury_time previous_validator_paid previous_treasury_paid <<< "$(node -e 'const fs=require("fs");const file=process.argv[1];if(!fs.existsSync(file)){console.log("0 0 0 0");process.exit(0)}const value=JSON.parse(fs.readFileSync(file,"utf8"));console.log(value.validatorTime,value.treasuryTime,BigInt(value.validatorPaid),BigInt(value.treasuryPaid))' "$REWARD_STATE")"
+read -r previous_validator_time previous_treasury_time previous_validator_paid previous_treasury_paid <<< "$(node -e 'const fs=require("fs");const file=process.argv[1];if(!fs.existsSync(file)){console.log("0 0 0 0");process.exit(0)}const value=JSON.parse(fs.readFileSync(file,"utf8"));console.log(value.validatorTime,value.treasuryTime,value.validatorPaid,value.treasuryPaid)' "$REWARD_STATE")"
 node -e 'if(BigInt(process.argv[1])<BigInt(process.argv[2]))process.exit(1)' "$validator_paid" "$previous_validator_paid" || { echo "validatorPaid decreased: previous=$previous_validator_paid current=$validator_paid" >&2; exit 1; }
 node -e 'if(BigInt(process.argv[1])<BigInt(process.argv[2]))process.exit(1)' "$treasury_paid" "$previous_treasury_paid" || { echo "treasuryPaid decreased: previous=$previous_treasury_paid current=$treasury_paid" >&2; exit 1; }
 validator_time=$previous_validator_time
