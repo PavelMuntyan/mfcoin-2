@@ -56,7 +56,7 @@ for index in "$START" "$((START + 1))"; do
   fi
   base="$DATA/validator-$index"
   mkdir -p "$base"
-  if [[ ! -f "$base/chains/mfcoin2-mainnet/network/secret_ed25519" ]]; then
+  if [[ ! -f "$base/chains/mfcoin2-mainnet-mfc20/network/secret_ed25519" ]]; then
     "$NODE" key generate-node-key --base-path "$base" --chain "$ROOT/chain-spec-raw.json" >/dev/null
   fi
   seed_file=$(mktemp "$DATA/validator-$index-grandpa-seed.XXXXXX")
@@ -69,7 +69,7 @@ for index in "$START" "$((START + 1))"; do
   trap - EXIT
   payout=${founder_payouts[index - 1]}
   if [[ "$START" == "1" && "$index" == "2" && -z "$BOOTNODE" ]]; then
-    peer_id=$("$NODE" key inspect-node-key --file "$DATA/validator-1/chains/mfcoin2-mainnet/network/secret_ed25519")
+    peer_id=$("$NODE" key inspect-node-key --file "$DATA/validator-1/chains/mfcoin2-mainnet-mfc20/network/secret_ed25519")
     BOOTNODE="/ip4/127.0.0.1/tcp/30460/p2p/$peer_id"
   fi
   args=(

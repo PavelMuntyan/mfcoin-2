@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 ROOT=${MFC_MAINNET_ROOT:-/opt/mfcoin-mainnet}
 DATA=${MFC_MAINNET_DATA:-/var/lib/mfcoin-mainnet}
