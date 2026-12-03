@@ -4,7 +4,7 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 use codec::{Decode, Encode, MaxEncodedLen};
-use frame_support::pallet_prelude::{BoundedVec, RuntimeDebug, TypeInfo};
+use frame_support::pallet_prelude::{BoundedVec, Debug, TypeInfo};
 use frame_support::traits::tokens::{fungibles::Mutate, Fortitude, Precision, Preservation};
 pub use pallet::*;
 
@@ -20,7 +20,7 @@ pub type LogoData = BoundedVec<u8, frame_support::traits::ConstU32<65_536>>;
 pub type Website = BoundedVec<u8, frame_support::traits::ConstU32<256>>;
 pub type XHandle = BoundedVec<u8, frame_support::traits::ConstU32<64>>;
 
-#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, Debug, TypeInfo)]
 pub struct ProjectMetadata {
 	pub logo_mime: LogoMime,
 	pub logo_data: LogoData,

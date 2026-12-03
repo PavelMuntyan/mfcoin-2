@@ -90,7 +90,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	);
 	let alice = dev::alice();
 	if !already_released {
-		api.tx()
+		api.tx().await?
 			.sign_and_submit_then_watch_default(&release, &alice)
 			.await?
 			.wait_for_finalized_success()
@@ -137,7 +137,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 			Value::from_bytes(AsRef::<[u8]>::as_ref(&signature)),
 		],
 	);
-	api.tx()
+	api.tx().await?
 		.sign_and_submit_then_watch_default(&register, &alice)
 		.await?
 		.wait_for_finalized_success()
@@ -147,7 +147,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		"claim_validator_credit",
 		vec![Value::u128(target.into()), Value::from_bytes(hex_hash(authority.as_ref()).0)],
 	);
-	api.tx()
+	api.tx().await?
 		.sign_and_submit_then_watch_default(&claim, &alice)
 		.await?
 		.wait_for_finalized_success()
@@ -162,7 +162,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	println!("validator_credit_claimed=true paid={credit}");
 
 	let replay = api
-		.tx()
+		.tx().await?
 		.sign_and_submit_then_watch_default(&release, &alice)
 		.await?
 		.wait_for_finalized_success()

@@ -1,5 +1,5 @@
 use crate as pallet_mfc_assets_meta;
-use frame_support::{derive_impl, traits::{ConstU32, ConstU64, VariantCountOf}};
+use frame_support::{derive_impl, traits::{ConstU32, ConstU64}};
 use sp_runtime::BuildStorage;
 
 type Block = frame_system::mocking::MockBlock<Test>;
@@ -52,8 +52,6 @@ impl pallet_balances::Config for Test {
 	type RuntimeEvent = RuntimeEvent;
 	type RuntimeHoldReason = RuntimeHoldReason;
 	type RuntimeFreezeReason = RuntimeFreezeReason;
-	type FreezeIdentifier = RuntimeFreezeReason;
-	type MaxFreezes = VariantCountOf<RuntimeFreezeReason>;
 	type DoneSlashHandler = ();
 }
 
@@ -76,7 +74,8 @@ impl pallet_assets::Config for Test {
 	type Freezer = ();
 	type Holder = ();
 	type Extra = ();
-	type CallbackHandle = pallet_assets::AutoIncAssetId<Test>;
+	type AssetIdAllocator = pallet_assets::AutoIncAssetId<Test>;
+	type CallbackHandle = ();
 	type WeightInfo = ();
 }
 

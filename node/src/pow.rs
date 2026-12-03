@@ -216,23 +216,23 @@ pub fn find_seal_with_stride(
     None
 }
 
-pub struct PowRpc<L, R>
+pub struct PowRpc<L>
 where
 	L: JustificationSyncLink<Block>,
 {
-	worker: Arc<Mutex<Option<MiningHandle<Block, Sha256Algorithm, L, R>>>>,
+	worker: Arc<Mutex<Option<MiningHandle<Block, Sha256Algorithm, L>>>>,
 	client: Arc<FullClient>,
 }
 
-impl<L, R> PowRpc<L, R>
+impl<L> PowRpc<L>
 where
 	L: JustificationSyncLink<Block>,
 {
-	pub fn new(worker: Arc<Mutex<Option<MiningHandle<Block, Sha256Algorithm, L, R>>>>, client: Arc<FullClient>) -> Self {
+	pub fn new(worker: Arc<Mutex<Option<MiningHandle<Block, Sha256Algorithm, L>>>>, client: Arc<FullClient>) -> Self {
 		Self { worker, client }
 	}
 
-	fn mining_handle(&self) -> RpcResult<Option<MiningHandle<Block, Sha256Algorithm, L, R>>> {
+	fn mining_handle(&self) -> RpcResult<Option<MiningHandle<Block, Sha256Algorithm, L>>> {
 		let worker = self.worker.lock().map_err(|_| {
 			ErrorObjectOwned::owned(INTERNAL_ERROR_CODE, "PoW worker lock is poisoned", None::<()>)
 		})?;
@@ -249,10 +249,9 @@ pub trait PowMining {
 	fn submit_pow_seal(&self, best_hash: H256, seal: String) -> RpcResult<bool>;
 }
 
-impl<L, R> PowMiningServer for PowRpc<L, R>
+impl<L> PowMiningServer for PowRpc<L>
 where
 	L: JustificationSyncLink<Block> + 'static,
-	R: Send + Sync + 'static,
 {
 	fn pow_work(&self) -> RpcResult<Option<Value>> {
 		let Some(worker) = self.mining_handle()? else {

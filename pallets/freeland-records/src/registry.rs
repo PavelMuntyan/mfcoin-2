@@ -1,7 +1,7 @@
 use super::RecordKind;
 use alloc::{collections::BTreeMap, vec::Vec};
 use codec::{Decode, Encode, MaxEncodedLen};
-use frame_support::pallet_prelude::{RuntimeDebug, TypeInfo};
+use frame_support::pallet_prelude::{Debug, TypeInfo};
 use sp_core::H256;
 
 pub const REGISTRY_DEPTH: u16 = 256;
@@ -11,7 +11,7 @@ const REGISTRY_LEAF_DOMAIN: &[u8] = b"MFC/freeland-smt-leaf/v1";
 const REGISTRY_EMPTY_LEAF_DOMAIN: &[u8] = b"MFC/freeland-smt-empty-leaf/v1";
 const REGISTRY_NODE_DOMAIN: &[u8] = b"MFC/freeland-smt-node/v1";
 
-#[derive(Clone, Copy, Decode, Encode, Eq, MaxEncodedLen, Ord, PartialEq, PartialOrd, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Copy, Decode, Encode, Eq, MaxEncodedLen, Ord, PartialEq, PartialOrd, Debug, TypeInfo)]
 #[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct RegistryEntry {
 	pub kind: RecordKind,
@@ -19,7 +19,7 @@ pub struct RegistryEntry {
 	pub record_id: H256,
 }
 
-#[derive(Clone, Decode, Encode, Eq, PartialEq, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Decode, Encode, Eq, PartialEq, Debug, TypeInfo)]
 #[cfg_attr(feature = "std", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase"))]
 pub struct RegistryProof {
 	pub kind: RecordKind,

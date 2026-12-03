@@ -29,7 +29,7 @@ frame-system.workspace = true
 futures = { features = ["thread-pool"], workspace = true }
 futures-timer.workspace = true
 sp-crypto-hashing.workspace = true
-jsonrpsee = { features = ["server"], workspace = true }
+jsonrpsee = { features = ["macros", "server"], workspace = true }
 mfcoin-address.default-features = true
 mfcoin-address.workspace = true
 pallet-freeland-records.default-features = true
@@ -116,6 +116,7 @@ std = ["solochain-template-runtime/std"]
 runtime-benchmarks = [
 	"frame-benchmarking-cli/runtime-benchmarks",
 	"frame-system/runtime-benchmarks",
+	"pallet-staking/runtime-benchmarks",
 	"pallet-transaction-payment/runtime-benchmarks",
 	"sc-service/runtime-benchmarks",
 	"solochain-template-runtime/runtime-benchmarks",

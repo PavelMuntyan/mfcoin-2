@@ -8,7 +8,7 @@ mod mock;
 mod tests;
 
 use codec::{Decode, Encode, MaxEncodedLen};
-use frame_support::{pallet_prelude::{RuntimeDebug, TypeInfo}, traits::{ConstU32, UnfilteredDispatchable}};
+use frame_support::{pallet_prelude::{Debug, TypeInfo}, traits::{ConstU32, UnfilteredDispatchable}};
 use sp_runtime::Saturating;
 use sp_core::H256;
 
@@ -17,7 +17,7 @@ pub use pallet::*;
 pub type RuntimeCode = frame_support::BoundedVec<u8, ConstU32<3_000_000>>;
 pub type GovernanceAuthorities = frame_support::BoundedVec<(pallet_grandpa::AuthorityId, u64), ConstU32<32>>;
 
-#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, Debug, TypeInfo)]
 pub enum Proposal<AccountId, BlockNumber> {
     SetCode {
         code: RuntimeCode,

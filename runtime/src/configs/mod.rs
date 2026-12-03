@@ -26,7 +26,7 @@
 // Substrate and Polkadot dependencies
 use frame_support::{
 	derive_impl, parameter_types,
-	traits::{ConstU128, ConstU32, ConstU64, ConstU8, VariantCountOf},
+	traits::{ConstU128, ConstU32, ConstU64, ConstU8},
 	weights::{
 		constants::{RocksDbWeight, WEIGHT_REF_TIME_PER_SECOND},
 		ConstantMultiplier, Weight, WeightToFeeCoefficient, WeightToFeeCoefficients,
@@ -56,7 +56,7 @@ parameter_types! {
 		Weight::from_parts(2u64 * WEIGHT_REF_TIME_PER_SECOND, u64::MAX),
 		NORMAL_DISPATCH_RATIO,
 	);
-	pub RuntimeBlockLength: BlockLength = BlockLength::max_with_normal_ratio(5 * 1024 * 1024, NORMAL_DISPATCH_RATIO);
+	pub RuntimeBlockLength: BlockLength = BlockLength::builder().normal_ratio(5 * 1024 * 1024, NORMAL_DISPATCH_RATIO).build();
 	pub const SS58Prefix: u8 = 42;
 }
 
@@ -132,8 +132,6 @@ impl pallet_balances::Config for Runtime {
 	type ExistentialDeposit = ConstU128<EXISTENTIAL_DEPOSIT>;
 	type AccountStore = System;
 	type WeightInfo = pallet_balances::weights::SubstrateWeight<Runtime>;
-	type FreezeIdentifier = RuntimeFreezeReason;
-	type MaxFreezes = VariantCountOf<RuntimeFreezeReason>;
 	type RuntimeHoldReason = RuntimeHoldReason;
 	type RuntimeFreezeReason = RuntimeFreezeReason;
 	type DoneSlashHandler = ();
@@ -158,7 +156,8 @@ impl pallet_assets::Config for Runtime {
 	type Freezer = ();
 	type Holder = ();
 	type Extra = ();
-	type CallbackHandle = pallet_assets::AutoIncAssetId<Runtime>;
+	type AssetIdAllocator = pallet_assets::AutoIncAssetId<Runtime>;
+	type CallbackHandle = ();
 	type WeightInfo = pallet_assets::weights::SubstrateWeight<Runtime>;
 }
 
@@ -252,6 +251,13 @@ mod tests {
 	use super::*;
 	use crate::UNIT;
 	use sp_runtime::traits::{Convert, One};
+
+	#[test]
+	fn block_length_preserves_the_normal_dispatch_ratio() {
+		let length = <RuntimeBlockLength as frame_support::traits::Get<BlockLength>>::get();
+		assert_eq!(*length.max.get(frame_support::pallet_prelude::DispatchClass::Normal), 75 * 5 * 1024 * 1024 / 100);
+		assert_eq!(*length.max.get(frame_support::pallet_prelude::DispatchClass::Operational), 5 * 1024 * 1024);
+	}
 
 	#[test]
 	fn weight_fee_is_one_percent_of_ref_time() {

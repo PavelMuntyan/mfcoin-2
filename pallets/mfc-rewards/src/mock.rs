@@ -1,7 +1,7 @@
 use crate as pallet_mfc_rewards;
 use frame_support::{
 	derive_impl,
-	traits::{ConstU32, ConstU64, VariantCountOf},
+	traits::{ConstU32, ConstU64},
 };
 use sp_core::{crypto::AccountId32, Void};
 use sp_keyring::Ed25519Keyring;
@@ -59,8 +59,6 @@ impl pallet_balances::Config for Test {
 	type RuntimeEvent = RuntimeEvent;
 	type RuntimeHoldReason = RuntimeHoldReason;
 	type RuntimeFreezeReason = RuntimeFreezeReason;
-	type FreezeIdentifier = RuntimeFreezeReason;
-	type MaxFreezes = VariantCountOf<RuntimeFreezeReason>;
 	type DoneSlashHandler = ();
 }
 

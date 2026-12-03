@@ -33,7 +33,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		"claim_validator_credit",
 		vec![Value::u128(target.into()), Value::from_bytes(authority_hash.0)],
 	);
-	api.tx()
+	api.tx().await?
 		.sign_and_submit_then_watch_default(&claim, &relayer)
 		.await?
 		.wait_for_finalized_success()

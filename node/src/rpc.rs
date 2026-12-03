@@ -34,7 +34,7 @@ use sp_consensus_grandpa::GrandpaApi;
 use sp_core::H256;
 
 /// Full client dependencies.
-pub struct FullDeps<C, P, L, R>
+pub struct FullDeps<C, P: ?Sized, L>
 where
 	L: JustificationSyncLink<Block>,
 {
@@ -43,7 +43,7 @@ where
 	/// Transaction pool instance.
 	pub pool: Arc<P>,
 	/// External PoW mining handle when mining RPC is explicitly enabled.
-	pub pow: Option<PowRpc<L, R>>,
+	pub pow: Option<PowRpc<L>>,
 }
 
 /// Read-only Freeland registry queries.
@@ -479,8 +479,8 @@ fn record_json(record: FreelandRecord<AccountId>) -> Value {
 }
 
 /// Instantiate all full RPC extensions.
-pub fn create_full<C, P, L, R>(
-	deps: FullDeps<C, P, L, R>,
+pub fn create_full<C, P, L>(
+	deps: FullDeps<C, P, L>,
 ) -> Result<RpcModule<()>, Box<dyn std::error::Error + Send + Sync>>
 where
 	C: ProvideRuntimeApi<Block>,
@@ -495,9 +495,8 @@ where
 	C::Api: FreelandRuntimeApi<Block, AccountId>,
 	C::Api: MfcRewardsRuntimeApi<Block, AccountId, Balance>,
 	C::Api: sp_consensus_grandpa::GrandpaApi<Block>,
-	P: TransactionPool + 'static,
+	P: TransactionPool + 'static + ?Sized,
 	L: JustificationSyncLink<Block> + 'static,
-	R: Send + Sync + 'static,
 {
 	use crate::pow::PowMiningServer;
 	use pallet_transaction_payment_rpc::{TransactionPayment, TransactionPaymentApiServer};

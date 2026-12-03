@@ -66,70 +66,70 @@ mfcoin-address = { path = "./primitives/address", default-features = false }
 pallet-template = { path = "./pallets/template", default-features = false }
 clap = { version = "4.5.13" }
 finality-grandpa = { version = "0.16.3", default-features = false, features = ["derive-codec"] }
-frame-benchmarking-cli = { version = "53.0.0", default-features = false }
-frame-metadata-hash-extension = { version = "0.13.0", default-features = false }
-frame-system = { version = "45.0.0", default-features = false }
-futures = { version = "0.3.31" }
+frame-benchmarking-cli = { version = "65.0.0", default-features = false }
+frame-metadata-hash-extension = { version = "0.18.0", default-features = false }
+frame-system = { version = "50.0.0", default-features = false }
+futures = { version = "0.3.34" }
 futures-timer = { version = "3.0.3", default-features = false }
 sp-crypto-hashing = { version = "0.1.0", default-features = false }
-jsonrpsee = { version = "0.24.10" }
-pallet-transaction-payment = { version = "45.0.0", default-features = false }
-pallet-transaction-payment-rpc = { version = "48.0.0", default-features = false }
-sc-basic-authorship = { version = "0.53.0", default-features = false }
-sc-cli = { version = "0.57.0", default-features = false }
-sc-client-api = { version = "44.0.0", default-features = false }
-sc-consensus = { version = "0.54.0", default-features = false }
-sc-consensus-pow = { version = "0.54.0", default-features = false }
-sc-consensus-grandpa = { version = "0.40.0", default-features = false }
-sc-executor = { version = "0.47.0", default-features = false }
-sc-network = { version = "0.55.1", default-features = false }
-sc-offchain = { version = "50.0.0", default-features = false }
-sc-service = { version = "0.56.0", default-features = false }
-sc-telemetry = { version = "30.0.0", default-features = false }
-sc-transaction-pool = { version = "44.1.0", default-features = false }
-sc-transaction-pool-api = { version = "43.0.0", default-features = false }
-sp-api = { version = "40.0.0", default-features = false }
-sp-block-builder = { version = "40.0.0", default-features = false }
-sp-blockchain = { version = "43.0.0", default-features = false }
-sp-consensus-pow = { version = "0.46.0", default-features = false }
-sp-core = { version = "39.0.0", default-features = false }
-sp-genesis-builder = { version = "0.21.0", default-features = false }
-sp-inherents = { version = "40.0.0", default-features = false }
-sp-io = { version = "44.0.0", default-features = false }
-sp-keyring = { version = "45.0.0", default-features = false }
-sp-runtime = { version = "45.0.0", default-features = false }
-sp-timestamp = { version = "40.0.0", default-features = false }
-substrate-frame-rpc-system = { version = "49.0.0", default-features = false }
-substrate-build-script-utils = { version = "11.0.0", default-features = false }
-subxt = { version = "0.43.1" }
-subxt-signer = { version = "0.43.0" }
+jsonrpsee = { version = "0.24.11" }
+pallet-transaction-payment = { version = "51.0.0", default-features = false }
+pallet-transaction-payment-rpc = { version = "54.0.0", default-features = false }
+sc-basic-authorship = { version = "0.59.0", default-features = false }
+sc-cli = { version = "0.65.0", default-features = false }
+sc-client-api = { version = "50.0.0", default-features = false }
+sc-consensus = { version = "0.61.0", default-features = false }
+sc-consensus-pow = { version = "0.61.0", default-features = false }
+sc-consensus-grandpa = { version = "0.47.0", default-features = false }
+sc-executor = { version = "0.52.0", default-features = false }
+sc-network = { version = "0.62.0", default-features = false }
+sc-offchain = { version = "57.0.0", default-features = false }
+sc-service = { version = "0.64.0", default-features = false }
+sc-telemetry = { version = "34.0.0", default-features = false }
+sc-transaction-pool = { version = "50.0.0", default-features = false }
+sc-transaction-pool-api = { version = "49.0.0", default-features = false }
+sp-api = { version = "45.0.0", default-features = false }
+sp-block-builder = { version = "45.0.0", default-features = false }
+sp-blockchain = { version = "48.0.0", default-features = false }
+sp-consensus-pow = { version = "0.51.0", default-features = false }
+sp-core = { version = "44.0.0", default-features = false }
+sp-genesis-builder = { version = "0.26.0", default-features = false }
+sp-inherents = { version = "45.0.0", default-features = false }
+sp-io = { version = "50.0.0", default-features = false }
+sp-keyring = { version = "50.0.0", default-features = false }
+sp-runtime = { version = "50.0.0", default-features = false }
+sp-timestamp = { version = "45.0.0", default-features = false }
+substrate-frame-rpc-system = { version = "57.0.0", default-features = false }
+substrate-build-script-utils = { version = "11.0.3", default-features = false }
+subxt = { version = "0.51.1" }
+subxt-signer = { version = "0.51.0" }
 tokio = { version = "1", default-features = false }
 codec = { version = "3.7.5", default-features = false, package = "parity-scale-codec" }
-ed25519-zebra = { version = "4.1.0", default-features = false }
-frame-benchmarking = { version = "45.0.1", default-features = false }
-frame-executive = { version = "45.0.1", default-features = false }
-frame-support = { version = "45.1.0", default-features = false }
-frame-system-benchmarking = { version = "45.0.0", default-features = false }
-frame-system-rpc-runtime-api = { version = "40.0.0", default-features = false }
-frame-try-runtime = { version = "0.51.0", default-features = false }
-pallet-balances = { version = "46.0.0", default-features = false }
-pallet-assets = { version = "48.0.0", default-features = false }
-pallet-grandpa = { version = "45.0.0", default-features = false }
+ed25519-zebra = { version = "5.0.1", default-features = false }
+frame-benchmarking = { version = "51.0.0", default-features = false }
+frame-executive = { version = "50.0.0", default-features = false }
+frame-support = { version = "50.0.0", default-features = false }
+frame-system-benchmarking = { version = "51.0.0", default-features = false }
+frame-system-rpc-runtime-api = { version = "45.0.0", default-features = false }
+frame-try-runtime = { version = "0.56.0", default-features = false }
+pallet-balances = { version = "52.0.0", default-features = false }
+pallet-assets = { version = "55.0.0", default-features = false }
+pallet-grandpa = { version = "51.0.0", default-features = false }
 pallet-mfc-governance = { path = "./pallets/mfc-governance", default-features = false }
-pallet-multisig = { version = "45.0.0", default-features = false }
-pallet-staking = { version = "45.0.0", default-features = false }
-pallet-timestamp = { version = "44.0.0", default-features = false }
-pallet-transaction-payment-rpc-runtime-api = { version = "45.0.0", default-features = false }
+pallet-multisig = { version = "51.0.0", default-features = false }
+pallet-staking = { version = "51.0.0", default-features = false }
+pallet-timestamp = { version = "50.0.0", default-features = false }
+pallet-transaction-payment-rpc-runtime-api = { version = "51.0.0", default-features = false }
 scale-info = { version = "2.11.6", default-features = false }
 serde = { version = "1", default-features = false, features = ["derive"] }
 serde_json = { version = "1.0.132", default-features = false }
-sp-consensus-grandpa = { version = "27.0.0", default-features = false }
-sp-offchain = { version = "40.0.0", default-features = false }
-sp-session = { version = "42.0.0", default-features = false }
-sp-storage = { version = "22.0.0", default-features = false }
-sp-transaction-pool = { version = "40.0.0", default-features = false }
-sp-version = { version = "43.0.0", default-features = false }
-substrate-wasm-builder = { version = "31.1.0", default-features = false }
+sp-consensus-grandpa = { version = "32.0.0", default-features = false }
+sp-offchain = { version = "45.0.0", default-features = false }
+sp-session = { version = "47.0.0", default-features = false }
+sp-storage = { version = "25.0.0", default-features = false }
+sp-transaction-pool = { version = "45.0.0", default-features = false }
+sp-version = { version = "48.0.0", default-features = false }
+substrate-wasm-builder = { version = "36.0.0", default-features = false }
 
 [profile.release]
 opt-level = 3

@@ -1,7 +1,7 @@
 use jsonrpsee::{core::client::ClientT, http_client::HttpClientBuilder, rpc_params};
 use pallet_freeland_records::{verify_registry_proof, RegistryProof};
 use sp_core::H256;
-use subxt::{config::DefaultExtrinsicParamsBuilder, dynamic::Value, tx::TxStatus, OnlineClient, PolkadotConfig};
+use subxt::{config::DefaultExtrinsicParamsBuilder, dynamic::Value, transactions::TransactionStatus, OnlineClient, PolkadotConfig};
 use subxt_signer::sr25519::dev;
 
 #[tokio::main]
@@ -47,7 +47,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	);
 	let timepoint = if wait_for_finality {
 		let in_block = api
-			.tx()
+			.tx().await?
 			.sign_and_submit_then_watch_default(&as_multi, &alice)
 			.await?
 			.wait_for_finalized()
@@ -56,19 +56,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		println!("multisig_finalized={:#x}", events.extrinsic_hash());
 		(in_block.block_hash(), events.extrinsic_index())
 	} else {
-		let mut progress = api.tx().sign_and_submit_then_watch_default(&as_multi, &alice).await?;
+		let mut progress = api.tx().await?.sign_and_submit_then_watch_default(&as_multi, &alice).await?;
 		let mut timepoint = None;
 		while let Some(status) = progress.next().await {
 			match status? {
-				TxStatus::InBestBlock(details) => {
+				TransactionStatus::InBestBlock(details) => {
 					let events = details.wait_for_success().await?;
 					println!("multisig_in_block={:#x}", events.extrinsic_hash());
 					timepoint = Some((details.block_hash(), events.extrinsic_index()));
 					break;
 				},
-				TxStatus::Error { message } => return Err(format!("multisig failed: {message}").into()),
-				TxStatus::Invalid { message } => return Err(format!("multisig invalid: {message}").into()),
-				TxStatus::Dropped { message } => return Err(format!("multisig dropped: {message}").into()),
+				TransactionStatus::Error { message } => return Err(format!("multisig failed: {message}").into()),
+				TransactionStatus::Invalid { message } => return Err(format!("multisig invalid: {message}").into()),
+				TransactionStatus::Dropped { message } => return Err(format!("multisig dropped: {message}").into()),
 				_ => {},
 			}
 		}
@@ -82,7 +82,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		"Some",
 		[Value::named_composite([
 			("height".to_string(), Value::u128(height.into())),
-			("index".to_string(), Value::u128(timepoint.1.into())),
+			("index".to_string(), Value::u128(timepoint.1 as u128)),
 		])],
 	);
 	let second_approval = subxt::dynamic::tx(
@@ -114,23 +114,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	);
 	if wait_for_finality {
 		let events = api
-			.tx()
+			.tx().await?
 			.sign_and_submit_then_watch_default(&second_approval, &charlie)
 			.await?
 			.wait_for_finalized_success()
 			.await?;
 		println!("second_approval_finalized={:#x}", events.extrinsic_hash());
 	} else {
-		let mut progress = api.tx().sign_and_submit_then_watch_default(&second_approval, &charlie).await?;
+		let mut progress = api.tx().await?.sign_and_submit_then_watch_default(&second_approval, &charlie).await?;
 		while let Some(status) = progress.next().await {
 			match status? {
-				TxStatus::InBestBlock(details) => {
+				TransactionStatus::InBestBlock(details) => {
 					println!("second_approval_in_block={:#x}", details.extrinsic_hash());
 					break;
 				},
-				TxStatus::Error { message } => return Err(format!("second approval failed: {message}").into()),
-				TxStatus::Invalid { message } => return Err(format!("second approval invalid: {message}").into()),
-				TxStatus::Dropped { message } => return Err(format!("second approval dropped: {message}").into()),
+				TransactionStatus::Error { message } => return Err(format!("second approval failed: {message}").into()),
+				TransactionStatus::Invalid { message } => return Err(format!("second approval invalid: {message}").into()),
+				TransactionStatus::Dropped { message } => return Err(format!("second approval dropped: {message}").into()),
 				_ => {},
 			}
 		}
@@ -165,7 +165,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		);
 		if wait_for_finality {
 			let events = api
-				.tx()
+				.tx().await?
 				.sign_and_submit_then_watch_default(&execute, &alice)
 				.await?
 				.wait_for_finalized_success()
@@ -173,8 +173,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 			println!("issuer_change_executed={:#x}", events.extrinsic_hash());
 		} else {
 			let params = DefaultExtrinsicParamsBuilder::default().nonce(1).build();
-			let mut transaction = api.tx().create_partial_offline(&execute, params)?;
-			let hash = transaction.sign(&alice).submit().await?;
+			let mut transaction = api.tx().await?.create_signable_offline(&execute, params)?;
+			let hash = transaction.sign(&alice)?.submit().await?;
 			println!("issuer_change_submitted={hash:#x}");
 		}
 	}
@@ -194,7 +194,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	);
 	if wait_for_finality {
 		let events = api
-			.tx()
+			.tx().await?
 			.sign_and_submit_then_watch_default(&record, &alice)
 			.await?
 			.wait_for_finalized_success()
@@ -202,8 +202,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		println!("record_finalized={:#x}", events.extrinsic_hash());
 	} else {
 		let params = DefaultExtrinsicParamsBuilder::default().nonce(2).build();
-		let mut transaction = api.tx().create_partial_offline(&record, params)?;
-		let hash = transaction.sign(&alice).submit().await?;
+		let mut transaction = api.tx().await?.create_signable_offline(&record, params)?;
+		let hash = transaction.sign(&alice)?.submit().await?;
 		println!("record_submitted={hash:#x}");
 	}
 	println!("subject_commitment={subject:#x}");

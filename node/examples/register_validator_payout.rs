@@ -70,7 +70,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 			Value::from_bytes(AsRef::<[u8]>::as_ref(&signature)),
 		],
 	);
-	api.tx()
+	api.tx().await?
 		.sign_and_submit_then_watch_default(&register, &relayer)
 		.await?
 		.wait_for_finalized_success()

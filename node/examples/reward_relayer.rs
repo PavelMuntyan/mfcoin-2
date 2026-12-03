@@ -93,7 +93,7 @@ async fn submit_releases(
 	pending: &[PendingProof],
 ) -> Result<(), Box<dyn std::error::Error>> {
 	let account_id = <Keypair as subxt::tx::Signer<PolkadotConfig>>::account_id(signer);
-	let mut nonce = api.tx().account_nonce(&account_id).await?;
+	let mut nonce = api.tx().await?.account_nonce(&account_id).await?;
 	let mut submitted = Vec::new();
 	let mut submission_error = None;
 	for pending in pending {
@@ -109,7 +109,7 @@ async fn submit_releases(
 			],
 		);
 		let params = DefaultExtrinsicParamsBuilder::default().nonce(nonce).build();
-		match api.tx().sign_and_submit_then_watch(&release, signer, params).await {
+		match api.tx().await?.sign_and_submit_then_watch(&release, signer, params).await {
 			Ok(progress) => {
 				submitted.push((pending.target, progress));
 				nonce += 1;

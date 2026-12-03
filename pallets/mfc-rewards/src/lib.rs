@@ -5,7 +5,7 @@ extern crate alloc;
 use alloc::vec::Vec;
 use codec::{Decode, DecodeAll, Encode, MaxEncodedLen};
 use frame_support::{
-	pallet_prelude::{RuntimeDebug, TypeInfo},
+	pallet_prelude::{Debug, TypeInfo},
 	traits::{Currency, Get},
 };
 use sp_consensus_grandpa::{AuthorityId, AuthoritySignature, SetId};
@@ -38,7 +38,7 @@ pub type HeaderOf<T> = sp_runtime::generic::Header<
 	<T as frame_system::Config>::Hashing,
 >;
 
-#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, Debug, TypeInfo)]
 pub struct RewardObligation<AccountId, Balance> {
 	pub pow_payout: AccountId,
 	pub pow_amount: Balance,
@@ -46,19 +46,19 @@ pub struct RewardObligation<AccountId, Balance> {
 	pub validator_amount: Balance,
 }
 
-#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, Debug, TypeInfo)]
 pub struct ValidatorObligation<Balance> {
 	pub amount: Balance,
 	pub set_id: SetId,
 }
 
-#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, Debug, TypeInfo)]
 pub struct ValidatorCredit<Balance> {
 	pub amount: Balance,
 	pub set_id: SetId,
 }
 
-#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, Debug, TypeInfo)]
 pub struct ValidatorRelease<Balance> {
 	pub round: u64,
 	pub set_id: SetId,
@@ -68,7 +68,7 @@ pub struct ValidatorRelease<Balance> {
 	pub treasury_remainder: Balance,
 }
 
-#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, Debug, TypeInfo)]
 pub struct RewardTotals<Balance> {
 	pub scheduled: Balance,
 	pub minted: Balance,

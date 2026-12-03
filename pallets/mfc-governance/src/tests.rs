@@ -7,7 +7,7 @@ use codec::Encode;
 struct TestRuntimeVersion;
 
 impl sp_core::traits::ReadRuntimeVersion for TestRuntimeVersion {
-    fn read_runtime_version(&self, _wasm_code: &[u8], _ext: &mut dyn sp_externalities::Externalities) -> Result<Vec<u8>, String> {
+    fn read_runtime_version(&self, _wasm_code: &[u8], _ext: &mut dyn sp_core::traits::Externalities) -> Result<Vec<u8>, String> {
         Ok(sp_version::RuntimeVersion { spec_version: 1, ..Default::default() }.encode())
     }
 }

@@ -4,6 +4,7 @@ permissions:
   contents: read
 
 on:
+  workflow_dispatch:
   pull_request:
   push:
     branches:
@@ -42,21 +43,21 @@ jobs:
         uses: ./.github/actions/macos-dependencies
 
       - name: Build the template
-        run: cargo +1.88.0 build
+        run: cargo +1.93.0 build
         timeout-minutes: 90
 
       - name: Run clippy
         run: |
-          SKIP_WASM_BUILD=1 cargo +1.88.0 clippy --all-targets --locked --workspace --quiet
-          SKIP_WASM_BUILD=1 cargo +1.88.0 clippy --all-targets --all-features --locked --workspace --quiet
+          SKIP_WASM_BUILD=1 cargo +1.93.0 clippy --all-targets --locked --workspace --quiet
+          SKIP_WASM_BUILD=1 cargo +1.93.0 clippy --all-targets --all-features --locked --workspace --quiet
         timeout-minutes: 30
 
       - name: Run the tests
-        run: cargo +1.88.0 test
+        run: cargo +1.93.0 test
         timeout-minutes: 30
 
       - name: Build the docs
-        run: SKIP_WASM_BUILD=1 cargo +1.88.0 doc --workspace --no-deps
+        run: SKIP_WASM_BUILD=1 cargo +1.93.0 doc --workspace --no-deps
         timeout-minutes: 15
 
   run-node:
@@ -75,18 +76,18 @@ jobs:
         uses: ./.github/actions/macos-dependencies
 
       - name: Build the node individually in release mode
-        run: cargo +1.88.0 build --package solochain-template-node --release
+        run: cargo +1.93.0 build --package solochain-template-node --release
         timeout-minutes: 90
 
       - name: Check isolated production-candidate network
         run: |
-          cargo +1.88.0 build --package solochain-template-node --release --example freeland_devnet
+          cargo +1.93.0 build --package solochain-template-node --release --example freeland_devnet
           node scripts/check-production.mjs
         timeout-minutes: 8
 
       - name: Check validator reward release and replay protection
         run: |
-          cargo +1.88.0 build --package solochain-template-node --release --examples
+          cargo +1.93.0 build --package solochain-template-node --release --examples
           node scripts/check-validator-rewards.mjs
           node scripts/check-reward-relayer.mjs
           node scripts/check-production-rewards.mjs

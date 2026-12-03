@@ -4,7 +4,7 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 use codec::{Decode, Encode, MaxEncodedLen};
-use frame_support::pallet_prelude::{RuntimeDebug, TypeInfo};
+use frame_support::pallet_prelude::{Debug, TypeInfo};
 use sp_core::H256;
 
 pub use pallet::*;
@@ -29,7 +29,7 @@ const RECORD_NODE_DOMAIN: &[u8] = b"MFC/freeland-record-node/v1";
 const EMPTY_RECORDS_DOMAIN: &[u8] = b"MFC/freeland-empty-records/v1";
 const BLOCK_INFO_DOMAIN: &[u8] = b"MFC/freeland-block-info/v1";
 
-#[derive(Clone, Copy, Decode, codec::DecodeWithMemTracking, Encode, Eq, MaxEncodedLen, Ord, PartialEq, PartialOrd, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Copy, Decode, codec::DecodeWithMemTracking, Encode, Eq, MaxEncodedLen, Ord, PartialEq, PartialOrd, Debug, TypeInfo)]
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RecordKind {
@@ -45,7 +45,7 @@ pub enum RecordKind {
 	Revocation,
 }
 
-#[derive(Clone, Copy, Decode, codec::DecodeWithMemTracking, Encode, Eq, MaxEncodedLen, PartialEq, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Copy, Decode, codec::DecodeWithMemTracking, Encode, Eq, MaxEncodedLen, PartialEq, Debug, TypeInfo)]
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RecordAction {
@@ -90,7 +90,7 @@ impl RecordKind {
 	}
 }
 
-#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, Debug, TypeInfo)]
 pub struct FreelandRecord<AccountId> {
 	pub version: u16,
 	pub kind: RecordKind,
@@ -158,7 +158,7 @@ impl<'de> serde::Deserialize<'de> for FreelandRecord<sp_core::crypto::AccountId3
 	}
 }
 
-#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, Debug, TypeInfo)]
 pub struct IssuerChange<AccountId> {
 	pub kind: RecordKind,
 	pub issuer: AccountId,
@@ -166,13 +166,13 @@ pub struct IssuerChange<AccountId> {
 	pub execute_at: u32,
 }
 
-#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, Debug, TypeInfo)]
 pub struct IssuerChangeMetadata {
 	pub expires_at: u32,
 	pub governance_epoch: u64,
 }
 
-#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, Debug, TypeInfo)]
 pub struct IssuerRotation<AccountId> {
 	pub kind: RecordKind,
 	pub old_issuer: AccountId,
@@ -201,7 +201,7 @@ pub fn issuer_change_id<AccountId: Encode>(
 	hash_with_domain(b"MFC/issuer-change/v1", &(kind, issuer, allowed, execute_at).encode())
 }
 
-#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, RuntimeDebug, TypeInfo)]
+#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, Debug, TypeInfo)]
 pub struct FreelandBlockInfo {
 	pub version: u16,
 	pub previous_info_root: H256,
