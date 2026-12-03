@@ -75,10 +75,14 @@ pub struct RewardTotals<Balance> {
 	pub validator_accrued: Balance,
 	pub validator_paid: Balance,
 	pub validator_credit: Balance,
-	pub validator_expired: Balance,
-	pub legacy_validator_unissued: Balance,
 	pub pow_paid: Balance,
 	pub treasury_paid: Balance,
+}
+
+#[derive(Clone, Decode, Default, Encode, Eq, MaxEncodedLen, PartialEq, Debug, TypeInfo)]
+pub struct RewardExpirationTotals<Balance> {
+	pub validator_expired: Balance,
+	pub legacy_validator_unissued: Balance,
 }
 
 pub fn validator_payout_payload<AccountId: Encode, Hash: Encode>(
@@ -699,6 +703,7 @@ sp_api::decl_runtime_apis! {
 		Balance: Encode + Decode,
 	{
 		fn reward_totals() -> RewardTotals<Balance>;
+		fn reward_expiration_totals() -> RewardExpirationTotals<Balance>;
 		fn reward_obligation(block: u32) -> Option<RewardObligation<AccountId, Balance>>;
 		fn validator_obligation(block: u32) -> Option<ValidatorObligation<Balance>>;
 		fn validator_release(block: u32) -> Option<ValidatorRelease<Balance>>;

@@ -21,7 +21,9 @@ use pallet_freeland_records::{
 	FreelandApi as FreelandRuntimeApi, FreelandBlockInfo, FreelandRecord, IssuerChange,
 	RecordAction, RecordKind, RegistryProof,
 };
-use pallet_mfc_rewards::{MfcRewardsApi as MfcRewardsRuntimeApi, RewardObligation, RewardTotals};
+use pallet_mfc_rewards::{
+	MfcRewardsApi as MfcRewardsRuntimeApi, RewardExpirationTotals, RewardObligation, RewardTotals,
+};
 use sc_client_api::BlockBackend;
 use sc_consensus::JustificationSyncLink;
 use sc_transaction_pool_api::TransactionPool;
@@ -284,14 +286,19 @@ where
 			.runtime_api()
 			.reward_totals(at)
 			.map_err(runtime_error)?;
+		let expiration: RewardExpirationTotals<Balance> = self
+			.client
+			.runtime_api()
+			.reward_expiration_totals(at)
+			.unwrap_or_default();
 		Ok(json!({
 			"scheduled": totals.scheduled.to_string(),
 			"minted": totals.minted.to_string(),
 			"validatorAccrued": totals.validator_accrued.to_string(),
 			"validatorPaid": totals.validator_paid.to_string(),
 			"validatorCredit": totals.validator_credit.to_string(),
-			"validatorExpired": totals.validator_expired.to_string(),
-			"legacyValidatorUnissued": totals.legacy_validator_unissued.to_string(),
+			"validatorExpired": expiration.validator_expired.to_string(),
+			"legacyValidatorUnissued": expiration.legacy_validator_unissued.to_string(),
 			"powPaid": totals.pow_paid.to_string(),
 			"treasuryPaid": totals.treasury_paid.to_string(),
 		}))

@@ -34,7 +34,7 @@ use pallet_freeland_records::{
 	FreelandBlockInfo, FreelandRecord, IssuerChange, RecordKind, RegistryProof,
 };
 use pallet_grandpa::AuthorityId as GrandpaId;
-use pallet_mfc_rewards::{RewardObligation, RewardTotals};
+use pallet_mfc_rewards::{RewardExpirationTotals, RewardObligation, RewardTotals};
 use sp_api::impl_runtime_apis;
 use sp_core::{crypto::KeyTypeId, OpaqueMetadata};
 use sp_runtime::{
@@ -371,10 +371,15 @@ impl_runtime_apis! {
 				validator_accrued: pallet_mfc_rewards::ValidatorAccrued::<Runtime>::get(),
 				validator_paid: pallet_mfc_rewards::ValidatorPaid::<Runtime>::get(),
 				validator_credit: pallet_mfc_rewards::ValidatorCreditTotal::<Runtime>::get(),
-				validator_expired: pallet_mfc_rewards::ValidatorExpiredTotal::<Runtime>::get(),
-				legacy_validator_unissued: pallet_mfc_rewards::LegacyValidatorUnissuedTotal::<Runtime>::get(),
 				pow_paid: pallet_mfc_rewards::PowPaid::<Runtime>::get(),
 				treasury_paid: pallet_mfc_rewards::TreasuryPaid::<Runtime>::get(),
+			}
+		}
+
+		fn reward_expiration_totals() -> RewardExpirationTotals<Balance> {
+			RewardExpirationTotals {
+				validator_expired: pallet_mfc_rewards::ValidatorExpiredTotal::<Runtime>::get(),
+				legacy_validator_unissued: pallet_mfc_rewards::LegacyValidatorUnissuedTotal::<Runtime>::get(),
 			}
 		}
 

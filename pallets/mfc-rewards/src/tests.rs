@@ -9,6 +9,22 @@ use sp_core::{Pair, H256};
 use sp_keyring::Ed25519Keyring;
 use sp_runtime::{generic::DigestItem, DispatchResult};
 
+#[test]
+fn reward_totals_keep_legacy_scale_layout() {
+	let totals = RewardTotals {
+		scheduled: 1,
+		minted: 2,
+		validator_accrued: 3,
+		validator_paid: 4,
+		validator_credit: 5,
+		pow_paid: 6,
+		treasury_paid: 7,
+	};
+	let encoded = totals.encode();
+	assert_eq!(encoded.len(), 7 * 16);
+	assert_eq!(RewardTotals::<u128>::decode_all(&mut &encoded[..]).unwrap(), totals);
+}
+
 fn target_hash(block: u64) -> H256 {
 	H256::from_low_u64_be(block)
 }
