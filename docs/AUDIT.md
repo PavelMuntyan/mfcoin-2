@@ -9,12 +9,12 @@ This document records manual and automated project review, including AI-assisted
 | Component | Reviewed revision or evidence |
 | --- | --- |
 | Active runtime 117 | `211630eb3aad4b6e986422a7ddc24cde44d9aa9e` |
-| Runtime 120 and Substrate SDK candidate | `10243635df4ae25e956bd26a0c6b806765bf25b8` (`sdk-upgrade`) |
+| Runtime 120 and Substrate SDK candidate | `8fc5dbbd7414273570cbc809550d3aa2c2300324` (`sdk-upgrade`) |
 | Runtime upgrade tooling | `a3b56b4322b6ecaa04cc5fd8460002d1bb02bb81` |
 | Wallet 0.7.15 | `6e97257` |
-| Website, Explorer, assistant and release content | `a3b56b4322b6ecaa04cc5fd8460002d1bb02bb81` |
+| Website, Explorer, assistant and release content | `15b8db3` |
 
-Main Net remains on runtime 117. The runtime-119 and validator-4 proposals at blocks 52731 and 40384 expired without execution. Runtime 120 and the SDK candidate are not active on Main Net.
+Main Net remains on runtime 117. The expired runtime-119 and validator-4 proposals at blocks 52731 and 40384, plus the duplicate rotation, were cancelled through the recovered 2-of-3 governance account. Runtime 120 is scheduled as proposal `0x26f070944b17d437e6fb1428702b65ac5a5d8cbc308b5f81ad3fddedd2e4cfe9` for block 111479, with expiry at block 115079; it is not active yet. The SDK candidate remains a separate branch decision.
 
 ## Confirmed hardening
 
@@ -30,12 +30,12 @@ Main Net remains on runtime 117. The runtime-119 and validator-4 proposals at bl
 ## Verification evidence
 
 - Wallet 0.7.15: 57 tests and TypeScript checking passed; Android release build and lint passed in the protected workflow.
-- Website: 148 tests passed and one optional PostgreSQL migration test was skipped.
+- Website: 154 tests passed and one optional PostgreSQL migration test was skipped. Validator migration tests cover all four indices and verify PM2 rollback after a failed systemd health check.
 - MFC20 SDK: TypeScript checking and clean package verification passed.
-- SDK candidate `1024363`: 94 Rust tests passed, one large synthetic test remained ignored, Clippy passed for default and all features, and documentation plus locked release examples built successfully.
+- SDK candidate `8fc5dbb`: 94 Rust tests passed, one large synthetic test remained ignored, Clippy passed for default and all features, and documentation plus locked release examples built successfully.
 - Isolated production-candidate, validator-release, durable-relayer, delayed-finality, quorum-loss/recovery and reorg scenarios passed. The multinode test finalized again after quorum recovery and adopted the canonical branch.
-- Runtime 120 source `1c0c6c6dace8e65d30409b9f99f9c4af31e1916c` built reproducibly with srtool in run `47036793588`; no runtime has been activated from that artifact.
-- JavaScript dependency review reported zero known production vulnerabilities for the website, wallet and MFC20 SDK. `cargo audit` reported 25 advisories in the Rust lockfile and 15 in the recovered node-binary dependency set; these are disclosed upstream remainder, not a zero-vulnerability claim.
+- Runtime 120 source `8fc5dbbd7414273570cbc809550d3aa2c2300324` built reproducibly with srtool in run `47048396734`; the scheduled proposal's code hash was verified against that artifact, but no runtime has been activated from it.
+- JavaScript dependency review reported zero known production vulnerabilities for the website, wallet and MFC20 SDK. A fresh `cargo audit` on 2026-12-03 still reported 25 vulnerabilities and 26 allowed warnings in the Rust lockfile, plus 15 advisories in the recovered node-binary dependency set; these are disclosed upstream remainder, not a zero-vulnerability claim.
 - Public links and live health checks passed: Main Net remained synced on runtime 117 with two public peer series and increasing validator payouts.
 
 ## Findings resolved in this review
@@ -47,8 +47,8 @@ Main Net remains on runtime 117. The runtime-119 and validator-4 proposals at bl
 
 ## Remaining gates and limitations
 
-1. Two independent governance signer documents must be restored offline before the expired proposals can be cancelled or any runtime upgrade can be signed. New validator keys must not be generated as a substitute for governance recovery.
-2. The SDK candidate remains on `sdk-upgrade` until its remote CI and reproducible-build evidence is reviewed; merging it is separate from activating Runtime 120 through governance.
+1. Governance custody was restored from the signers' offline documents and verified against the on-chain 2-of-3 account without generating replacement keys. Runtime 120 still must execute inside its scheduled window and pass production smoke tests before the upgrade can be considered complete.
+2. The SDK candidate remains on `sdk-upgrade`; its CI and reproducible-build evidence is reviewed, but merging that branch is separate from activating Runtime 120 through governance.
 3. The remaining Rust advisories come from the latest published upstream Substrate/libp2p dependency set. They were not hidden by disabling `cargo audit`; a compatible patched upstream set or a reviewed backport is still required.
 4. Android 0.7.15 has a protected production-signed package with application ID `life.mf.wallet.mainnet`, installable beside the legacy debug package. Physical-device biometric, persistence, signing and distribution checks remain separate milestones.
 5. `lockMint` sets issuer to zero, so it also prevents later issuer-approved project-metadata changes. Custom project metadata is not automatically removed when an asset is fully destroyed. These are design limitations for a future cleanup/metadata lifecycle review, not evidence of unauthorized access.
