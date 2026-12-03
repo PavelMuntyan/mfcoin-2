@@ -10,7 +10,7 @@ Main Net must not start until Testnet 115 has executed runtime 117 after its sch
 | Office `213.207.149.6` | 3, 4 | 9982, 9983 | 30462, 30463 | 9984 / 30464 |
 | Primary web host `65.108.230.60` | stopped | stopped | stopped | stopped |
 
-Active hosts stage files in `/opt/mfcoin-mainnet`. Chain data is in `/var/lib/mfcoin-mainnet`. Validators 1–4 run as the unprivileged `mfcoin` user under systemd with `ProtectSystem=strict`, `ProtectHome=yes`, `NoNewPrivileges=yes`, `PrivateTmp=yes`, `AF_NETLINK` permitted for litep2p interface discovery and write access limited to each validator's actual chain data and logs. Their PM2 entries remain stopped; systemd owns restart policy. The migration is idempotent, reads each validator's `--base-path` from PM2 and restores PM2 on a failed health check.
+Active hosts stage files in `/opt/mfcoin-mainnet`. Chain data is in `/var/lib/mfcoin-mainnet`. Validators 1 and 2 run as the unprivileged `mfcoin` user under systemd with `ProtectSystem=strict`, `ProtectHome=yes`, `NoNewPrivileges=yes`, `PrivateTmp=yes` and `AF_NETLINK` permitted for litep2p interface discovery. Validators 3 and 4 run under PM2 after an emergency rollback restored finality. A future non-root migration requires a multinode production rehearsal and immediate PM2 rollback on any health failure.
 
 Each host stores only its own two validator and historical payout documents. After the reward-relayer launch, each host also stores only its own relayer document with mode 600 for the persistent local process. Treasury documents stay in the protected deployment secret store and are exposed only to short-lived jobs. Governance documents remain in independent signer vaults and must not be uploaded to GitHub, workflow artifacts or either host. Bootstrap needs only the public governance addresses from `production.mainnet.json`. Never print secret JSON, seed phrases or private keys. Validator RPC ports 9980–9985 are local-only. Public clients use the archive gateway, never a validator. On a host that also serves the website, set `MFC_WEB_PORTS="80 443"` when configuring UFW; never enable default-deny incoming without preserving existing public services.
 
@@ -28,7 +28,7 @@ Before launch, at least two signers must each hold their own document in an inde
 
 ## Start
 
-Run backup commands as `root`, not as the web deployment user. Validators 1–4 run as `mfcoin` under systemd; check the services and their local RPC ports on the corresponding host, not with PM2.
+Run backup commands as `root`, not as the web deployment user. Check validators 1 and 2 with `systemctl status` and validators 3 and 4 with `pm2 status`, then verify every local RPC port independently.
 
 ```bash
 MFC_MAINNET_START=1 MFC_MAINNET_DATA=/var/lib/mfcoin-mainnet \
@@ -48,7 +48,7 @@ Run the protected bootstrap job after finality is confirmed. It verifies the gen
 
 ## Routine checks and backups
 
-`monitor-mainnet.sh` checks local RPC health, peers, synchronization and advancing finality. It writes a mode-600 JSON status file and exits nonzero on failure. Run it every five minutes from root's crontab and send nonzero exits to the system logger.
+`monitor-mainnet.sh` checks local RPC health, peers, synchronization, advancing finality, monotonic `validatorPaid` and `treasuryPaid`, and stalls of more than 60 minutes for validator payments or 15 minutes for Treasury payments. It writes a mode-600 JSON status file and exits nonzero on failure. Run it every five minutes from root's crontab and send nonzero exits to the system logger.
 
 `backup-mainnet.sh` stores configuration, that server's validator/payout secrets, network keys and PM2 state in `/var/backups/mfcoin-mainnet`. Each snapshot is encrypted as `mainnet-*.tar.gz.gpg` with the public OpenPGP key in `/opt/mfcoin-mainnet/backup-public.pem`; the corresponding private key remains only in the owner's offline storage. Archives and checksums are mode 600, the directory is mode 700, and the unencrypted temporary tar is removed after GPG encryption. It keeps 14 local encrypted archives. Copy backups to separate encrypted offline storage through a controlled process; never upload them to GitHub artifacts or the public web root.
 
@@ -56,11 +56,11 @@ Before upgrading or replacing a node, create a backup, validate its OpenPGP pack
 
 ## Controlled restart
 
-A controlled stop targets validators 1–4 through their systemd services, plus archives and relayers through PM2 on the corresponding hosts, without deleting chain data or relayer queues. Restart validators with the same expected genesis and `founder-payouts.mainnet.json`, then start only one relayer with the reviewed binary. Do not treat the restart as complete until finality advances and fresh PoW and GRANDPA payouts are verified on-chain.
+A controlled stop targets validators 1 and 2 through systemd and validators 3 and 4 through PM2, plus archives and relayers through PM2 on the corresponding hosts, without deleting chain data or relayer queues. Restart with the same expected genesis and `founder-payouts.mainnet.json`, then start only one relayer with the reviewed binary. Do not treat the restart as complete until finality advances and fresh PoW and GRANDPA payouts are verified on-chain.
 
 ## Stop, cancel and recover
 
-For a planned stop, stop archives and relayers with `pm2 stop`, then stop validators 1–4 with `systemctl stop mfc-mainnet-validator-INDEX` on their corresponding hosts and run `pm2 save`. Stop archives before validators. Do not delete chain data.
+For a planned stop, stop archives and relayers with `pm2 stop`, then stop validators 1 and 2 with `systemctl stop` and validators 3 and 4 with `pm2 stop`. Run `pm2 save`. Stop archives before validators. Do not delete chain data.
 
 To cancel a not-yet-public launch, stop all `mfc-mainnet-*` processes on both servers, disable any Main Net gateway virtual host, and preserve data and backups for diagnosis. Do not reuse the same genesis after a public launch; a restart requires an explicitly versioned chain ID and newly reviewed configuration.
 
