@@ -82,6 +82,8 @@ EOF
 chmod 644 "$UNIT"
 systemd-analyze verify "$UNIT"
 pm2 stop "$NAME"
+chown root:mfcoin /var/lib/mfcoin-mainnet /var/log/mfcoin-mainnet
+chmod 750 /var/lib/mfcoin-mainnet /var/log/mfcoin-mainnet
 chown -R mfcoin:mfcoin "$DATA"
 for log in "/var/log/mfcoin-mainnet/$NAME-out.log" "/var/log/mfcoin-mainnet/$NAME-error.log"; do
   if [[ -f "$log" ]]; then
