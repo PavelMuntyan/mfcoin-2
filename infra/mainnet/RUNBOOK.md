@@ -49,9 +49,9 @@ Run the protected bootstrap job after finality is confirmed. It verifies the gen
 
 `monitor-mainnet.sh` checks local RPC health, peers, synchronization and advancing finality. It writes a mode-600 JSON status file and exits nonzero on failure. Run it every five minutes from root's crontab and send nonzero exits to the system logger.
 
-`backup-mainnet.sh` stores configuration, that server's validator/payout secrets, network keys and PM2 state in `/var/backups/mfcoin-mainnet`. Each snapshot is encrypted as `mainnet-*.tar.gz.cms` with the public X.509 certificate in `/opt/mfcoin-mainnet/backup-public.pem`; the corresponding private key remains only in the owner's offline storage. Archives and checksums are mode 600, the directory is mode 700, and the unencrypted temporary tar is removed after CMS encryption. It keeps 14 local encrypted archives. Copy backups to separate encrypted offline storage through a controlled process; never upload them to GitHub artifacts or the public web root.
+`backup-mainnet.sh` stores configuration, that server's validator/payout secrets, network keys and PM2 state in `/var/backups/mfcoin-mainnet`. Each snapshot is encrypted as `mainnet-*.tar.gz.gpg` with the public OpenPGP key in `/opt/mfcoin-mainnet/backup-public.pem`; the corresponding private key remains only in the owner's offline storage. Archives and checksums are mode 600, the directory is mode 700, and the unencrypted temporary tar is removed after GPG encryption. It keeps 14 local encrypted archives. Copy backups to separate encrypted offline storage through a controlled process; never upload them to GitHub artifacts or the public web root.
 
-Before upgrading or replacing a node, create a backup, validate the CMS structure with `openssl cms -cmsout -print -inform PEM -in ARCHIVE`, and verify its checksum with `sha256sum -c`. Restore and `tar -tzf` verification require the owner's offline private key.
+Before upgrading or replacing a node, create a backup, validate its OpenPGP packets with `gpg --list-packets ARCHIVE`, and verify its checksum with `sha256sum -c`. Restore and `tar -tzf` verification require the owner's offline private key.
 
 ## Controlled restart
 
