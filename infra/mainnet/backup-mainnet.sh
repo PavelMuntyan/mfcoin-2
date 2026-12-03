@@ -6,12 +6,13 @@ ROOT=${MFC_MAINNET_ROOT:-/opt/mfcoin-mainnet}
 DATA=${MFC_MAINNET_DATA:-/var/lib/mfcoin-mainnet}
 BACKUP_ROOT=${MFC_MAINNET_BACKUP_ROOT:-/var/backups/mfcoin-mainnet}
 KEEP=${MFC_MAINNET_BACKUP_KEEP:-14}
+PUBLIC_KEY=${MFC_MAINNET_BACKUP_PUBLIC_KEY:-/opt/mfcoin-mainnet/backup-public.pem}
 
 if [[ ! "$KEEP" =~ ^[1-9][0-9]*$ ]]; then
   echo "MFC_MAINNET_BACKUP_KEEP must be a positive integer" >&2
   exit 1
 fi
-for required in "$ROOT/production.mainnet.json" "$ROOT/chain-spec-raw.json" "$ROOT/secrets"; do
+for required in "$ROOT/production.mainnet.json" "$ROOT/chain-spec-raw.json" "$ROOT/secrets" "$PUBLIC_KEY"; do
   if [[ ! -e "$required" ]]; then
     echo "Required Main Net backup input is missing: $required" >&2
     exit 1
@@ -21,8 +22,9 @@ done
 install -d -m 700 "$BACKUP_ROOT"
 timestamp=$(date -u +%Y%m%dT%H%M%SZ)
 stage=$(mktemp -d "$BACKUP_ROOT/.staging-$timestamp.XXXXXX")
-archive="$BACKUP_ROOT/mainnet-$timestamp.tar.gz"
-trap 'rm -rf "$stage"' EXIT
+plaintext="$BACKUP_ROOT/.mainnet-$timestamp.tar.gz"
+archive="$BACKUP_ROOT/mainnet-$timestamp.tar.gz.cms"
+trap 'rm -rf "$stage"; rm -f "$plaintext"' EXIT
 chmod 700 "$stage"
 mkdir -p "$stage/config" "$stage/network-keys"
 cp -a "$ROOT/production.mainnet.json" "$ROOT/chain-spec-raw.json" "$ROOT/secrets" "$stage/config/"
@@ -42,13 +44,20 @@ if [[ -f "$HOME/.pm2/dump.pm2" ]]; then
   cp -a "$HOME/.pm2/dump.pm2" "$stage/pm2-dump.pm2"
 fi
 chmod -R go-rwx "$stage"
-tar -C "$stage" -czf "$archive" .
+tar -C "$stage" -czf "$plaintext" .
+chmod 600 "$plaintext"
+tar -tzf "$plaintext" >/dev/null
+openssl cms -encrypt -binary -aes-256-cbc -recip "$PUBLIC_KEY" -outform PEM -in "$plaintext" -out "$archive"
 chmod 600 "$archive"
-tar -tzf "$archive" >/dev/null
+openssl cms -cmsout -print -inform PEM -in "$archive" >/dev/null
+shred -u "$plaintext" 2>/dev/null || rm -f "$plaintext"
 sha256sum "$archive" > "$archive.sha256"
 chmod 600 "$archive.sha256"
 
-mapfile -t archives < <(find "$BACKUP_ROOT" -maxdepth 1 -name 'mainnet-*.tar.gz' -type f -printf '%T@ %p\n' | sort -rn | cut -d' ' -f2-)
+archives=()
+while IFS= read -r archive_path; do
+  archives+=("$archive_path")
+done < <(find "$BACKUP_ROOT" -maxdepth 1 -name 'mainnet-*.tar.gz.cms' -type f | sort -r)
 for ((index = KEEP; index < ${#archives[@]}; index++)); do
   rm -f "${archives[$index]}" "${archives[$index]}.sha256"
 done
