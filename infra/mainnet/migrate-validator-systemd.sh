@@ -2,8 +2,8 @@
 set -euo pipefail
 umask 077
 
-INDEX=${MFC_MAINNET_VALIDATOR_INDEX:?Set MFC_MAINNET_VALIDATOR_INDEX to 1 or 2}
-[[ "$INDEX" =~ ^[12]$ ]] || { echo "Only one of validators 1 and 2 can be migrated at a time" >&2; exit 1; }
+INDEX=${MFC_MAINNET_VALIDATOR_INDEX:?Set MFC_MAINNET_VALIDATOR_INDEX to 1, 2, 3 or 4}
+[[ "$INDEX" =~ ^[1-4]$ ]] || { echo "Only one of validators 1, 2, 3 and 4 can be migrated at a time" >&2; exit 1; }
 ((EUID == 0)) || [[ "${MFC_SYSTEMD_ALLOW_NON_ROOT:-0}" == "1" ]] || { echo "Root is required for the PM2 to systemd migration" >&2; exit 1; }
 for command in pm2 node systemctl systemd-analyze curl; do
   command -v "$command" >/dev/null || { echo "Required command is missing: $command" >&2; exit 1; }
@@ -103,4 +103,6 @@ for attempt in $(seq 1 40); do
   sleep 2
 done
 echo "Validator $INDEX failed its systemd health check; restoring PM2" >&2
+rollback
+trap - ERR
 exit 1
