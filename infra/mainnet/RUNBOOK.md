@@ -54,6 +54,22 @@ Run the protected bootstrap job after finality is confirmed. It verifies the gen
 
 Before upgrading or replacing a node, create a backup, validate its OpenPGP packets with `gpg --list-packets ARCHIVE`, and verify its checksum with `sha256sum -c`. Restore and `tar -tzf` verification require the owner's offline private key.
 
+## Mandatory change guard
+
+Treat finality, payouts and public-node connectivity as production invariants, not optional observations. A change is rejected when a public Peer ID changes, either public node has fewer than 20 peers, either node loses more than 10% of its peers and more than 5 peers at once, finalized height or any paid counter decreases, finality lag exceeds 50 blocks, or runtime changes without explicit approval. The delayed check also requires finalized height and all three paid counters to increase.
+
+`upgrade-node-binary.sh` enforces the local Peer ID, peer-count and reward checks and restores the previous binary on failure. Its health check must not be bypassed. Before any node replacement, record both snapshots from the `mf-life` checkout and require the transition check to pass:
+
+```bash
+node scripts/mainnet-change-guard.mjs capture /tmp/mainnet-before.json NODE1_PEER_ID NODE2_PEER_ID
+node scripts/mainnet-change-guard.mjs capture /tmp/mainnet-after.json NODE1_PEER_ID NODE2_PEER_ID
+node scripts/mainnet-change-guard.mjs check /tmp/mainnet-before.json /tmp/mainnet-after.json
+# Repeat after the observation window:
+node scripts/mainnet-change-guard.mjs check /tmp/mainnet-before.json /tmp/mainnet-after.json --require-growth
+```
+
+Binary or database changes require an isolated replay of real historical blocks before the canary. Start with one archive, never all nodes or a validator first, and preserve its previous binary and database. Do not update working miners merely to match a new candidate. A reset of a node base path requires separate approval and a prior copy of `network/secret_ed25519`; restoring the same public Peer ID is mandatory. Never treat an RPC `200` response alone as proof that miners reconnected.
+
 ## Controlled restart
 
 A controlled stop targets validators 1 and 2 through systemd and validators 3 and 4 through PM2, plus archives and relayers through PM2 on the corresponding hosts, without deleting chain data or relayer queues. Restart with the same expected genesis and `founder-payouts.mainnet.json`, then start only one relayer with the reviewed binary. Do not treat the restart as complete until finality advances and fresh PoW and GRANDPA payouts are verified on-chain.

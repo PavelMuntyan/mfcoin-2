@@ -19,6 +19,26 @@ for command in curl node sha256sum; do command -v "$command" >/dev/null || { ech
 [[ -f "$NEW_BINARY" && -x "$TARGET" ]] || { echo "New or current binary is missing" >&2; exit 1; }
 [[ "$(sha256sum "$NEW_BINARY" | awk '{print $1}')" == "$EXPECTED_SHA" ]] || { echo "Binary hash mismatch" >&2; exit 1; }
 
+MIN_PEERS=${MFC_MAINNET_GUARD_MIN_PEERS:-1}
+rpc() {
+  curl -fsS --max-time 3 -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":[]}" "http://127.0.0.1:$RPC_PORT"
+}
+rewards() {
+  rpc mfc_rewardTotals | node -e 'let input="";process.stdin.on("data",chunk=>input+=chunk).on("end",()=>{const value=JSON.parse(input).result;console.log(value.powPaid,value.treasuryPaid,value.validatorPaid)})'
+}
+healthy() {
+  local health peer_id current_pow current_treasury current_validator
+  health=$(rpc system_health) || return 1
+  peer_id=$(rpc system_localPeerId | node -e 'let input="";process.stdin.on("data",chunk=>input+=chunk).on("end",()=>{try{process.stdout.write(JSON.parse(input).result)}catch{process.exit(1)}})') || return 1
+  read -r current_pow current_treasury current_validator <<< "$(rewards)" || return 1
+  [[ "$peer_id" == "$BEFORE_PEER_ID" ]] || { echo "Peer ID changed: $BEFORE_PEER_ID -> $peer_id" >&2; return 1; }
+  BEFORE_PEERS="$BEFORE_PEERS" BEFORE_POW="$BEFORE_POW" BEFORE_TREASURY="$BEFORE_TREASURY" BEFORE_VALIDATOR="$BEFORE_VALIDATOR" MIN_PEERS="$MIN_PEERS" HEALTH="$health" CURRENT_POW="$current_pow" CURRENT_TREASURY="$current_treasury" CURRENT_VALIDATOR="$current_validator" node -e 'const health=JSON.parse(process.env.HEALTH).result;const beforePeers=Number(process.env.BEFORE_PEERS);const peers=health.peers;if(peers<Number(process.env.MIN_PEERS))throw new Error(`Too few peers: ${beforePeers} -> ${peers}`);const drop=beforePeers-peers;if(drop>5&&drop*10>beforePeers)throw new Error(`Peer count dropped sharply: ${beforePeers} -> ${peers}`);for(const key of ["POW","TREASURY","VALIDATOR"]){if(BigInt(process.env[`CURRENT_${key}`])<BigInt(process.env[`BEFORE_${key}`]))throw new Error(`${key} reward counter regressed`)}'
+}
+
+BEFORE_PEER_ID=$(rpc system_localPeerId | node -e 'let input="";process.stdin.on("data",chunk=>input+=chunk).on("end",()=>{process.stdout.write(JSON.parse(input).result)})')
+BEFORE_PEERS=$(rpc system_health | node -e 'let input="";process.stdin.on("data",chunk=>input+=chunk).on("end",()=>{console.log(JSON.parse(input).result.peers)})')
+read -r BEFORE_POW BEFORE_TREASURY BEFORE_VALIDATOR <<< "$(rewards)"
+
 start_node() {
   if [[ "$MANAGER" == systemd ]]; then systemctl start "$NAME"; else pm2 restart "$NAME"; fi
 }
@@ -40,7 +60,7 @@ mv -f "$TARGET.next-$NAME" "$TARGET"
 start_node
 
 for attempt in $(seq 1 45); do
-  if curl -fsS --max-time 3 -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"system_health","params":[]}' "http://127.0.0.1:$RPC_PORT" 2>/dev/null | node -e 'let input="";process.stdin.on("data",chunk=>input+=chunk).on("end",()=>{try{const value=JSON.parse(input);process.exit(value.result&&value.result.peers>=1?0:1)}catch{process.exit(1)}})'; then
+  if healthy; then
     trap - ERR
     echo "Node upgraded and healthy: $NAME"
     exit 0
