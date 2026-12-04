@@ -1,12 +1,14 @@
 use super::*;
 
-use alloc::vec;
 use crate::Pallet as MfcRewards;
+use alloc::vec;
 use finality_grandpa::{Commit, Message, Precommit, SignedPrecommit};
 use frame_benchmarking::v2::*;
 use frame_support::traits::Hooks;
 use frame_system::RawOrigin;
-use sp_consensus_grandpa::{localized_payload, AuthorityId, AuthoritySignature, GrandpaJustification};
+use sp_consensus_grandpa::{
+    localized_payload, AuthorityId, AuthoritySignature, GrandpaJustification,
+};
 
 fn authority(index: u8) -> (ed25519_zebra::SigningKey, AuthorityId) {
 	let pair = ed25519_zebra::SigningKey::from([index; 32]);
@@ -22,7 +24,9 @@ fn sign(pair: &ed25519_zebra::SigningKey, payload: &[u8]) -> AuthoritySignature 
 fn bounded_authorities<T: Config>(
 	authorities: sp_consensus_grandpa::AuthorityList,
 ) -> pallet_grandpa::BoundedAuthorityList<T::MaxAuthorities> {
-	authorities.try_into().expect("benchmark authority count respects configured bound")
+    authorities
+        .try_into()
+        .expect("benchmark authority count respects configured bound")
 }
 
 fn setup_set<T: Config>(count: u8) -> Vec<(ed25519_zebra::SigningKey, AuthorityId, T::AccountId)> {
@@ -50,7 +54,11 @@ where
 	BlockNumberFor<T>: finality_grandpa::BlockNumberOps,
 {
 	let entries = setup_set::<T>(authority_count as u8);
-	let ancestry_count = if authority_count > 1 { requested_ancestry_count } else { 0 };
+    let ancestry_count = if authority_count > 1 {
+        requested_ancestry_count
+    } else {
+        0
+    };
 	let highest = 65 + ancestry_count;
 	let target = 65u32.into();
 	let mut parent_hash = T::Hash::default();
@@ -125,7 +133,13 @@ mod benchmarks {
 		let (target, proof, signer_count, ancestry_count) = setup_worst_case_evidence::<T>(a, h);
 		let relayer: T::AccountId = whitelisted_caller();
 		#[extrinsic_call]
-		release_validator_reward(RawOrigin::Signed(relayer), target, proof, signer_count, ancestry_count);
+        release_validator_reward(
+            RawOrigin::Signed(relayer),
+            target,
+            proof,
+            signer_count,
+            ancestry_count,
+        );
 
 		assert!(ValidatorReleases::<T>::get(target).is_some());
 	}
@@ -144,7 +158,14 @@ mod benchmarks {
 		);
 		let signature = sign(&pair, &payload);
 		#[extrinsic_call]
-		register_validator_payout(RawOrigin::Signed(relayer), 0, id.clone(), payout, 0, signature);
+        register_validator_payout(
+            RawOrigin::Signed(relayer),
+            0,
+            id.clone(),
+            payout,
+            0,
+            signature,
+        );
 
 		assert_eq!(ValidatorPayoutNonces::<T>::get(0, id), 1);
 	}
@@ -157,11 +178,7 @@ mod benchmarks {
 		let target = 1u32.into();
 		let amount = 1_000_000_000u128.saturated_into();
 		ValidatorPayouts::<T>::insert(0, id.clone(), payout);
-		ValidatorCredits::<T>::insert(
-			target,
-			id.clone(),
-			ValidatorCredit { amount, set_id: 0 },
-		);
+        ValidatorCredits::<T>::insert(target, id.clone(), ValidatorCredit { amount, set_id: 0 });
 		ValidatorCreditTotal::<T>::set(amount);
 		#[extrinsic_call]
 		claim_validator_credit(RawOrigin::Signed(relayer), target, id.clone());
@@ -196,7 +213,10 @@ mod benchmarks {
 		);
 		ValidatorObligations::<T>::insert(
 			expired,
-			ValidatorObligation { amount: 1u32.into(), set_id: 0 },
+            ValidatorObligation {
+                amount: 1u32.into(),
+                set_id: 0,
+            },
 		);
 		ValidatorReleases::<T>::insert(
 			expired,
@@ -217,5 +237,23 @@ mod benchmarks {
 		assert!(ValidatorObligations::<T>::get(expired).is_none());
 	}
 
-	impl_benchmark_test_suite!(MfcRewards, crate::mock::new_test_ext(true), crate::mock::Test);
+    #[benchmark]
+    fn validator_compensation_tranche() {
+        let block: BlockNumberFor<T> = 1201u32.into();
+        TreasuryAccount::<T>::set(Some(whitelisted_caller()));
+        LegacyValidatorUnissuedTotal::<T>::set(VALIDATOR_COMPENSATION_CAP.saturated_into());
+        CompensationStartBlock::<T>::put(block);
+        #[block]
+        {
+            process_validator_compensation::<T>(block);
+        }
+
+        assert_eq!(CompensationTranchesPaid::<T>::get(), 1);
+    }
+
+    impl_benchmark_test_suite!(
+        MfcRewards,
+        crate::mock::new_test_ext(true),
+        crate::mock::Test
+    );
 }

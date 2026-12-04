@@ -173,12 +173,14 @@ impl WeightToFeePolynomial for MfcWeightToFee {
 	type Balance = Balance;
 
 	fn polynomial() -> WeightToFeeCoefficients<Self::Balance> {
-		WeightToFeeCoefficients::from(&[WeightToFeeCoefficient {
+        WeightToFeeCoefficients::from(
+            &[WeightToFeeCoefficient {
 			coeff_integer: 0,
 			coeff_frac: Perbill::from_percent(1),
 			negative: false,
 			degree: 1,
-		}][..])
+            }][..],
+        )
 	}
 }
 
@@ -200,7 +202,7 @@ impl pallet_transaction_payment::Config for Runtime {
 		TargetBlockFullness,
 		AdjustmentVariable,
 		MinimumMultiplier,
-		MaximumMultiplier
+        MaximumMultiplier,
 	>;
 	type WeightInfo = pallet_transaction_payment::weights::SubstrateWeight<Runtime>;
 }
@@ -219,6 +221,7 @@ impl pallet_freeland_records::Config for Runtime {
 impl pallet_mfc_rewards::Config for Runtime {
 	type RuntimeEvent = RuntimeEvent;
 	type Currency = Balances;
+    type GovernanceAccount = pallet_mfc_governance::RuntimeGovernanceAccount<Runtime>;
 	type RewardMaturation = ConstU32<10>;
 	type EvidenceRetention = ConstU32<43_200>;
 	type MaxEncodedEvidence = ConstU32<{ 256 * 1024 }>;
@@ -245,7 +248,6 @@ impl pallet_mfc_governance::Config for Runtime {
 	type MaxScheduleAhead = ConstU32<{ 7 * DAYS }>;
 }
 
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -255,8 +257,18 @@ mod tests {
 	#[test]
 	fn block_length_preserves_the_normal_dispatch_ratio() {
 		let length = <RuntimeBlockLength as frame_support::traits::Get<BlockLength>>::get();
-		assert_eq!(*length.max.get(frame_support::pallet_prelude::DispatchClass::Normal), 75 * 5 * 1024 * 1024 / 100);
-		assert_eq!(*length.max.get(frame_support::pallet_prelude::DispatchClass::Operational), 5 * 1024 * 1024);
+        assert_eq!(
+            *length
+                .max
+                .get(frame_support::pallet_prelude::DispatchClass::Normal),
+            75 * 5 * 1024 * 1024 / 100
+        );
+        assert_eq!(
+            *length
+                .max
+                .get(frame_support::pallet_prelude::DispatchClass::Operational),
+            5 * 1024 * 1024
+        );
 	}
 
 	#[test]
@@ -272,9 +284,8 @@ mod tests {
 
 	#[test]
 	fn large_payload_has_meaningful_length_fee() {
-		let spam_fee = pallet_transaction_payment::Pallet::<Runtime>::length_to_fee(
-			3 * 1024 * 1024,
-		);
+        let spam_fee =
+            pallet_transaction_payment::Pallet::<Runtime>::length_to_fee(3 * 1024 * 1024);
 
 		assert_eq!(spam_fee, 3 * 1024 * 1024 * 10 * MICRO_UNIT);
 		assert!(spam_fee > 30 * UNIT);
@@ -286,14 +297,22 @@ mod tests {
 		sp_io::TestExternalities::default().execute_with(|| {
 			let initial = Multiplier::one();
 
-			assert_eq!(<Runtime as pallet_transaction_payment::Config>::FeeMultiplierUpdate::convert(initial), initial);
+            assert_eq!(
+                <Runtime as pallet_transaction_payment::Config>::FeeMultiplierUpdate::convert(
+                    initial
+                ),
+                initial
+            );
 
 			System::set_block_consumed_resources(
 				Weight::from_parts(2 * WEIGHT_REF_TIME_PER_SECOND, u64::MAX),
 				5 * 1024 * 1024,
 			);
 
-			let adjusted = <Runtime as pallet_transaction_payment::Config>::FeeMultiplierUpdate::convert(initial);
+            let adjusted =
+                <Runtime as pallet_transaction_payment::Config>::FeeMultiplierUpdate::convert(
+                    initial,
+                );
 
 			assert!(adjusted > initial);
 			assert!(adjusted <= MaximumMultiplier::get());

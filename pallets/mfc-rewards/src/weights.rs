@@ -44,6 +44,8 @@ pub trait WeightInfo {
 	fn register_validator_payout() -> Weight;
 	fn claim_validator_credit() -> Weight;
 	fn on_finalize() -> Weight;
+	fn validator_compensation_governance() -> Weight;
+	fn validator_compensation_tranche() -> Weight;
 }
 
 /// Weights measured with the Substrate benchmark CLI.
@@ -171,5 +173,13 @@ impl<T: frame_system::Config> WeightInfo for SubstrateWeight<T> {
 			.saturating_add(Weight::from_parts(0, 3557))
 			.saturating_add(T::DbWeight::get().reads(14))
 			.saturating_add(T::DbWeight::get().writes(12))
+	}
+	fn validator_compensation_governance() -> Weight {
+		Weight::from_parts(25_000_000, 0)
+			.saturating_add(T::DbWeight::get().reads_writes(4, 2))
+	}
+	fn validator_compensation_tranche() -> Weight {
+		Weight::from_parts(50_000_000, 0)
+			.saturating_add(T::DbWeight::get().reads_writes(8, 7))
 	}
 }

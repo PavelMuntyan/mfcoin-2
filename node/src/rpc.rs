@@ -243,6 +243,10 @@ pub trait MfcRewards {
 	#[method(name = "rewardTotals")]
 	fn reward_totals(&self, at: Option<H256>) -> RpcResult<Value>;
 
+    /// Return the capped validator compensation schedule and remaining debt.
+    #[method(name = "validatorCompensation")]
+    fn validator_compensation(&self, at: Option<H256>) -> RpcResult<Value>;
+
 	/// Return the reward obligation for a specific block height.
 	#[method(name = "rewardObligation")]
 	fn reward_obligation(&self, block: u32, at: Option<H256>) -> RpcResult<Option<Value>>;
@@ -253,15 +257,30 @@ pub trait MfcRewards {
 
 	/// Return an unclaimed validator credit.
 	#[method(name = "validatorCredit")]
-	fn validator_credit(&self, block: u32, authority: H256, at: Option<H256>) -> RpcResult<Option<String>>;
+    fn validator_credit(
+        &self,
+        block: u32,
+        authority: H256,
+        at: Option<H256>,
+    ) -> RpcResult<Option<String>>;
 
 	/// Return the next payout-registration nonce for a validator.
 	#[method(name = "validatorPayoutNonce")]
-	fn validator_payout_nonce(&self, set_id: u64, authority: H256, at: Option<H256>) -> RpcResult<String>;
+    fn validator_payout_nonce(
+        &self,
+        set_id: u64,
+        authority: H256,
+        at: Option<H256>,
+    ) -> RpcResult<String>;
 
 	/// Return a registered validator payout account.
 	#[method(name = "validatorPayout")]
-	fn validator_payout(&self, set_id: u64, authority: H256, at: Option<H256>) -> RpcResult<Option<AccountId>>;
+    fn validator_payout(
+        &self,
+        set_id: u64,
+        authority: H256,
+        at: Option<H256>,
+    ) -> RpcResult<Option<AccountId>>;
 
 	/// Verify GRANDPA justification and return the actual precommit signers for a block.
 	#[method(name = "validatorEvidence")]
@@ -303,6 +322,25 @@ where
 			"treasuryPaid": totals.treasury_paid.to_string(),
 		}))
 	}
+
+    fn validator_compensation(&self, at: Option<H256>) -> RpcResult<Value> {
+        let at = at.unwrap_or_else(|| self.client.info().best_hash);
+        let status = self
+            .client
+            .runtime_api()
+            .validator_compensation_status(at)
+            .map_err(runtime_error)?;
+        Ok(json!({
+            "cap": status.cap.to_string(),
+            "trancheAmount": status.tranche_amount.to_string(),
+            "interval": status.interval,
+            "tranchesPaid": status.tranches_paid,
+            "paid": status.paid.to_string(),
+            "remainingDebt": status.remaining_debt.to_string(),
+            "nextBlock": status.next_block,
+            "stopped": status.stopped,
+        }))
+    }
 
 	fn reward_obligation(&self, block: u32, at: Option<H256>) -> RpcResult<Option<Value>> {
 		let at = at.unwrap_or_else(|| self.client.info().best_hash);
@@ -355,7 +393,12 @@ where
 		}))
 	}
 
-	fn validator_credit(&self, block: u32, authority: H256, at: Option<H256>) -> RpcResult<Option<String>> {
+    fn validator_credit(
+        &self,
+        block: u32,
+        authority: H256,
+        at: Option<H256>,
+    ) -> RpcResult<Option<String>> {
 		let at = at.unwrap_or_else(|| self.client.info().best_hash);
 		self.client
 			.runtime_api()
@@ -364,7 +407,12 @@ where
 			.map_err(runtime_error)
 	}
 
-	fn validator_payout_nonce(&self, set_id: u64, authority: H256, at: Option<H256>) -> RpcResult<String> {
+    fn validator_payout_nonce(
+        &self,
+        set_id: u64,
+        authority: H256,
+        at: Option<H256>,
+    ) -> RpcResult<String> {
 		let at = at.unwrap_or_else(|| self.client.info().best_hash);
 		self.client
 			.runtime_api()
@@ -373,7 +421,12 @@ where
 			.map_err(runtime_error)
 	}
 
-	fn validator_payout(&self, set_id: u64, authority: H256, at: Option<H256>) -> RpcResult<Option<AccountId>> {
+    fn validator_payout(
+        &self,
+        set_id: u64,
+        authority: H256,
+        at: Option<H256>,
+    ) -> RpcResult<Option<AccountId>> {
 		let at = at.unwrap_or_else(|| self.client.info().best_hash);
 		self.client
 			.runtime_api()

@@ -34,7 +34,9 @@ use pallet_freeland_records::{
 	FreelandBlockInfo, FreelandRecord, IssuerChange, RecordKind, RegistryProof,
 };
 use pallet_grandpa::AuthorityId as GrandpaId;
-use pallet_mfc_rewards::{RewardExpirationTotals, RewardObligation, RewardTotals};
+use pallet_mfc_rewards::{
+    RewardExpirationTotals, RewardObligation, RewardTotals, ValidatorCompensationStatus,
+};
 use sp_api::impl_runtime_apis;
 use sp_core::{crypto::KeyTypeId, OpaqueMetadata};
 use sp_runtime::{
@@ -382,6 +384,22 @@ impl_runtime_apis! {
 				legacy_validator_unissued: pallet_mfc_rewards::LegacyValidatorUnissuedTotal::<Runtime>::get(),
 			}
 		}
+
+        fn validator_compensation_status() -> ValidatorCompensationStatus<Balance, u32> {
+            let tranches_paid = pallet_mfc_rewards::CompensationTranchesPaid::<Runtime>::get();
+            let next_block = pallet_mfc_rewards::CompensationStartBlock::<Runtime>::get()
+                .map(|start| start.saturating_add(tranches_paid * pallet_mfc_rewards::VALIDATOR_COMPENSATION_INTERVAL));
+            ValidatorCompensationStatus {
+                cap: pallet_mfc_rewards::VALIDATOR_COMPENSATION_CAP,
+                tranche_amount: pallet_mfc_rewards::VALIDATOR_COMPENSATION_TRANCHE,
+                interval: pallet_mfc_rewards::VALIDATOR_COMPENSATION_INTERVAL,
+                tranches_paid,
+                paid: pallet_mfc_rewards::ValidatorCompensationPaid::<Runtime>::get(),
+                remaining_debt: pallet_mfc_rewards::LegacyValidatorUnissuedTotal::<Runtime>::get(),
+                next_block,
+                stopped: pallet_mfc_rewards::CompensationStopped::<Runtime>::get(),
+            }
+        }
 
 		fn reward_obligation(block: u32) -> Option<RewardObligation<AccountId, Balance>> {
 			pallet_mfc_rewards::Obligations::<Runtime>::get(block)
