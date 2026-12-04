@@ -170,7 +170,9 @@ impl PowAlgorithm<Block> for Sha256Algorithm {
         let Some(digest) = pre_digest else {
             return Ok(false);
         };
-        if digest.len() != 33 || digest[0] != pallet_mfc_rewards::PAYOUT_VERSION {
+        let valid_digest = digest.len() == 32
+            || (digest.len() == 33 && digest[0] == pallet_mfc_rewards::PAYOUT_VERSION);
+        if !valid_digest {
             return Ok(false);
         }
         let mut payload = [0u8; 40];
@@ -338,7 +340,8 @@ mod tests {
         let difficulty = target_to_work(U256::MAX);
         assert!(!algorithm.verify(&parent, &pre_hash, Some(&payout_digest()), &vec![0; 7], difficulty).unwrap());
         assert!(!algorithm.verify(&parent, &pre_hash, None, &vec![0; 8], difficulty).unwrap());
-        assert!(!algorithm.verify(&parent, &pre_hash, Some(&[0; 32]), &vec![0; 8], difficulty).unwrap());
+        assert!(algorithm.verify(&parent, &pre_hash, Some(&[0; 32]), &vec![0; 8], difficulty).unwrap());
+        assert!(!algorithm.verify(&parent, &pre_hash, Some(&[0; 34]), &vec![0; 8], difficulty).unwrap());
         assert!(!algorithm.verify(&parent, &pre_hash, Some(&[1; 33]), &vec![0; 8], difficulty).unwrap());
     }
 
