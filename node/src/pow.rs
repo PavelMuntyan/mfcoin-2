@@ -52,6 +52,7 @@ pub struct Sha256Algorithm {
     difficulty_reader: Option<DifficultyReader>,
     timestamp_reader: Option<TimestampReader>,
     window: u32,
+    legacy_until: u32,
 }
 
 impl Default for Sha256Algorithm {
@@ -62,6 +63,10 @@ impl Default for Sha256Algorithm {
             difficulty_reader: None,
             timestamp_reader: None,
             window: 60,
+            legacy_until: std::env::var("MFCOIN_POW_LEGACY_UNTIL")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(0),
         }
     }
 }
@@ -153,7 +158,16 @@ impl PowAlgorithm<Block> for Sha256Algorithm {
         let elapsed = self
             .timestamp(parent)?
             .saturating_sub(self.timestamp(ancestor_header.hash())?);
-        Ok(target_to_work(retarget(current, elapsed, self.window)))
+        let updated = target_to_work(retarget(current, elapsed, self.window, false));
+        if number < self.legacy_until {
+            let legacy = if number % self.window == 0 {
+                target_to_work(retarget(current, elapsed, self.window, true))
+            } else {
+                target_to_work(current)
+            };
+            return Ok(updated.min(legacy));
+        }
+        Ok(updated)
     }
 
     fn verify(
@@ -183,14 +197,22 @@ impl PowAlgorithm<Block> for Sha256Algorithm {
     }
 }
 
-fn retarget(current: U256, elapsed: u64, window: u32) -> U256 {
+fn retarget(current: U256, elapsed: u64, window: u32, legacy: bool) -> U256 {
     if elapsed == 0 {
         return current;
     }
     let expected = u64::from(window) * MILLI_SECS_PER_BLOCK;
     let next = current.saturating_mul(U256::from(elapsed)) / U256::from(expected);
-    let minimum = current.saturating_mul(U256::from(9)) / U256::from(10);
-    let maximum = current.saturating_mul(U256::from(21)) / U256::from(20);
+    let minimum = if legacy {
+        current.saturating_mul(U256::from(3)) / U256::from(4)
+    } else {
+        current.saturating_mul(U256::from(9)) / U256::from(10)
+    };
+    let maximum = if legacy {
+        current.saturating_mul(U256::from(5)) / U256::from(4)
+    } else {
+        current.saturating_mul(U256::from(21)) / U256::from(20)
+    };
     next.max(minimum).min(maximum)
 }
 
@@ -385,28 +407,35 @@ mod tests {
 
     #[test]
     fn retargets_towards_the_runtime_block_interval() {
-        assert_eq!(retarget(U256::from(1_000), 150_000, 60), U256::from(900));
-        assert_eq!(retarget(U256::from(1_000), 225_000, 60), U256::from(900));
-        assert_eq!(retarget(U256::from(1_000), 90_000, 60), U256::from(900));
-        assert_eq!(retarget(U256::from(1_000), 360_000, 60), U256::from(1_000));
-        assert_eq!(retarget(U256::from(1_000), 480_000, 60), U256::from(1_050));
-        assert_eq!(retarget(U256::from(1_000), 1, 60), U256::from(900));
-        assert_eq!(retarget(U256::from(1_000), 10_000, 60), U256::from(900));
-        assert_eq!(retarget(U256::from(1_000), 0, 60), U256::from(1_000));
+        assert_eq!(retarget(U256::from(1_000), 150_000, 60, false), U256::from(900));
+        assert_eq!(retarget(U256::from(1_000), 225_000, 60, false), U256::from(900));
+        assert_eq!(retarget(U256::from(1_000), 90_000, 60, false), U256::from(900));
+        assert_eq!(retarget(U256::from(1_000), 360_000, 60, false), U256::from(1_000));
+        assert_eq!(retarget(U256::from(1_000), 480_000, 60, false), U256::from(1_050));
+        assert_eq!(retarget(U256::from(1_000), 1, 60, false), U256::from(900));
+        assert_eq!(retarget(U256::from(1_000), 10_000, 60, false), U256::from(900));
+        assert_eq!(retarget(U256::from(1_000), 0, 60, false), U256::from(1_000));
 
-        assert!(retarget(U256::from(1_000), 480_000, 60) > U256::from(1_000));
-        assert!(retarget(U256::from(1_000), 240_000, 60) < U256::from(1_000));
+        assert!(retarget(U256::from(1_000), 480_000, 60, false) > U256::from(1_000));
+        assert!(retarget(U256::from(1_000), 240_000, 60, false) < U256::from(1_000));
+    }
+
+    #[test]
+    fn legacy_retarget_matches_previous_consensus_rules() {
+        assert_eq!(retarget(U256::from(1_000), 480_000, 60, true), U256::from(1_250));
+        assert_eq!(retarget(U256::from(1_000), 240_000, 60, true), U256::from(750));
+        assert_eq!(retarget(U256::from(1_000), 0, 60, true), U256::from(1_000));
     }
 
     #[test]
     fn retarget_limits_each_block_change_and_recovers_after_a_hashrate_shock() {
         let expected = 60u64 * MILLI_SECS_PER_BLOCK;
-        assert_eq!(retarget(U256::from(1_000), expected / 100, 60), U256::from(900));
-        assert_eq!(retarget(U256::from(1_000), expected * 100, 60), U256::from(1_050));
+        assert_eq!(retarget(U256::from(1_000), expected / 100, 60, false), U256::from(900));
+        assert_eq!(retarget(U256::from(1_000), expected * 100, 60, false), U256::from(1_050));
 
         let mut target = U256::from(50);
         for _ in 0..60 {
-            target = retarget(target, expected * 100, 60);
+            target = retarget(target, expected * 100, 60, false);
         }
         assert!(target > U256::from(50));
     }
@@ -420,7 +449,7 @@ mod tests {
 
         for _ in 0..500 {
             let elapsed = target_block_interval.saturating_mul(expected) / target.as_u64();
-            target = retarget(target, elapsed, window);
+            target = retarget(target, elapsed, window, false);
         }
 
         assert!(target > U256::from(990_000));
