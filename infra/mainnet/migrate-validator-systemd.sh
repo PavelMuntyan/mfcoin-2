@@ -63,6 +63,7 @@ User=mfcoin
 Group=mfcoin
 WorkingDirectory=/opt/mfcoin-mainnet
 Environment=MFCOIN_GRANDPA_JUSTIFICATION_PERIOD=1
+Environment=MFCOIN_POW_LEGACY_UNTIL=4294967295
 EnvironmentFile=$ENV_FILE
 ExecStart=/bin/sh -c 'exec "\$MFC_NODE" \$MFC_ARGS'
 Restart=always
