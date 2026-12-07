@@ -23,7 +23,16 @@
   },
   "chainSpec": {
     "file": "chain-spec-raw.json",
-    "sha256": "b1c2db46de0c6d674201793a3146bc22ee77dfbd1943cfec3a8c5777cc058c6f"
+    "sha256": "b1c2db46de0c6d674201793a3146bc22ee77dfbd1943cfec3a8c5777cc058c6f",
+    "consensusSha256": "2eea8af007a3b8bb75058234dc26630154087b5dcbecdf62aa2dedd7b8e763ea",
+    "consensusFields": [
+      "id",
+      "protocolId",
+      "forkId",
+      "genesis",
+      "codeSubstitutes"
+    ],
+    "note": "consensusSha256 is SHA-256 of the consensusFields as compact JSON with sorted keys. A spec file with other bootNodes or telemetry passes when it matches."
   },
   "runtime": {
     "specName": "solochain-template-runtime",
