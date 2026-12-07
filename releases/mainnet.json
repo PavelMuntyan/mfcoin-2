@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "release": "mainnet-community-2026-12-04",
+  "network": {
+    "id": "mfcoin2-mainnet-mfc20",
+    "name": "MFCoin 2.0 Mainnet MFC20",
+    "genesisHash": "0x1a468127d7396489006914e0b82cbf7638f0447b044b41e0b64a456e1be2be7e"
+  },
+  "source": {
+    "repository": "https://github.com/PavelMuntyan/mfcoin-2",
+    "branch": "mainnet-gpu-backport",
+    "consensusCommit": "fe62999030d7a2316e1bbd1b63d524fa2955ba4e",
+    "binaryCommit": "1c602a6f7f18b54038d2ca793deed69860b68ceb",
+    "toolchain": "1.93.0",
+    "note": "The deployed binary was built from 1c602a6. Its child fe62999 adds external CUDA mining only; both enforce the same Main Net PoW rules."
+  },
+  "binary": {
+    "name": "solochain-template-node",
+    "platform": "linux-x86_64",
+    "sha256": "a5f92698f29ac3cb85a39b49421e4521d4ea2186862bf23e1b2d523b6f02c9b4",
+    "versionOutput": "0.1.0-unknown",
+    "reproduced": false
+  },
+  "chainSpec": {
+    "file": "chain-spec-raw.json",
+    "sha256": "b1c2db46de0c6d674201793a3146bc22ee77dfbd1943cfec3a8c5777cc058c6f",
+    "consensusSha256": "2eea8af007a3b8bb75058234dc26630154087b5dcbecdf62aa2dedd7b8e763ea",
+    "consensusFields": [
+      "id",
+      "protocolId",
+      "forkId",
+      "genesis",
+      "codeSubstitutes"
+    ],
+    "note": "consensusSha256 is SHA-256 of the consensusFields as compact JSON with sorted keys. A spec file with other bootNodes or telemetry passes when it matches."
+  },
+  "runtime": {
+    "specName": "solochain-template-runtime",
+    "specVersion": 117,
+    "transactionVersion": 1
+  },
+  "environment": {
+    "MFCOIN_GRANDPA_JUSTIFICATION_PERIOD": "1"
+  },
+  "checkpoints": [
+    {
+      "number": 95088,
+      "hash": "0xb12303ec8fc782421497e93115c6739d56c6b7d45b3d3bab0196f1ac53cdc837",
+      "note": "Last block shared with the void branch of 2026-12-04"
+    },
+    {
+      "number": 95859,
+      "hash": "0x7113b70eb156d3dcf90a629de91d796ad357fd33e961b8e4d5cfd545663a4890",
+      "note": "Canonical community chain after the split"
+    },
+    {
+      "number": 130000,
+      "hash": "0x10b51f7dcd2c017174123c6eaab1341283412fa92df9de160ae16f64f142d55b",
+      "note": "Finalized by all four validators"
+    }
+  ],
+  "rejectedBinaries": [
+    {
+      "sha256": "875a6f6aa32a77127c94a45bceb99434e232a180a9d0b373cd8a1d18fd91fab2",
+      "reason": "Unpublished sdk-upgrade dual-PoW build that followed the void branch on 2026-12-04"
+    }
+  ],
+  "testnetGate": {
+    "status": "not-applicable",
+    "reason": "This release predates the gate. It records the binary already running on Main Net and changes no consensus rules."
+  }
+}
