@@ -51,6 +51,10 @@ Loss of an old key is not a reason for a privileged recovery path. Governance mu
 
 Document the candidate primitives, account states, address derivation, migration and compatibility requirements. Make no change to launch genesis or production signatures.
 
+### Release discipline (prerequisite)
+
+Every node release and runtime change follows [RELEASE-PROCESS.md](RELEASE-PROCESS.md): a committed release manifest, a node preflight that refuses mismatched builds, a public Testnet gate and a rehearsed rollback. The process and the current Main Net manifest have been in place since 2026-12-07; preflight enforcement on the operated validators is being rolled out.
+
 ### 1. Isolated laboratory
 
 Compare maintained implementations and produce deterministic test vectors, reproducible builds and memory/CPU measurements. Benchmark key generation, signing and verification on supported desktop, Android and runtime/WASM targets. Fuzz malformed keys, signatures and encoded extrinsics.
