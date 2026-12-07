@@ -5,14 +5,19 @@ cd "$(dirname "$0")/.."
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 sha() { if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi; }
 
-printf 'node binary' > "$WORK/node"; printf '{"id":"spec"}' > "$WORK/spec.json"
+printf 'node binary' > "$WORK/node"; printf '{"id":"spec","bootNodes":["a"],"genesis":{"raw":{"top":{"0x01":"0x02"}}}}' > "$WORK/spec.json"
+printf '{"bootNodes":["b","c"],"genesis":{"raw":{"top":{"0x01":"0x02"}}},"id":"spec"}' > "$WORK/spec-bootnodes.json"
+printf '{"id":"spec","bootNodes":["a"],"genesis":{"raw":{"top":{"0x01":"0x03"}}}}' > "$WORK/spec-genesis.json"
 printf 'void build' > "$WORK/void"; printf 'other' > "$WORK/other"
 python3 - "$WORK" "$(sha "$WORK/node")" "$(sha "$WORK/spec.json")" "$(sha "$WORK/void")" <<'PY'
-import json, sys
+import hashlib, json, sys
 work, binary, spec, void = sys.argv[1:]
 manifest = json.load(open('releases/mainnet.json'))
 manifest['binary']['sha256'] = binary
 manifest['chainSpec']['sha256'] = spec
+spec_json = json.load(open(f'{work}/spec.json'))
+fields = {key: spec_json.get(key) for key in manifest['chainSpec']['consensusFields']}
+manifest['chainSpec']['consensusSha256'] = hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 manifest['rejectedBinaries'] = [{'sha256': void, 'reason': 'test'}]
 json.dump(manifest, open(f'{work}/manifest.json', 'w'))
 PY
@@ -25,6 +30,8 @@ pass --binary "$WORK/node" --chain-spec "$WORK/spec.json"
 refuse --binary "$WORK/other" --chain-spec "$WORK/spec.json"
 refuse --binary "$WORK/void" --chain-spec "$WORK/spec.json"
 refuse --binary "$WORK/node" --chain-spec "$WORK/other"
+pass --binary "$WORK/node" --chain-spec "$WORK/spec-bootnodes.json"
+refuse --binary "$WORK/node" --chain-spec "$WORK/spec-genesis.json"
 refuse --binary "$WORK/missing" --chain-spec "$WORK/spec.json"
 refuse
 MFCOIN_GRANDPA_JUSTIFICATION_PERIOD=1 pass --binary "$WORK/node" --check-env

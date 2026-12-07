@@ -51,8 +51,19 @@ fi
 if [[ -n "$SPEC" ]]; then
   [[ -f "$SPEC" ]] || fail "chain spec not found: $SPEC"
   actual=$(sha256 "$SPEC")
-  [[ "$actual" == "$(field chainSpec.sha256)" ]] || fail "chain spec $SPEC sha256 $actual does not match release $RELEASE"
-  echo "chain spec ok $actual"
+  if [[ "$actual" == "$(field chainSpec.sha256)" ]]; then
+    echo "chain spec ok $actual"
+  else
+    # Another copy of the spec (for example with different bootNodes) is accepted only when
+    # every consensus field is identical.
+    consensus=$(python3 -c 'import json,hashlib,sys
+manifest=json.load(open(sys.argv[1]))["chainSpec"]
+spec=json.load(open(sys.argv[2]))
+fields={key: spec.get(key) for key in manifest["consensusFields"]}
+print(hashlib.sha256(json.dumps(fields,sort_keys=True,separators=(",",":")).encode()).hexdigest())' "$MANIFEST" "$SPEC") || fail "chain spec $SPEC is not valid JSON"
+    [[ "$consensus" == "$(field chainSpec.consensusSha256)" ]] || fail "chain spec $SPEC consensus fields $consensus do not match release $RELEASE (file sha256 $actual)"
+    echo "chain spec ok by consensus fields $consensus (file sha256 $actual differs in bootNodes, telemetry or names)"
+  fi
 fi
 
 if ((CHECK_ENV)); then

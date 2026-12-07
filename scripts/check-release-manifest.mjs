@@ -28,6 +28,9 @@ export function validateManifest(manifest) {
   need(sha256.test(manifest?.binary?.sha256 ?? ''), 'binary.sha256 must be 64 lowercase hex characters');
   need(typeof manifest?.binary?.reproduced === 'boolean', 'binary.reproduced must say whether the build was reproduced');
   need(sha256.test(manifest?.chainSpec?.sha256 ?? ''), 'chainSpec.sha256 must be 64 lowercase hex characters');
+  need(sha256.test(manifest?.chainSpec?.consensusSha256 ?? ''), 'chainSpec.consensusSha256 must be 64 lowercase hex characters');
+  const fields = manifest?.chainSpec?.consensusFields;
+  need(Array.isArray(fields) && fields.includes('genesis') && fields.includes('id') && fields.includes('codeSubstitutes'), 'chainSpec.consensusFields must include id, genesis and codeSubstitutes');
   need(Number.isInteger(manifest?.runtime?.specVersion), 'runtime.specVersion must be an integer');
   const environment = manifest?.environment ?? {};
   need(typeof environment === 'object' && !Array.isArray(environment), 'environment must be an object');
