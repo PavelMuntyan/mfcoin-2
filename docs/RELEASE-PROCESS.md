@@ -64,6 +64,8 @@ Node binary upgrades go one node at a time through [`infra/mainnet/upgrade-node-
 4. requires the same Peer ID, enough peers and non-decreasing reward counters;
 5. restores the previous binary automatically if any of those checks fail.
 
+Each run backs up the binary that is running at that moment and verifies the copy before touching anything; the rollback is armed only after that. With `MFC_RELEASE_MANIFEST` set, the new binary must also pass the preflight. After a rollback the script waits until the node answers again with its own Peer ID on the previous binary and reports `ROLLBACK OK`, or exits with code 2 and `ROLLBACK FAILED`.
+
 Order of a Main Net node release:
 
 1. Full nodes without validator keys first, then one validator.
@@ -86,3 +88,14 @@ A runtime upgrade cannot be undone by restarting nodes. The rehearsed rollback i
 3. Pass the Testnet gate.
 4. Commit the manifest; CI validates it.
 5. Copy it to each node as `/opt/mfcoin-mainnet/release-manifest.json` together with the binary, then upgrade the nodes in the order of section 4.
+
+## Rehearsal log
+
+| Date | Network | Node | What was rehearsed | Result |
+|---|---|---|---|---|
+| 2026-12-07 | Testnet 115 | `mfc115-archive`, Node 2 (PM2) | Binary upgrade with `upgrade-node-binary.sh` (same binary `edaa225e…`) | Healthy, same Peer ID, 3–35 s |
+| 2026-12-07 | Testnet 115 | `mfc115-archive`, Node 2 (PM2) | Forced health failure (`MFC_MAINNET_GUARD_MIN_PEERS=1000`) and automatic rollback | `ROLLBACK OK` in 96 s, node back with its Peer ID and peers |
+| 2026-12-07 | Main Net | Validators 3 (Node 3) and 2 (Node 4) | Preflight as `ExecStartPre` in the validators' systemd sandbox, without restarting them | `PREFLIGHT OK`; active from the next start |
+
+Still to rehearse: a runtime upgrade and its rollback proposal on the Testnet, and an independent rebuild of the Main Net binary (`reproduced: true`).
+
