@@ -67,7 +67,7 @@ fi
 if [[ -n "$RPC" ]]; then
   command -v curl >/dev/null || fail "curl is required for --rpc"
   rpc() {
-    curl -fsS --max-time 5 -H 'content-type: application/json' -H 'host: 127.0.0.1:9944' \
+    curl -fsS --max-time 5 -H 'content-type: application/json' \
       --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":$2}" "$RPC" |
       python3 -c 'import json,sys;r=json.load(sys.stdin).get("result");print("" if r is None else (r if isinstance(r,str) else json.dumps(r)))'
   }
