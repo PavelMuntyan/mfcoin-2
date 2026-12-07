@@ -10,16 +10,27 @@
     "repository": "https://github.com/PavelMuntyan/mfcoin-2",
     "branch": "mainnet-gpu-backport",
     "consensusCommit": "fe62999030d7a2316e1bbd1b63d524fa2955ba4e",
-    "binaryCommit": "1c602a6f7f18b54038d2ca793deed69860b68ceb",
-    "toolchain": "1.93.0",
-    "note": "The deployed binary was built from 1c602a6. Its child fe62999 adds external CUDA mining only; both enforce the same Main Net PoW rules."
+    "binaryCommit": "fe62999030d7a2316e1bbd1b63d524fa2955ba4e",
+    "toolchain": "1.88.0",
+    "note": "All 108 files of the source tree the binary was built from match fe62999 byte for byte (checked 2026-12-08 on Node 2; the directory is named after 1c602a6 for historical reasons)."
   },
   "binary": {
     "name": "solochain-template-node",
     "platform": "linux-x86_64",
     "sha256": "a5f92698f29ac3cb85a39b49421e4521d4ea2186862bf23e1b2d523b6f02c9b4",
     "versionOutput": "0.1.0-unknown",
-    "reproduced": false
+    "reproduced": false,
+    "build": {
+      "directory": "/opt/mfcoin-mainnet-1c602",
+      "sourceTree": "git archive export without .git (version prints 0.1.0-unknown)",
+      "environment": {
+        "SKIP_WASM_BUILD": "1"
+      },
+      "command": "cargo +1.88.0 build --release",
+      "os": "Ubuntu 22.04, gcc 11.4.0, clang 14.0.0, protoc 3.12.4",
+      "rustcCommit": "6b00bc3880198600130e1cf62b8f8a93494488cc",
+      "reproduceWorkflow": ".github/workflows/reproduce-node-binary.yml"
+    }
   },
   "chainSpec": {
     "file": "chain-spec-raw.json",
