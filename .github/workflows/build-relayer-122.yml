@@ -1,0 +1,48 @@
+name: Build reward relayer 122
+
+# Builds node/examples/reward_relayer.rs in an Ubuntu 22.04 container so the binary runs on the
+# relayer hosts (Ubuntu 22.04, glibc 2.35). ubuntu-latest binaries need a newer glibc. The
+# relayer only talks RPC, so it is not part of the consensus-critical node binary.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  relayer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: ./.github/actions/free-disk-space
+      - name: Build in Ubuntu 22.04
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/out
+          git rev-parse HEAD > /tmp/out/mfcoin-source-sha
+          docker run --rm -v "$PWD":/src:ro -v /tmp/out:/out ubuntu:22.04 bash -euo pipefail -c '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq build-essential clang libclang-dev llvm-dev protobuf-compiler curl ca-certificates pkg-config git >/dev/null
+            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.88.0 >/dev/null
+            . /root/.cargo/env
+            cp -a /src /build && cd /build
+            SKIP_WASM_BUILD=1 cargo build --locked --release -p solochain-template-node --example reward_relayer
+            cp target/release/examples/reward_relayer /out/
+            ldd --version | head -1 > /out/glibc.txt
+          '
+      - name: Check the glibc requirement and hash
+        run: |
+          set -euo pipefail
+          cd /tmp/out
+          need=$(objdump -T reward_relayer | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -t. -k2 -n -u | tail -1)
+          echo "built with $(cat glibc.txt); needs $need"
+          [[ "$need" =~ ^GLIBC_2\.([0-9]+)$ && ${BASH_REMATCH[1]} -le 35 ]] || { echo "needs glibc newer than 2.35" >&2; exit 1; }
+          sha256sum reward_relayer | tee reward_relayer.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: reward-relayer-122
+          path: /tmp/out
+          retention-days: 90
