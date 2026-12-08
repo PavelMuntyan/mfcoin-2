@@ -5,9 +5,10 @@ from runtime 120, Runtime 121 or the SDK 50 upgrade is included.
 
 | | |
 | --- | --- |
-| Base source | `2606af8d6ec2f927c3ad60a3e9ca0cf65d615485` (on-chain 117, Blake2-256 `0xb7f166eb…19378bf`) |
-| Toolchain | Rust 1.88.0, `cargo +1.88.0 build --locked --release` on `ubuntu-latest` |
-| Build | `.github/workflows/build-runtime-122.yml` rebuilds 117 from the base and requires the on-chain hash before trusting the candidate |
+| On-chain 117 | Blake2-256 `0xb7f166eb…19378bf`, 548,538 bytes: artifact of mf-life run 45493192039, built from `7cf7e48a30eb084c14e51325839e3ea5bfc8f0c1` |
+| Base source | `2606af8d6ec2f927c3ad60a3e9ca0cf65d615485`; its `runtime/` and `pallets/` are identical to `7cf7e48`, only Cargo gained one node-only dependency |
+| Toolchain | Rust 1.88.0, `cargo +1.88.0 build --locked --release` on `ubuntu-latest` in `/home/runner/work/mf-life/mf-life` (the WASM embeds absolute source paths) |
+| Build | `.github/workflows/build-runtime-122.yml` rebuilds 117 from `7cf7e48` and requires the on-chain hash before trusting the candidate |
 | Node | Unchanged. The workflow checks that 122 imports no host function that 117 does not already use, so the deployed node binary executes it |
 
 ## Changes

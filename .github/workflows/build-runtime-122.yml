@@ -1,9 +1,13 @@
 name: Build runtime 122
 
-# Runtime 122 = the on-chain runtime 117 (source 2606af8, Blake2-256 0xb7f166eb...) plus the
-# validator compensation, the legacy-debt migration, descendant GRANDPA evidence and fee-free
-# successful reward releases. Both runtimes are built the same way on ubuntu-latest so the base
-# build proves the toolchain reproduces the on-chain code before the candidate is trusted.
+# Runtime 122 = the on-chain runtime 117 plus the validator compensation, the legacy-debt
+# migration, descendant GRANDPA evidence and fee-free successful reward releases.
+# On-chain 117 (Blake2-256 0xb7f166eb..., 548,538 bytes) is the artifact of mf-life run
+# 45493192039, built from 7cf7e48 checked out at /home/runner/work/mf-life/mf-life. The WASM
+# embeds absolute source paths, so every build here uses that same directory. "base-117" must
+# reproduce the on-chain hash before the candidate is trusted. "base-2606af8" is the candidate's
+# parent: its runtime sources equal 7cf7e48 and only Cargo.toml/Cargo.lock gained one node-only
+# dependency, so it is expected to match too and is reported for the record.
 # The host-function check proves the deployed node binary (a5f9..., which executes 117) exports
 # every function runtime 122 imports.
 
@@ -17,8 +21,8 @@ permissions:
   contents: read
 
 env:
-  BASE_COMMIT: "2606af8d6ec2f927c3ad60a3e9ca0cf65d615485"
   BASE_BLAKE2: "0xb7f166eb61484bc13749ce4ee03046eb9be2185b9c8c8eafd45367dd319378bf"
+  BUILD_DIR: /home/runner/work/mf-life/mf-life
   WASM: target/release/wbuild/solochain-template-runtime/solochain_template_runtime.compact.compressed.wasm
 
 jobs:
@@ -28,11 +32,28 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build: [base, candidate]
+        include:
+          - build: base-117
+            ref: 7cf7e48a30eb084c14e51325839e3ea5bfc8f0c1
+          - build: base-2606af8
+            ref: 2606af8d6ec2f927c3ad60a3e9ca0cf65d615485
+          - build: candidate
+            ref: ""
+    defaults:
+      run:
+        working-directory: /home/runner/work/mf-life/mf-life
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ matrix.build == 'base' && env.BASE_COMMIT || github.sha }}
+          ref: ${{ matrix.ref || github.sha }}
+          path: src
+      - name: Move the source to the original build directory
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "$BUILD_DIR")"
+          mv src "$BUILD_DIR"
+          git -C "$BUILD_DIR" log --oneline -1
       - uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
         with:
           android: true
@@ -96,9 +117,11 @@ jobs:
           open(f"{out}/host-imports.txt", "w").write("\n".join(sorted(imports)) + "\n")
           print(f"{path}: {len(data)} bytes, blake2 {digest}, {len(imports)} imports")
           PY
-          if [[ "${{ matrix.build }}" == base ]]; then
+          if [[ "${{ matrix.build }}" == base-117 ]]; then
             [[ "$(cat out/blake2)" == "$BASE_BLAKE2" ]] || { echo "base build does not reproduce the on-chain runtime 117" >&2; exit 1; }
             echo "REPRODUCED on-chain runtime 117"
+          elif [[ "${{ matrix.build }}" == base-2606af8 ]]; then
+            if [[ "$(cat out/blake2)" == "$BASE_BLAKE2" ]]; then echo "2606af8 builds the on-chain runtime 117"; else echo "2606af8 differs from the on-chain runtime 117" >&2; exit 1; fi
           else
             cp target/release/examples/reward_relayer out/
             sha256sum out/reward_relayer | tee out/reward_relayer.sha256
@@ -106,7 +129,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: runtime-${{ matrix.build }}
-          path: out
+          path: ${{ env.BUILD_DIR }}/out
           retention-days: 90
 
   compatibility:
@@ -120,6 +143,6 @@ jobs:
         run: |
           set -euo pipefail
           cat artifacts/runtime-candidate/blake2
-          new=$(comm -13 artifacts/runtime-base/host-imports.txt artifacts/runtime-candidate/host-imports.txt)
+          new=$(comm -13 artifacts/runtime-base-117/host-imports.txt artifacts/runtime-candidate/host-imports.txt)
           if [[ -n "$new" ]]; then echo "new host imports:" >&2; echo "$new" >&2; exit 1; fi
           echo "OK: every host function runtime 122 imports is already used by runtime 117"
