@@ -37,7 +37,7 @@ jobs:
             cp -a /src /build && cd /build
             SKIP_WASM_BUILD=1 cargo build --locked --release -p solochain-template-node --example reward_relayer
             cp target/release/examples/reward_relayer /out/
-            ldd --version | head -1 > /out/glibc.txt
+            ldd --version | sed -n 1p > /out/glibc.txt
           '
       - name: Check the glibc requirement and hash
         run: |
