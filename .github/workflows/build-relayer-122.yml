@@ -1,7 +1,7 @@
 name: Build reward relayer 122
 
 # Builds node/examples/reward_relayer.rs in an Ubuntu 22.04 container so the binary runs on the
-# relayer hosts (Ubuntu 22.04, glibc 2.35). ubuntu-latest binaries need a newer glibc. The
+# relayer hosts (Ubuntu 22.04, glibc 2.35); ubuntu-latest binaries need a newer glibc. The
 # relayer only talks RPC, so it is not part of the consensus-critical node binary.
 
 on:
