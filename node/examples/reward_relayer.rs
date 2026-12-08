@@ -184,7 +184,12 @@ async fn submit_releases(
     pending: &[PendingProof],
 ) -> Result<(), Box<dyn std::error::Error>> {
     let account_id = <Keypair as subxt::tx::Signer<PolkadotConfig>>::account_id(signer);
-    let mut nonce = api.tx().account_nonce(&account_id).await?;
+    // The pool-aware next index: the runtime API answers at the finalized block, which on Main Net
+    // trails the best block by ~15 blocks, so after a restart it returns nonces already used by
+    // included-but-unfinalized releases and the pool rejects them as outdated (1010).
+    let mut nonce = http
+        .request::<u64, _>("system_accountNextIndex", rpc_params![account_id.to_string()])
+        .await?;
     let mut submitted = Vec::new();
     let mut submission_error = None;
     for pending in pending {
