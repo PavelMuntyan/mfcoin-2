@@ -65,12 +65,16 @@ Weights come from benchmarks on the reference hardware, not from these numbers. 
 - **Signing** happens in wallets, not in the runtime.
   - `fips204` states that key generation and signing do not branch on secret data within one rejection-loop attempt.
   - The number of attempts varies, which FIPS 204 permits.
-- The lab's black-box timing test is described in PQC-LAB.md. It cannot confirm or refute constant-time signing:
-  - the controls show that key-to-key timing differences also appear in verification, which uses no secret;
-  - so the test only shows that whole-operation timing depends on public key material, as ExpandA rejection sampling
-    is expected to.
-  - A real check needs per-function tools that track secret data: ctgrind or TIMECOP-style Valgrind runs on Linux,
-    or a review of the generated code. That is part of the review in section 6.
+- The lab's black-box timing test cannot settle constant time. Its verification control shows that key-to-key timing
+  differences come from public key material.
+- The per-function ctgrind analysis, in PQC-LAB.md, marks the secret key parts and the signing randomness for Valgrind.
+  In `fips204` it found only four expected kinds of secret-dependent site:
+  - key-validity checks;
+  - SampleInBall on c̃;
+  - the rejection decision;
+  - encoding of the published signature.
+- The disassembly scan found no hardware division on secret data.
+- Open item for the reviewer: SampleInBall timing on the c̃ of *rejected* attempts, which are never published.
 
 ## 5. Supply chain
 
@@ -89,7 +93,7 @@ The record moves to **Accepted** only after all of these:
 1. An independent cryptographic review of `fips204` 0.5.0:
    - the verification path: decoding, norm checks and hint checks;
    - the zeroization;
-   - per-function constant-time analysis of signing;
+   - the constant-time analysis of signing: the ctgrind results in PQC-LAB.md and SampleInBall on rejected attempts;
    - the maintainer's release and signing process.
 2. An operational review by someone outside the core team:
    - the pinning;

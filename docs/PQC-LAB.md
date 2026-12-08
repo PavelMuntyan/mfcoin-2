@@ -167,12 +167,49 @@ shows that the noise was high in its run.
 
 **Reading.** Verification shows a *larger* key-to-key difference than signing, although it uses only public data.
 The whole-operation difference therefore comes from public key material, as expected: ExpandA samples the matrix
-from `rho` by rejection. The test cannot confirm or refute constant-time handling of the secret. That needs
-per-function analysis that tracks secret data, such as ctgrind or TIMECOP-style Valgrind runs on Linux, or a review of
-the generated code. This is part of the independent review in the decision record.
+from `rho` by rejection. The test cannot confirm or refute constant-time handling of the secret. The per-function
+analysis below answers that.
 
 `fips204` states that key generation and signing do not branch on secret data within one attempt. It ships its own
 dudect measurements under the `dudect` feature.
+
+### Per-function analysis: ctgrind
+
+`pqc-lab/ctgrind` runs ML-DSA-65 signing under Valgrind memcheck, the ctgrind or TIMECOP method:
+- The secret parts of the expanded key are marked *undefined*: K, s1, s2 and t0. The signing randomness is marked too.
+- rho and tr stay defined, because they are public.
+- Memcheck then reports every branch and every memory address that depends on a secret.
+- A disassembly scan looks for hardware division (`div`/`idiv`). Memcheck cannot see variable-time arithmetic, which
+  was the RUSTSEC-2025-0144 class.
+
+The workflow `pqc-ctgrind.yml` ran on Ubuntu 24.04 x86_64, run 48144451145, with 16 signatures per implementation.
+
+| Implementation | Secret-dependent sites | Where |
+|---|---|---|
+| `fips204` | 6 | `sk_decode` and `bit_unpack` range checks; `sample_in_ball` (branch and index); rejection test `ml_dsa.rs:309`; `hint_bit_pack` |
+| RustCrypto `ml-dsa` | 7 | `BitUnPack` range assert; `sample_in_ball` (branch and index); rejection test `signing.rs:356`; hint checks and `Hint::bit_pack` |
+| `libcrux` portable path | 2 | `sample_challenge_ring_element` → `inside_out_shuffle` (branch and index) |
+| `libcrux` AVX2 path | — | Valgrind aborts on its AVX2 instructions (`LibVEX called failure_exit`). Not analysed. |
+
+Every reported site falls into one of four expected categories:
+1. **Key validity:** the range checks while decoding s1 and s2 branch on the secret coefficients. For a valid key the
+   outcome is always the same, so they reveal only whether the key is malformed. `fips204` accumulates the check in
+   constant time and branches once at the end. RustCrypto asserts per coefficient.
+2. **SampleInBall on the commitment hash c̃:** FIPS 204's rejection sampling of the challenge. Reference implementations
+   also treat c̃ as public. It is public for the accepted attempt, because it is in the signature. For rejected
+   attempts it is not published. Whether timing on rejected c̃ matters is the one item to put to the reviewer.
+3. **The rejection decision:** whether an attempt is rejected. FIPS 204 allows the attempt count to vary. The norm
+   computations themselves are not reported, so they are constant time.
+4. **Encoding the final signature:** hint packing branches on hint bits that are published in the signature.
+
+**Hardware division:** all of it is on public values.
+- `fips204::w1_encode` computes `(q − 1) / (2·γ2)`, a function of the parameter set only.
+- libcrux's `matrix_flat` divides during ExpandA on the public rho.
+- RustCrypto contains no division in the scanned code.
+
+**Reading:** no secret-dependent branch, memory index or division outside these expected categories was found in
+`fips204` or RustCrypto, nor in libcrux's portable path. This is a strong positive signal for `fips204`, but it does not
+replace the independent review.
 
 ### Wiping secrets
 
@@ -221,5 +258,4 @@ The draft is [PQC-DECISION-11.2.md](PQC-DECISION-11.2.md), with status **Propose
 ## Remaining 11.2 work
 
 - An independent cryptographic and operational review: section 6 of the decision record.
-- Per-function constant-time analysis of signing on Linux.
 - Android benchmarks, needed for the wallet.
