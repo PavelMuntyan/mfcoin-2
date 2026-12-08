@@ -16,26 +16,29 @@ use sp_runtime::{
 };
 
 pub use pallet::*;
-pub mod economics;
-pub mod evidence;
-pub mod weights;
 #[cfg(feature = "runtime-benchmarks")]
 mod benchmarking;
+pub mod economics;
+pub mod evidence;
+pub mod migration;
 #[cfg(test)]
 mod mock;
 #[cfg(test)]
 mod tests;
+pub mod weights;
 use economics::{block_subsidy, split_subsidy, BLOCKS_PER_YEAR};
 use frame_system::pallet_prelude::BlockNumberFor;
 
 pub const POW_ENGINE_ID: [u8; 4] = *b"pow_";
 pub const PAYOUT_VERSION: u8 = 0;
 pub const VALIDATOR_PAYOUT_DOMAIN: &[u8] = b"mfc:validator-payout:v0";
+pub const VALIDATOR_COMPENSATION_CAP: u128 = 59_266_933_028_826_280;
+pub const VALIDATOR_COMPENSATION_TRANCHE: u128 = 5_926_693_302_882_628;
+pub const VALIDATOR_COMPENSATION_INTERVAL: u32 = 100_800;
+pub const VALIDATOR_COMPENSATION_TRANCHES: u32 = 10;
 
-pub type HeaderOf<T> = sp_runtime::generic::Header<
-	BlockNumberFor<T>,
-	<T as frame_system::Config>::Hashing,
->;
+pub type HeaderOf<T> =
+    sp_runtime::generic::Header<BlockNumberFor<T>, <T as frame_system::Config>::Hashing>;
 
 #[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, RuntimeDebug, TypeInfo)]
 pub struct RewardObligation<AccountId, Balance> {
@@ -78,6 +81,24 @@ pub struct RewardTotals<Balance> {
 	pub treasury_paid: Balance,
 }
 
+#[derive(Clone, Decode, Default, Encode, Eq, MaxEncodedLen, PartialEq, RuntimeDebug, TypeInfo)]
+pub struct RewardExpirationTotals<Balance> {
+	pub validator_expired: Balance,
+	pub legacy_validator_unissued: Balance,
+}
+
+#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, RuntimeDebug, TypeInfo)]
+pub struct ValidatorCompensationStatus<Balance, BlockNumber> {
+    pub cap: Balance,
+    pub tranche_amount: Balance,
+    pub interval: BlockNumber,
+    pub tranches_paid: u32,
+    pub paid: Balance,
+    pub remaining_debt: Balance,
+    pub next_block: Option<BlockNumber>,
+    pub stopped: bool,
+}
+
 pub fn validator_payout_payload<AccountId: Encode, Hash: Encode>(
 	genesis_hash: Hash,
 	set_id: SetId,
@@ -111,6 +132,7 @@ pub mod pallet {
 		#[allow(deprecated)]
 		type RuntimeEvent: From<Event<Self>> + IsType<<Self as frame_system::Config>::RuntimeEvent>;
 		type Currency: Currency<Self::AccountId>;
+        type GovernanceAccount: Get<Option<Self::AccountId>>;
 		type RewardMaturation: Get<BlockNumberFor<Self>>;
 		type EvidenceRetention: Get<BlockNumberFor<Self>>;
 		type MaxEncodedEvidence: Get<u32>;
@@ -157,13 +179,8 @@ pub mod pallet {
 	>;
 
 	#[pallet::storage]
-	pub type ValidatorReleases<T: Config> = StorageMap<
-		_,
-		Twox64Concat,
-		BlockNumberFor<T>,
-		ValidatorRelease<BalanceOf<T>>,
-		OptionQuery,
-	>;
+    pub type ValidatorReleases<T: Config> =
+        StorageMap<_, Twox64Concat, BlockNumberFor<T>, ValidatorRelease<BalanceOf<T>>, OptionQuery>;
 
 	#[pallet::storage]
 	pub type ValidatorPayouts<T: Config> = StorageDoubleMap<
@@ -177,15 +194,8 @@ pub mod pallet {
 	>;
 
 	#[pallet::storage]
-	pub type ValidatorPayoutNonces<T: Config> = StorageDoubleMap<
-		_,
-		Twox64Concat,
-		SetId,
-		Blake2_128Concat,
-		AuthorityId,
-		u64,
-		ValueQuery,
-	>;
+    pub type ValidatorPayoutNonces<T: Config> =
+        StorageDoubleMap<_, Twox64Concat, SetId, Blake2_128Concat, AuthorityId, u64, ValueQuery>;
 
 	#[pallet::storage]
 	pub type ValidatorCredits<T: Config> = StorageDoubleMap<
@@ -215,6 +225,24 @@ pub mod pallet {
 
 	#[pallet::storage]
 	pub type ValidatorCreditTotal<T: Config> = StorageValue<_, BalanceOf<T>, ValueQuery>;
+
+	#[pallet::storage]
+	pub type ValidatorExpiredTotal<T: Config> = StorageValue<_, BalanceOf<T>, ValueQuery>;
+
+	#[pallet::storage]
+	pub type LegacyValidatorUnissuedTotal<T: Config> = StorageValue<_, BalanceOf<T>, ValueQuery>;
+
+    #[pallet::storage]
+    pub type ValidatorCompensationPaid<T: Config> = StorageValue<_, BalanceOf<T>, ValueQuery>;
+
+    #[pallet::storage]
+    pub type CompensationStartBlock<T: Config> = StorageValue<_, BlockNumberFor<T>, OptionQuery>;
+
+    #[pallet::storage]
+    pub type CompensationTranchesPaid<T: Config> = StorageValue<_, u32, ValueQuery>;
+
+    #[pallet::storage]
+    pub type CompensationStopped<T: Config> = StorageValue<_, bool, ValueQuery>;
 
 	#[pallet::storage]
 	pub type PowPaid<T: Config> = StorageValue<_, BalanceOf<T>, ValueQuery>;
@@ -298,6 +326,23 @@ pub mod pallet {
 		ValidatorRewardHistoryPruned {
 			block: BlockNumberFor<T>,
 		},
+		ValidatorRewardExpired {
+			block: BlockNumberFor<T>,
+			amount: BalanceOf<T>,
+		},
+        ValidatorCompensationStarted {
+            start_block: BlockNumberFor<T>,
+            cap: BalanceOf<T>,
+            recipient: T::AccountId,
+        },
+        ValidatorCompensationTranchePaid {
+            tranche: u32,
+            amount: BalanceOf<T>,
+            recipient: T::AccountId,
+        },
+        ValidatorCompensationStopped {
+            tranches_paid: u32,
+        },
 	}
 
 	#[pallet::error]
@@ -324,6 +369,10 @@ pub mod pallet {
 		StalePayoutRegistration,
 		NoValidatorCredit,
 		NoValidatorPayout,
+        CompensationAlreadyStarted,
+        CompensationNotReady,
+        InsufficientCompensationDebt,
+        UnauthorizedGovernance,
 	}
 
 	#[pallet::call]
@@ -339,7 +388,7 @@ pub mod pallet {
 			encoded_justification: Vec<u8>,
 			signer_count: u32,
 			ancestry_count: u32,
-		) -> DispatchResult
+		) -> DispatchResultWithPostInfo
 		where
 			BlockNumberFor<T>: finality_grandpa::BlockNumberOps,
 		{
@@ -360,7 +409,8 @@ pub mod pallet {
 				current >= target.saturating_add(T::RewardMaturation::get()),
 				Error::<T>::RewardNotMature
 			);
-			let justification = sp_consensus_grandpa::GrandpaJustification::<HeaderOf<T>>::decode_all(
+            let justification =
+                sp_consensus_grandpa::GrandpaJustification::<HeaderOf<T>>::decode_all(
 				&mut &encoded_justification[..],
 			)
 			.map_err(|_| Error::<T>::InvalidEvidenceEncoding)?;
@@ -370,7 +420,7 @@ pub mod pallet {
 				Error::<T>::EvidenceWeightMismatch
 			);
 			ensure!(
-				justification.commit.target_number == target,
+				justification.commit.target_number >= target,
 				Error::<T>::TargetMismatch
 			);
 			ensure!(
@@ -380,7 +430,7 @@ pub mod pallet {
 				Error::<T>::EvidenceTooLarge
 			);
 			ensure!(
-				frame_system::Pallet::<T>::block_hash(target)
+				frame_system::Pallet::<T>::block_hash(justification.commit.target_number)
 					== justification.commit.target_hash,
 				Error::<T>::NonCanonicalTarget
 			);
@@ -412,12 +462,17 @@ pub mod pallet {
 				let share_balance = share.saturated_into::<BalanceOf<T>>();
 				if let Some(payout) = ValidatorPayouts::<T>::get(obligation.set_id, &authority) {
 					drop(T::Currency::deposit_creating(&payout, share_balance));
-					paid = paid.checked_add(share).ok_or(Error::<T>::ArithmeticOverflow)?;
+                    paid = paid
+                        .checked_add(share)
+                        .ok_or(Error::<T>::ArithmeticOverflow)?;
 				} else if !share_balance.is_zero() {
 					ValidatorCredits::<T>::insert(
 						target,
 						&authority,
-						ValidatorCredit { amount: share_balance, set_id: obligation.set_id },
+                        ValidatorCredit {
+                            amount: share_balance,
+                            set_id: obligation.set_id,
+                        },
 					);
 					credited = credited
 						.checked_add(share)
@@ -461,7 +516,9 @@ pub mod pallet {
 				credited: credited.saturated_into(),
 				treasury_remainder: treasury_remainder.saturated_into(),
 			});
-			Ok(())
+			// A release can succeed only once per mature target and only with valid GRANDPA
+			// evidence, so the relayer is refunded instead of having to keep a fee balance.
+			Ok(Pays::No.into())
 		}
 
 		#[pallet::call_index(1)]
@@ -475,8 +532,8 @@ pub mod pallet {
 			signature: AuthoritySignature,
 		) -> DispatchResult {
 			let _relayer = ensure_signed(origin)?;
-			let authorities = ValidatorSets::<T>::get(set_id)
-				.ok_or(Error::<T>::UnknownValidatorSet)?;
+            let authorities =
+                ValidatorSets::<T>::get(set_id).ok_or(Error::<T>::UnknownValidatorSet)?;
 			ensure!(
 				authorities.iter().any(|(id, _)| id == &authority),
 				Error::<T>::UnknownValidator
@@ -524,9 +581,7 @@ pub mod pallet {
 			let payout = ValidatorPayouts::<T>::get(credit.set_id, &authority)
 				.ok_or(Error::<T>::NoValidatorPayout)?;
 			ValidatorCredits::<T>::remove(target, &authority);
-			ValidatorCreditTotal::<T>::mutate(|total| {
-				*total = total.saturating_sub(amount)
-			});
+            ValidatorCreditTotal::<T>::mutate(|total| *total = total.saturating_sub(amount));
 			ValidatorPaid::<T>::mutate(|total| *total = total.saturating_add(amount));
 			MintedTotal::<T>::mutate(|total| *total = total.saturating_add(amount));
 			drop(T::Currency::deposit_creating(&payout, amount));
@@ -538,12 +593,61 @@ pub mod pallet {
 			});
 			Ok(())
 		}
+        #[pallet::call_index(3)]
+        #[pallet::weight(<T as Config>::WeightInfo::validator_compensation_governance())]
+        pub fn start_validator_compensation(
+            origin: OriginFor<T>,
+            start_block: BlockNumberFor<T>,
+        ) -> DispatchResult {
+            let who = ensure_signed(origin)?;
+            let governance = T::GovernanceAccount::get().ok_or(Error::<T>::RewardsDisabled)?;
+            ensure!(who == governance, Error::<T>::UnauthorizedGovernance);
+            ensure!(
+                CompensationStartBlock::<T>::get().is_none(),
+                Error::<T>::CompensationAlreadyStarted
+            );
+            ensure!(
+                start_block > frame_system::Pallet::<T>::block_number(),
+                Error::<T>::CompensationNotReady
+            );
+            ensure!(
+                LegacyValidatorUnissuedTotal::<T>::get().saturated_into::<u128>()
+                    >= VALIDATOR_COMPENSATION_CAP,
+                Error::<T>::InsufficientCompensationDebt
+            );
+            let recipient = TreasuryAccount::<T>::get().expect("checked at genesis");
+            CompensationStartBlock::<T>::put(start_block);
+            Self::deposit_event(Event::ValidatorCompensationStarted {
+                start_block,
+                cap: VALIDATOR_COMPENSATION_CAP.saturated_into(),
+                recipient,
+            });
+            Ok(())
+        }
+
+        #[pallet::call_index(4)]
+        #[pallet::weight(<T as Config>::WeightInfo::validator_compensation_governance())]
+        pub fn stop_validator_compensation(origin: OriginFor<T>) -> DispatchResult {
+            let who = ensure_signed(origin)?;
+            let governance = T::GovernanceAccount::get().ok_or(Error::<T>::RewardsDisabled)?;
+            ensure!(who == governance, Error::<T>::UnauthorizedGovernance);
+            ensure!(
+                !CompensationStopped::<T>::get(),
+                Error::<T>::CompensationNotReady
+            );
+            CompensationStopped::<T>::put(true);
+            Self::deposit_event(Event::ValidatorCompensationStopped {
+                tranches_paid: CompensationTranchesPaid::<T>::get(),
+            });
+            Ok(())
+        }
 	}
 
 	#[pallet::hooks]
 	impl<T: Config> Hooks<BlockNumberFor<T>> for Pallet<T> {
-		fn on_initialize(_block_number: BlockNumberFor<T>) -> Weight {
+        fn on_initialize(block_number: BlockNumberFor<T>) -> Weight {
 			<T as Config>::WeightInfo::on_finalize()
+                .saturating_add(process_validator_compensation::<T>(block_number))
 		}
 
 		fn on_finalize(block_number: BlockNumberFor<T>) {
@@ -618,6 +722,17 @@ pub mod pallet {
 			if expired > Zero::zero() && expired >= ActivationBlock::<T>::get() {
 				let had_obligation = ValidatorObligations::<T>::contains_key(expired);
 				let had_release = ValidatorReleases::<T>::contains_key(expired);
+				if had_obligation && !had_release {
+					if let Some(obligation) = ValidatorObligations::<T>::get(expired) {
+						ValidatorExpiredTotal::<T>::mutate(|total| {
+							*total = total.saturating_add(obligation.amount)
+						});
+						Self::deposit_event(Event::ValidatorRewardExpired {
+							block: expired,
+							amount: obligation.amount,
+						});
+					}
+				}
 				ValidatorObligations::<T>::remove(expired);
 				ValidatorReleases::<T>::remove(expired);
 				if had_obligation || had_release {
@@ -626,6 +741,68 @@ pub mod pallet {
 			}
 		}
 	}
+
+    pub fn process_validator_compensation<T: Config>(block_number: BlockNumberFor<T>) -> Weight {
+        let Some(start_block) = CompensationStartBlock::<T>::get() else {
+            return T::DbWeight::get().reads(1);
+        };
+        if CompensationStopped::<T>::get() {
+            return T::DbWeight::get().reads(2);
+        }
+        let tranche = CompensationTranchesPaid::<T>::get();
+        if tranche >= VALIDATOR_COMPENSATION_TRANCHES {
+            return T::DbWeight::get().reads(3);
+        }
+        let due = start_block
+            .saturating_add((VALIDATOR_COMPENSATION_INTERVAL * tranche).saturated_into());
+        if block_number < due {
+            return T::DbWeight::get().reads(3);
+        }
+        let already_paid = ValidatorCompensationPaid::<T>::get().saturated_into::<u128>();
+        let amount = VALIDATOR_COMPENSATION_TRANCHE
+            .min(VALIDATOR_COMPENSATION_CAP.saturating_sub(already_paid));
+        if amount == 0 {
+            CompensationStopped::<T>::put(true);
+            Pallet::<T>::deposit_event(Event::ValidatorCompensationStopped {
+                tranches_paid: tranche,
+            });
+            return T::DbWeight::get().reads_writes(4, 1);
+        }
+        let debt = LegacyValidatorUnissuedTotal::<T>::get().saturated_into::<u128>();
+        if debt < amount {
+            CompensationStopped::<T>::put(true);
+            Pallet::<T>::deposit_event(Event::ValidatorCompensationStopped {
+                tranches_paid: tranche,
+            });
+            return T::DbWeight::get().reads_writes(5, 1);
+        }
+        let recipient = TreasuryAccount::<T>::get().expect("checked at genesis");
+        drop(T::Currency::deposit_creating(
+            &recipient,
+            amount.saturated_into(),
+        ));
+        MintedTotal::<T>::mutate(|total| *total = total.saturating_add(amount.saturated_into()));
+        ValidatorCompensationPaid::<T>::mutate(|total| {
+            *total = total.saturating_add(amount.saturated_into())
+        });
+        LegacyValidatorUnissuedTotal::<T>::mutate(|total| {
+            *total = total.saturating_sub(amount.saturated_into())
+        });
+        let next_tranche = tranche.saturating_add(1);
+        CompensationTranchesPaid::<T>::put(next_tranche);
+        if next_tranche >= VALIDATOR_COMPENSATION_TRANCHES {
+            CompensationStopped::<T>::put(true);
+            Pallet::<T>::deposit_event(Event::ValidatorCompensationStopped {
+                tranches_paid: next_tranche,
+            });
+        }
+        Pallet::<T>::deposit_event(Event::ValidatorCompensationTranchePaid {
+            tranche: next_tranche,
+            amount: amount.saturated_into(),
+            recipient,
+        });
+        <T as Config>::WeightInfo::validator_compensation_tranche()
+    }
 
 	fn record_validator_set<T: Config>() -> SetId {
 		let current_set_id = pallet_grandpa::Pallet::<T>::current_set_id();
@@ -675,6 +852,8 @@ sp_api::decl_runtime_apis! {
 		Balance: Encode + Decode,
 	{
 		fn reward_totals() -> RewardTotals<Balance>;
+		fn reward_expiration_totals() -> RewardExpirationTotals<Balance>;
+        fn validator_compensation_status() -> ValidatorCompensationStatus<Balance, u32>;
 		fn reward_obligation(block: u32) -> Option<RewardObligation<AccountId, Balance>>;
 		fn validator_obligation(block: u32) -> Option<ValidatorObligation<Balance>>;
 		fn validator_release(block: u32) -> Option<ValidatorRelease<Balance>>;

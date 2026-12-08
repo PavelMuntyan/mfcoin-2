@@ -9,12 +9,35 @@ use sp_core::{Pair, H256};
 use sp_keyring::Ed25519Keyring;
 use sp_runtime::{generic::DigestItem, DispatchResult};
 
+#[test]
+fn reward_totals_keep_legacy_scale_layout() {
+	let totals = RewardTotals {
+		scheduled: 1,
+		minted: 2,
+		validator_accrued: 3,
+		validator_paid: 4,
+		validator_credit: 5,
+		pow_paid: 6,
+		treasury_paid: 7,
+	};
+	let encoded = totals.encode();
+	assert_eq!(encoded.len(), 7 * 16);
+    assert_eq!(
+        RewardTotals::<u128>::decode_all(&mut &encoded[..]).unwrap(),
+        totals
+    );
+}
+
 fn target_hash(block: u64) -> H256 {
 	H256::from_low_u64_be(block)
 }
 
 fn finalize(block: u64, payout: u64) {
-	let parent = if block == 0 { H256::default() } else { target_hash(block - 1) };
+    let parent = if block == 0 {
+        H256::default()
+    } else {
+        target_hash(block - 1)
+    };
 	System::initialize(&block, &parent, &Default::default());
 	frame_system::BlockHash::<Test>::insert(block, target_hash(block));
 	System::deposit_log(DigestItem::PreRuntime(POW_ENGINE_ID, payout_digest(payout)));
@@ -35,7 +58,10 @@ fn authority(key: Ed25519Keyring) -> AuthorityId {
 fn assert_emission_invariant() {
 	assert_eq!(
 		MintedTotal::<Test>::get(),
-		PowPaid::<Test>::get() + TreasuryPaid::<Test>::get() + ValidatorPaid::<Test>::get()
+        PowPaid::<Test>::get()
+            + TreasuryPaid::<Test>::get()
+            + ValidatorPaid::<Test>::get()
+            + ValidatorCompensationPaid::<Test>::get()
 	);
 }
 
@@ -86,6 +112,8 @@ fn release(target: u64, proof: Vec<u8>) -> DispatchResult {
 		signers,
 		headers,
 	)
+	.map(|post| assert_eq!(post.pays_fee, frame_support::dispatch::Pays::No))
+	.map_err(|error| error.error)
 }
 
 fn register(key: Ed25519Keyring, payout: u64, nonce: u64) -> DispatchResult {
@@ -126,7 +154,10 @@ fn pow_and_treasury_mature_without_minting_validator_pool() {
 		assert_eq!(Balances::total_issuance(), (pow + treasury) as u64);
 		assert!(Obligations::<Test>::get(1).is_none());
 		assert_eq!(Obligations::<Test>::get(2).unwrap().pow_payout, account(42));
-		assert_eq!(ValidatorObligations::<Test>::get(1).unwrap().amount, validator as u64);
+        assert_eq!(
+            ValidatorObligations::<Test>::get(1).unwrap().amount,
+            validator as u64
+        );
 	});
 }
 
@@ -140,12 +171,21 @@ fn validator_release_pays_actual_signers_once() {
 		finalize(3, 42);
 		let validator = split_subsidy(block_subsidy(0)).1 as u64;
 		let minted_before = MintedTotal::<Test>::get();
-		assert_ok!(release(1, justification(1, 7, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob])));
+        assert_ok!(release(
+            1,
+            justification(1, 7, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob])
+        ));
 		assert_eq!(ValidatorPaid::<Test>::get(), validator);
 		assert_eq!(ValidatorCreditTotal::<Test>::get(), 0);
 		assert_eq!(MintedTotal::<Test>::get(), minted_before + validator);
-		assert_eq!(Balances::free_balance(account(42)) - split_subsidy(block_subsidy(0)).0 as u64, validator / 2);
-		assert_eq!(Balances::free_balance(account(43)), validator - validator / 2);
+        assert_eq!(
+            Balances::free_balance(account(42)) - split_subsidy(block_subsidy(0)).0 as u64,
+            validator / 2
+        );
+        assert_eq!(
+            Balances::free_balance(account(43)),
+            validator - validator / 2
+        );
 		let release_info = ValidatorReleases::<Test>::get(1).unwrap();
 		assert_eq!(release_info.round, 7);
 		assert_eq!(release_info.signers, 2);
@@ -164,6 +204,33 @@ fn validator_release_pays_actual_signers_once() {
 }
 
 #[test]
+fn descendant_justification_releases_mature_ancestor_reward() {
+	new_test_ext(true).execute_with(|| {
+		finalize(1, 42);
+		assert_ok!(register(Ed25519Keyring::Alice, 42, 0));
+		assert_ok!(register(Ed25519Keyring::Bob, 43, 0));
+		finalize(2, 42);
+		finalize(3, 42);
+		finalize(4, 42);
+		let validator = split_subsidy(block_subsidy(0)).1 as u64;
+		assert_noop!(
+            release(
+                1,
+                justification(0, 7, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob])
+            ),
+			Error::<Test>::TargetMismatch
+		);
+        assert_ok!(release(
+            1,
+            justification(3, 7, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob])
+        ));
+		assert_eq!(ValidatorPaid::<Test>::get(), validator);
+		assert!(ValidatorReleases::<Test>::get(1).is_some());
+		assert_emission_invariant();
+	});
+}
+
+#[test]
 fn unregistered_signer_receives_credit_without_blocking_others() {
 	new_test_ext(true).execute_with(|| {
 		finalize(1, 42);
@@ -171,7 +238,10 @@ fn unregistered_signer_receives_credit_without_blocking_others() {
 		finalize(3, 42);
 		let validator = split_subsidy(block_subsidy(0)).1 as u64;
 		let issuance_before = Balances::total_issuance();
-		assert_ok!(release(1, justification(1, 7, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob])));
+        assert_ok!(release(
+            1,
+            justification(1, 7, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob])
+        ));
 		assert_eq!(ValidatorPaid::<Test>::get(), 0);
 		assert_eq!(ValidatorCreditTotal::<Test>::get(), validator);
 		assert_eq!(Balances::total_issuance(), issuance_before);
@@ -191,7 +261,10 @@ fn unregistered_signer_receives_credit_without_blocking_others() {
 			authority(Ed25519Keyring::Alice)
 		));
 		assert_eq!(ValidatorPaid::<Test>::get(), validator / 2);
-		assert_eq!(ValidatorCreditTotal::<Test>::get(), validator - validator / 2);
+        assert_eq!(
+            ValidatorCreditTotal::<Test>::get(),
+            validator - validator / 2
+        );
 		assert!(ValidatorCredits::<Test>::get(1, authority(Ed25519Keyring::Bob)).is_some());
 		assert_noop!(
 			MfcRewards::claim_validator_credit(
@@ -222,11 +295,18 @@ fn forged_signature_and_noncanonical_target_are_rejected() {
 			),
 			Error::<Test>::EvidenceWeightMismatch
 		);
-		let mut proof = GrandpaJustification::<HeaderOf<Test>>::decode_all(&mut &encoded[..]).unwrap();
+        let mut proof =
+            GrandpaJustification::<HeaderOf<Test>>::decode_all(&mut &encoded[..]).unwrap();
 		proof.round = 8;
-		assert_noop!(release(1, proof.encode()), Error::<Test>::InvalidValidatorSignature);
+        assert_noop!(
+            release(1, proof.encode()),
+            Error::<Test>::InvalidValidatorSignature
+        );
 		frame_system::BlockHash::<Test>::insert(1, H256::repeat_byte(0xff));
-		assert_noop!(release(1, encoded.clone()), Error::<Test>::NonCanonicalTarget);
+        assert_noop!(
+            release(1, encoded.clone()),
+            Error::<Test>::NonCanonicalTarget
+        );
 		assert!(ValidatorReleases::<Test>::get(1).is_none());
 		assert_eq!(ValidatorPaid::<Test>::get(), 0);
 		frame_system::BlockHash::<Test>::insert(1, target_hash(1));
@@ -251,7 +331,10 @@ fn insufficient_quorum_unknown_and_duplicate_validators_are_rejected() {
 			Error::<Test>::UnknownValidator
 		);
 		assert_noop!(
-			release(1, justification(1, 7, &[Ed25519Keyring::Alice, Ed25519Keyring::Alice])),
+            release(
+                1,
+                justification(1, 7, &[Ed25519Keyring::Alice, Ed25519Keyring::Alice])
+            ),
 			Error::<Test>::DuplicateValidator
 		);
 	});
@@ -262,12 +345,21 @@ fn reward_requires_maturation_and_payout_registration_is_replay_protected() {
 	new_test_ext(true).execute_with(|| {
 		finalize(1, 42);
 		assert_noop!(
-			release(1, justification(1, 7, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob])),
+            release(
+                1,
+                justification(1, 7, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob])
+            ),
 			Error::<Test>::RewardNotMature
 		);
 		assert_ok!(register(Ed25519Keyring::Alice, 42, 0));
-		assert_noop!(register(Ed25519Keyring::Alice, 43, 0), Error::<Test>::StalePayoutRegistration);
-		assert_eq!(ValidatorPayouts::<Test>::get(0, authority(Ed25519Keyring::Alice)), Some(account(42)));
+        assert_noop!(
+            register(Ed25519Keyring::Alice, 43, 0),
+            Error::<Test>::StalePayoutRegistration
+        );
+        assert_eq!(
+            ValidatorPayouts::<Test>::get(0, authority(Ed25519Keyring::Alice)),
+            Some(account(42))
+        );
 	});
 }
 
@@ -277,7 +369,10 @@ fn pruning_preserves_claimable_credit_and_blocks_replay() {
 		finalize(1, 42);
 		finalize(2, 42);
 		finalize(3, 42);
-		assert_ok!(release(1, justification(1, 7, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob])));
+        assert_ok!(release(
+            1,
+            justification(1, 7, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob])
+        ));
 		assert!(ValidatorReleases::<Test>::get(1).is_some());
 		finalize(4, 42);
 		finalize(5, 42);
@@ -285,7 +380,10 @@ fn pruning_preserves_claimable_credit_and_blocks_replay() {
 		assert!(ValidatorReleases::<Test>::get(1).is_none());
 		assert!(ValidatorCredits::<Test>::get(1, authority(Ed25519Keyring::Alice)).is_some());
 		assert_noop!(
-			release(1, justification(1, 7, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob])),
+            release(
+                1,
+                justification(1, 7, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob])
+            ),
 			Error::<Test>::UnknownValidatorObligation
 		);
 		assert_ok!(register(Ed25519Keyring::Alice, 42, 0));
@@ -315,20 +413,45 @@ fn authority_transition_pays_old_set_then_rotates_to_new_set() {
 		assert_eq!(ValidatorObligations::<Test>::get(2).unwrap().set_id, 0);
 		assert_eq!(ValidatorObligations::<Test>::get(3).unwrap().set_id, 1);
 		finalize(4, 42);
-		assert_ok!(release(2, justification_for_set(
+        assert_ok!(release(
 			2,
-			7,
-			0,
-			&[Ed25519Keyring::Alice, Ed25519Keyring::Bob]
-		)));
+            justification_for_set(2, 7, 0, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob])
+        ));
 		finalize(5, 42);
 		assert_noop!(
-			release(3, justification_for_set(3, 8, 0, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob])),
+            release(
+                3,
+                justification_for_set(3, 8, 0, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob])
+            ),
 			Error::<Test>::UnknownValidator
 		);
-		assert_ok!(release(3, justification_for_set(3, 8, 1, &[Ed25519Keyring::Charlie])));
-		assert_eq!(ValidatorSets::<Test>::get(1).unwrap().to_vec(), vec![(authority(Ed25519Keyring::Charlie), 1)]);
+        assert_ok!(release(
+            3,
+            justification_for_set(3, 8, 1, &[Ed25519Keyring::Charlie])
+        ));
+        assert_eq!(
+            ValidatorSets::<Test>::get(1).unwrap().to_vec(),
+            vec![(authority(Ed25519Keyring::Charlie), 1)]
+        );
 		assert_emission_invariant();
+	});
+}
+
+#[test]
+fn expired_unreleased_obligation_is_accounted_without_minting() {
+	new_test_ext(true).execute_with(|| {
+		finalize(1, 42);
+		finalize(2, 42);
+		finalize(3, 42);
+		finalize(4, 42);
+		finalize(5, 42);
+		let validator = split_subsidy(block_subsidy(0)).1 as u64;
+		assert_eq!(ValidatorExpiredTotal::<Test>::get(), validator);
+		assert!(ValidatorObligations::<Test>::get(1).is_none());
+		assert_eq!(ValidatorPaid::<Test>::get(), 0);
+		assert_emission_invariant();
+		let _ = <crate::migration::MigrateToV1<Test> as frame_support::traits::OnRuntimeUpgrade>::on_runtime_upgrade();
+		assert_eq!(LegacyValidatorUnissuedTotal::<Test>::get(), validator);
 	});
 }
 
@@ -387,5 +510,144 @@ fn payout_uses_canonical_block_state_only() {
 		);
 		assert_eq!(Balances::free_balance(account(20)), 0);
 		assert_eq!(Balances::free_balance(account(30)), 0);
+	});
+}
+
+#[test]
+fn compensation_constants_preserve_the_exact_cap() {
+    assert_eq!(
+        VALIDATOR_COMPENSATION_TRANCHE * VALIDATOR_COMPENSATION_TRANCHES as u128,
+        VALIDATOR_COMPENSATION_CAP
+    );
+}
+
+#[test]
+fn compensation_pays_ten_exact_tranches_only_once() {
+    new_test_ext(true).execute_with(|| {
+        LegacyValidatorUnissuedTotal::<Test>::set(VALIDATOR_COMPENSATION_CAP as u64);
+        System::set_block_number(5);
+        assert_noop!(
+            MfcRewards::start_validator_compensation(RuntimeOrigin::signed(account(1)), 10),
+            Error::<Test>::UnauthorizedGovernance
+        );
+        assert_noop!(
+            MfcRewards::start_validator_compensation(RuntimeOrigin::signed(account(42)), 5),
+            Error::<Test>::CompensationNotReady
+        );
+        assert_ok!(MfcRewards::start_validator_compensation(
+            RuntimeOrigin::signed(account(42)),
+            10
+        ));
+        MfcRewards::on_initialize(9);
+        assert_eq!(Balances::total_issuance(), 0);
+
+        for tranche in 1..=VALIDATOR_COMPENSATION_TRANCHES {
+            let block = 10 + u64::from(tranche - 1) * u64::from(VALIDATOR_COMPENSATION_INTERVAL);
+            MfcRewards::on_initialize(block);
+            let expected = VALIDATOR_COMPENSATION_TRANCHE * u128::from(tranche);
+            assert_eq!(ValidatorCompensationPaid::<Test>::get(), expected as u64);
+            assert_eq!(Balances::total_issuance(), expected as u64);
+            assert_eq!(MintedTotal::<Test>::get(), expected as u64);
+            assert_eq!(Balances::free_balance(account(99)), expected as u64);
+            assert_eq!(
+                LegacyValidatorUnissuedTotal::<Test>::get(),
+                (VALIDATOR_COMPENSATION_CAP - expected) as u64
+            );
+            MfcRewards::on_initialize(block);
+            assert_eq!(ValidatorCompensationPaid::<Test>::get(), expected as u64);
+        }
+        assert!(CompensationStopped::<Test>::get());
+        assert_eq!(
+            CompensationTranchesPaid::<Test>::get(),
+            VALIDATOR_COMPENSATION_TRANCHES
+        );
+        MfcRewards::on_initialize(
+            10 + u64::from(VALIDATOR_COMPENSATION_TRANCHES)
+                * u64::from(VALIDATOR_COMPENSATION_INTERVAL),
+        );
+        assert_eq!(
+            ValidatorCompensationPaid::<Test>::get(),
+            VALIDATOR_COMPENSATION_CAP as u64
+        );
+        assert_noop!(
+            MfcRewards::start_validator_compensation(RuntimeOrigin::signed(account(42)), 999_999),
+            Error::<Test>::CompensationAlreadyStarted
+        );
+        assert_emission_invariant();
+    });
+}
+
+#[test]
+fn compensation_stop_blocks_all_future_tranches() {
+    new_test_ext(true).execute_with(|| {
+        LegacyValidatorUnissuedTotal::<Test>::set(VALIDATOR_COMPENSATION_CAP as u64);
+        assert_ok!(MfcRewards::start_validator_compensation(
+            RuntimeOrigin::signed(account(42)),
+            10
+        ));
+        assert_ok!(MfcRewards::stop_validator_compensation(
+            RuntimeOrigin::signed(account(42))
+        ));
+        MfcRewards::on_initialize(10);
+        assert_eq!(ValidatorCompensationPaid::<Test>::get(), 0);
+        assert_eq!(Balances::total_issuance(), 0);
+        assert_eq!(
+            LegacyValidatorUnissuedTotal::<Test>::get(),
+            VALIDATOR_COMPENSATION_CAP as u64
+        );
+        assert_noop!(
+            MfcRewards::stop_validator_compensation(RuntimeOrigin::signed(account(42))),
+            Error::<Test>::CompensationNotReady
+        );
+    });
+}
+
+#[test]
+fn compensation_requires_the_recorded_debt() {
+    new_test_ext(true).execute_with(|| {
+        assert_noop!(
+            MfcRewards::start_validator_compensation(RuntimeOrigin::signed(account(42)), 10),
+            Error::<Test>::InsufficientCompensationDebt
+        );
+    });
+}
+
+#[test]
+fn debt_migration_is_idempotent_after_compensation_starts() {
+    new_test_ext(true).execute_with(|| {
+		let _ = <crate::migration::MigrateToV1<Test> as frame_support::traits::OnRuntimeUpgrade>::on_runtime_upgrade();
+		LegacyValidatorUnissuedTotal::<Test>::set(VALIDATOR_COMPENSATION_CAP as u64);
+		assert_ok!(MfcRewards::start_validator_compensation(RuntimeOrigin::signed(account(42)), 10));
+		MfcRewards::on_initialize(10);
+		let paid = ValidatorCompensationPaid::<Test>::get();
+		let debt = LegacyValidatorUnissuedTotal::<Test>::get();
+		let issuance = Balances::total_issuance();
+		let _ = <crate::migration::MigrateToV1<Test> as frame_support::traits::OnRuntimeUpgrade>::on_runtime_upgrade();
+		assert_eq!(ValidatorCompensationPaid::<Test>::get(), paid);
+		assert_eq!(LegacyValidatorUnissuedTotal::<Test>::get(), debt);
+		assert_eq!(Balances::total_issuance(), issuance);
+	});
+}
+
+#[test]
+fn mainnet_snapshot_migrates_to_the_exact_public_debt() {
+    new_test_ext(true).execute_with(|| {
+		ValidatorAccrued::<Test>::set(68_544_996_194_716_230);
+		ValidatorPaid::<Test>::set(9_198_154_490_090_990);
+		ValidatorCreditTotal::<Test>::set(0);
+		ValidatorObligations::<Test>::insert(1, ValidatorObligation {
+			amount: 79_908_675_798_960,
+			set_id: 0,
+		});
+		let _ = <crate::migration::MigrateToV1<Test> as frame_support::traits::OnRuntimeUpgrade>::on_runtime_upgrade();
+		assert_eq!(LegacyValidatorUnissuedTotal::<Test>::get(), VALIDATOR_COMPENSATION_CAP as u64);
+		assert_ok!(MfcRewards::start_validator_compensation(RuntimeOrigin::signed(account(42)), 10));
+		for tranche in 0..VALIDATOR_COMPENSATION_TRANCHES {
+			MfcRewards::on_initialize(10 + u64::from(tranche) * u64::from(VALIDATOR_COMPENSATION_INTERVAL));
+		}
+		assert_eq!(Balances::total_issuance(), VALIDATOR_COMPENSATION_CAP as u64);
+		assert_eq!(Balances::free_balance(account(99)), VALIDATOR_COMPENSATION_CAP as u64);
+		assert_eq!(LegacyValidatorUnissuedTotal::<Test>::get(), 0);
+		assert!(CompensationStopped::<Test>::get());
 	});
 }

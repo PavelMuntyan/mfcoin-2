@@ -74,9 +74,17 @@ impl pallet_grandpa::Config for Test {
 	type EquivocationReportSystem = ();
 }
 
+pub struct Governance;
+impl frame_support::traits::Get<Option<AccountId32>> for Governance {
+    fn get() -> Option<AccountId32> {
+        Some(account(42))
+    }
+}
+
 impl pallet_mfc_rewards::Config for Test {
 	type RuntimeEvent = RuntimeEvent;
 	type Currency = Balances;
+    type GovernanceAccount = Governance;
 	type RewardMaturation = ConstU64<2>;
 	type EvidenceRetention = ConstU64<4>;
 	type MaxEncodedEvidence = ConstU32<{ 256 * 1024 }>;

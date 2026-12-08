@@ -66,6 +66,7 @@ parameter_types! {
 #[allow(unused_parens)]
 type SingleBlockMigrations = (
 	pallet_assets::migration::next_asset_id::SetNextAssetId<ConstU32<1>, Runtime>,
+	pallet_mfc_rewards::migration::MigrateToV1<Runtime>,
 );
 
 /// The default types are being injected by [`derive_impl`](`frame_support::derive_impl`) from
@@ -210,6 +211,7 @@ impl pallet_freeland_records::Config for Runtime {
 impl pallet_mfc_rewards::Config for Runtime {
 	type RuntimeEvent = RuntimeEvent;
 	type Currency = Balances;
+	type GovernanceAccount = pallet_mfc_governance::RuntimeGovernanceAccount<Runtime>;
 	type RewardMaturation = ConstU32<10>;
 	type EvidenceRetention = ConstU32<1200>;
 	type MaxEncodedEvidence = ConstU32<{ 256 * 1024 }>;

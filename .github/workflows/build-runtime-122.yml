@@ -1,0 +1,125 @@
+name: Build runtime 122
+
+# Runtime 122 = the on-chain runtime 117 (source 2606af8, Blake2-256 0xb7f166eb...) plus the
+# validator compensation, the legacy-debt migration, descendant GRANDPA evidence and fee-free
+# successful reward releases. Both runtimes are built the same way on ubuntu-latest so the base
+# build proves the toolchain reproduces the on-chain code before the candidate is trusted.
+# The host-function check proves the deployed node binary (a5f9..., which executes 117) exports
+# every function runtime 122 imports.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - runtime-122-compensation
+
+permissions:
+  contents: read
+
+env:
+  BASE_COMMIT: 2606af8d6ec2f927c3ad60a3e9ca0cf65d615485
+  BASE_BLAKE2: 0xb7f166eb61484bc13749ce4ee03046eb9be2185b9c8c8eafd45367dd319378bf
+  WASM: target/release/wbuild/solochain-template-runtime/solochain_template_runtime.compact.compressed.wasm
+
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [base, candidate]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ matrix.build == 'base' && env.BASE_COMMIT || github.sha }}
+      - uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
+        with:
+          android: true
+          dotnet: false
+          haskell: false
+          large-packages: false
+          swap-storage: false
+      - name: Install Rust compilation prerequisites
+        run: |
+          sudo apt update
+          sudo apt install -y protobuf-compiler llvm-dev libclang-dev clang zstd
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt,clippy,rust-src --target wasm32-unknown-unknown
+      - name: Build the runtime
+        timeout-minutes: 120
+        run: |
+          export LIBCLANG_PATH="$(dirname "$(find /usr/lib/llvm* -name 'libclang.so*' -print -quit)")"
+          cargo +1.88.0 build --locked --release
+      - name: Test the rewards pallet and runtime
+        if: matrix.build == 'candidate'
+        run: |
+          export LIBCLANG_PATH="$(dirname "$(find /usr/lib/llvm* -name 'libclang.so*' -print -quit)")"
+          SKIP_WASM_BUILD=1 cargo +1.88.0 test --locked --release -p pallet-mfc-rewards --features runtime-benchmarks
+          SKIP_WASM_BUILD=1 cargo +1.88.0 test --locked --release -p solochain-template-runtime
+          cargo +1.88.0 build --locked --release -p solochain-template-node --example reward_relayer
+      - name: Hash and list host imports
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          git rev-parse HEAD > out/mfcoin-source-sha
+          cp "$WASM" out/runtime.compact.compressed.wasm
+          python3 - "$WASM" out <<'PY'
+          import hashlib, subprocess, sys
+          path, out = sys.argv[1], sys.argv[2]
+          data = open(path, "rb").read()
+          digest = "0x" + hashlib.blake2b(data, digest_size=32).hexdigest()
+          # Substrate prefixes zstd-compressed code with an 8-byte magic.
+          assert data[:8] == bytes([82, 188, 83, 118, 70, 219, 142, 5])
+          wasm = subprocess.run(["zstd", "-d", "-c"], input=data[8:], capture_output=True, check=True).stdout
+          def leb(buf, i):
+              result = shift = 0
+              while True:
+                  b = buf[i]; i += 1
+                  result |= (b & 0x7f) << shift; shift += 7
+                  if b < 0x80: return result, i
+          i, imports = 8, []
+          while i < len(wasm):
+              sid = wasm[i]; size, i = leb(wasm, i + 1); end = i + size
+              if sid == 2:
+                  count, j = leb(wasm, i)
+                  for _ in range(count):
+                      n, j = leb(wasm, j); module = wasm[j:j+n].decode(); j += n
+                      n, j = leb(wasm, j); name = wasm[j:j+n].decode(); j += n
+                      kind = wasm[j]; j += 1
+                      if kind == 0: _, j = leb(wasm, j)
+                      elif kind == 1: j += 1; flags, j = leb(wasm, j); _, j = leb(wasm, j); j = leb(wasm, j)[1] if flags & 1 else j
+                      elif kind == 2: flags, j = leb(wasm, j); _, j = leb(wasm, j); j = leb(wasm, j)[1] if flags & 1 else j
+                      else: j += 2
+                      imports.append(f"{module}.{name}")
+              i = end
+          open(f"{out}/blake2", "w").write(digest + "\n")
+          open(f"{out}/host-imports.txt", "w").write("\n".join(sorted(imports)) + "\n")
+          print(f"{path}: {len(data)} bytes, blake2 {digest}, {len(imports)} imports")
+          PY
+          if [[ "${{ matrix.build }}" == base ]]; then
+            [[ "$(cat out/blake2)" == "$BASE_BLAKE2" ]] || { echo "base build does not reproduce the on-chain runtime 117" >&2; exit 1; }
+            echo "REPRODUCED on-chain runtime 117"
+          else
+            cp target/release/examples/reward_relayer out/
+            sha256sum out/reward_relayer | tee out/reward_relayer.sha256
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: runtime-${{ matrix.build }}
+          path: out
+          retention-days: 90
+
+  compatibility:
+    needs: runtime
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          path: artifacts
+      - name: Runtime 122 imports no host function missing from runtime 117
+        run: |
+          set -euo pipefail
+          cat artifacts/runtime-candidate/blake2
+          new=$(comm -13 artifacts/runtime-base/host-imports.txt artifacts/runtime-candidate/host-imports.txt)
+          if [[ -n "$new" ]]; then echo "new host imports:" >&2; echo "$new" >&2; exit 1; fi
+          echo "OK: every host function runtime 122 imports is already used by runtime 117"
