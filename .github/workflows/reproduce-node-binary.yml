@@ -27,6 +27,10 @@ on:
         description: Absolute build directory used for the original build
         required: true
         default: /opt/mfcoin-mainnet-1c602
+      sample_rlibs:
+        description: Space-separated rlib file names to upload for a byte-level diff
+        required: false
+        default: libfastrand-5110388a23ec601a.rlib libdigest-31447b24f3910eae.rlib
   push:
     branches:
       - reproduce-mainnet-binary
@@ -47,6 +51,7 @@ jobs:
       EXPECTED: ${{ inputs.expected_sha256 || 'a5f92698f29ac3cb85a39b49421e4521d4ea2186862bf23e1b2d523b6f02c9b4' }}
       RUST: ${{ inputs.rust || '1.88.0' }}
       BUILD_DIR: ${{ inputs.build_dir || '/opt/mfcoin-mainnet-1c602' }}
+      SAMPLE_RLIBS: ${{ inputs.sample_rlibs || 'libfastrand-5110388a23ec601a.rlib libdigest-31447b24f3910eae.rlib' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -64,18 +69,19 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${{ matrix.scope }}" == package ]]; then TARGET="-p solochain-template-node"; else TARGET=""; fi
-          docker run --rm -v /tmp/src:/src:ro -v /tmp/out:/out -e RUST -e BUILD_DIR -e TARGET="$TARGET" ubuntu:22.04 bash -euo pipefail -c '
+          docker run --rm -v /tmp/src:/src:ro -v /tmp/out:/out -e RUST -e BUILD_DIR -e TARGET="$TARGET" -e SAMPLE_RLIBS ubuntu:22.04 bash -euo pipefail -c '
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
             apt-get install -y -qq build-essential clang libclang-dev llvm-dev protobuf-compiler curl ca-certificates pkg-config >/dev/null
             curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST" --component rust-src >/dev/null
             . /root/.cargo/env
             mkdir -p "$(dirname "$BUILD_DIR")"; cp -a /src "$BUILD_DIR"; cd "$BUILD_DIR"
-            { rustc -vV; gcc --version | head -1; clang --version | head -1; protoc --version; } | tee /out/toolchain.txt
+            { rustc -vV; cargo -vV; rustup component list --installed; gcc --version | head -1; clang --version | head -1; protoc --version; env | grep -E "^(CARGO|RUST)" | sort; } | tee /out/toolchain.txt
             SKIP_WASM_BUILD=1 cargo build --release --locked $TARGET
             cp target/release/solochain-template-node /out/
             ls target/release/deps | sort > /out/deps.txt
             (cd target/release/deps && sha256sum *.rlib) | sort -k2 > /out/rlib-sha256.txt
+            mkdir -p /out/sample; for f in $SAMPLE_RLIBS; do [[ "$f" =~ ^[A-Za-z0-9_.-]+[.]rlib$ ]] && cp "target/release/deps/$f" /out/sample/ || true; done
           '
       - name: Compare with the release
         run: |
