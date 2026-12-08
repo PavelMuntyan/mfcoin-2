@@ -10,7 +10,7 @@ Every network has one manifest in [`releases/`](../releases). The current Main N
 |---|---|
 | `network.genesisHash` | The chain the release belongs to |
 | `source.consensusCommit`, `source.binaryCommit` | The published commit whose rules the network follows, and the commit the deployed binary was built from |
-| `source.toolchain` | The exact Rust toolchain |
+| `source.toolchain`, `binary.build` | The exact Rust toolchain and how the binary was built (directory, flags, OS compilers), which a rebuild must repeat |
 | `binary.sha256` | SHA-256 of the Linux x86-64 node binary that operators must run |
 | `binary.reproduced` | `true` only after an independent rebuild produced the same hash |
 | `chainSpec.sha256`, `chainSpec.consensusSha256` | SHA-256 of the published raw chain specification, and of its consensus fields (`id`, `protocolId`, `forkId`, `genesis`, `codeSubstitutes`) so that a copy with other boot nodes is still accepted |
