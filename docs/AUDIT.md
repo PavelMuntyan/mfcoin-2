@@ -8,7 +8,7 @@ This document records manual and automated project review, including AI-assisted
 
 | Component | Reviewed revision or evidence |
 | --- | --- |
-| Active runtime 117 | `211630eb3aad4b6e986422a7ddc24cde44d9aa9e` |
+| Active runtime 117 | `7cf7e48a30eb084c14e51325839e3ea5bfc8f0c1` (`0xb7f166eb…19378bf`) |
 | Runtime 118/119 source | `d2fc04665e5140527b2128214c196c698a591d82` |
 | Runtime upgrade tooling | `8267a6415e9f09125ad679f0c6e0f13e059b8ad4` |
 | Wallet 0.7.15 | `8566a7a75349de6f11ac32b5ee5cb723b2fa1d73` |

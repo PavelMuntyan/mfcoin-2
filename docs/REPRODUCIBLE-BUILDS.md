@@ -4,12 +4,16 @@
 
 Use Rust 1.88.0 with the `wasm32-unknown-unknown` target, LLVM/libclang and `protoc`. Node-based verification scripts require `@polkadot/api` 16.4.4; install it locally without changing the repository manifest with `npm install --no-save --package-lock=false @polkadot/api@16.4.4`.
 
+The WASM embeds absolute source paths, so the hash below is reproduced only in the directory used by the original build, `/home/runner/work/mf-life/mf-life` on a GitHub-hosted `ubuntu-latest` runner:
+
 ```sh
-git clone https://github.com/PavelMuntyan/mfcoin-2.git
-cd mfcoin-2
-git checkout 211630eb3aad4b6e986422a7ddc24cde44d9aa9e
+git clone https://github.com/PavelMuntyan/mfcoin-2.git /home/runner/work/mf-life/mf-life
+cd /home/runner/work/mf-life/mf-life
+git checkout 7cf7e48a30eb084c14e51325839e3ea5bfc8f0c1
 cargo +1.88.0 build --locked --release
 ```
+
+Commit `211630e` (issuer binding) was never enacted: on-chain runtime 117 has no `SubjectIssuers` storage. `2606af8` has the same `runtime/` and `pallets/` sources as `7cf7e48`.
 
 The runtime artifact is:
 
