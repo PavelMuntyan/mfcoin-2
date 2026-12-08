@@ -6,16 +6,19 @@
 //! metadata hash. The ML-DSA signature covers all of that; the Sr25519 signature covers the
 //! ML-DSA signature, because it signs this extension's explicit data.
 
-use crate::{transaction_message, verify, Config, PqcKeys, PqcSignature, WeightInfo, CONTEXT_TX};
+use crate::{transaction_message, verify, Call, Config, PqcKeys, PqcSignature, WeightInfo, CONTEXT_TX};
 use alloc::boxed::Box;
 use codec::{Decode, DecodeWithMemTracking, Encode};
 use core::marker::PhantomData;
-use frame_support::{pallet_prelude::TransactionSource, traits::OriginTrait};
+use frame_support::{
+	pallet_prelude::TransactionSource,
+	traits::{IsSubType, OriginTrait},
+};
 use scale_info::TypeInfo;
 use sp_runtime::{
 	impl_tx_ext_default,
 	traits::{DispatchInfoOf, Implication, TransactionExtension, ValidateResult},
-	transaction_validity::InvalidTransaction,
+	transaction_validity::{InvalidTransaction, ValidTransaction},
 	Weight,
 };
 
@@ -40,7 +43,18 @@ impl<T: Config> core::fmt::Debug for CheckPqcSignature<T> {
 	}
 }
 
-impl<T: Config> TransactionExtension<T::RuntimeCall> for CheckPqcSignature<T> {
+/// Pool tag provided by a `bind_pqc_key` transaction and required by a hybrid transaction from an
+/// account that has no key yet. The pool then keeps the hybrid transaction in its future queue
+/// until the binding is in a block, instead of dropping it: this covers both a wallet that sends
+/// its first hybrid transaction right after the bind, and a reorg that retracts the binding.
+pub fn bound_tag<AccountId: Encode>(who: &AccountId) -> alloc::vec::Vec<u8> {
+	(b"pqc-bound", who).encode()
+}
+
+impl<T: Config> TransactionExtension<T::RuntimeCall> for CheckPqcSignature<T>
+where
+	T::RuntimeCall: IsSubType<Call<T>>,
+{
 	const IDENTIFIER: &'static str = "CheckPqcSignature";
 	type Implicit = ();
 	type Val = ();
@@ -57,20 +71,29 @@ impl<T: Config> TransactionExtension<T::RuntimeCall> for CheckPqcSignature<T> {
 	fn validate(
 		&self,
 		origin: T::RuntimeOrigin,
-		_call: &T::RuntimeCall,
+		call: &T::RuntimeCall,
 		_info: &DispatchInfoOf<T::RuntimeCall>,
 		_len: usize,
 		_self_implicit: (),
 		inherited_implication: &impl Implication,
-		_source: TransactionSource,
+		source: TransactionSource,
 	) -> ValidateResult<(), T::RuntimeCall> {
 		// Unsigned transactions and inherents are not affected.
 		let Some(who) = origin.as_signer() else { return Ok((Default::default(), (), origin)) };
+		let mut valid = ValidTransaction::default();
 		match (PqcKeys::<T>::get(who), &self.0) {
-			(None, None) => {},
-			// Paying for a verification nobody asked for, or a client that believes it is
-			// protected when it is not: both are rejected.
-			(None, Some(_)) => return Err(InvalidTransaction::BadProof.into()),
+			(None, None) => {
+				if matches!(call.is_sub_type(), Some(Call::bind_pqc_key { .. })) {
+					valid.provides.push(bound_tag(who));
+				}
+			},
+			// No key yet, so the signature cannot be checked. Inside a block this is invalid: the
+			// binding must come first. In the pool it is not, because the binding may be waiting
+			// in the pool or be re-included after a reorg; the transaction waits for it in the
+			// future queue. `requires` has no effect in a block, hence the explicit InBlock check.
+			(None, Some(_)) if source == TransactionSource::InBlock =>
+				return Err(InvalidTransaction::BadProof.into()),
+			(None, Some(_)) => valid.requires.push(bound_tag(who)),
 			// The account is hybrid: a classical signature alone is not enough.
 			(Some(_), None) => return Err(InvalidTransaction::BadProof.into()),
 			(Some(record), Some(sig)) => {
@@ -80,7 +103,7 @@ impl<T: Config> TransactionExtension<T::RuntimeCall> for CheckPqcSignature<T> {
 				}
 			},
 		}
-		Ok((Default::default(), (), origin))
+		Ok((valid, (), origin))
 	}
 
 	impl_tx_ext_default!(T::RuntimeCall; prepare);

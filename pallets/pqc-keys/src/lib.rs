@@ -13,7 +13,7 @@ extern crate alloc;
 
 pub use pallet::*;
 
-mod extension;
+pub mod extension;
 pub mod weights;
 pub use extension::CheckPqcSignature;
 pub use weights::WeightInfo;

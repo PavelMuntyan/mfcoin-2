@@ -6,7 +6,11 @@ use fips204::{
 use frame_support::{assert_noop, assert_ok, dispatch::DispatchInfo, traits::fungible::InspectHold};
 use sp_runtime::{
 	traits::{DispatchTransaction, TxBaseImplication},
-	transaction_validity::{InvalidTransaction, TransactionSource::External, TransactionValidityError},
+	transaction_validity::{
+		InvalidTransaction,
+		TransactionSource::{External, InBlock},
+		TransactionValidityError,
+	},
 };
 
 fn keypair(n: u8) -> (PqcPublicKey, ml_dsa_65::PrivateKey) {
@@ -116,7 +120,30 @@ fn legacy_account_accepts_only_legacy_transactions() {
 		let call = remark();
 		assert_eq!(check(CheckPqcSignature::legacy(), ALICE, &call), Ok(()));
 		let (_, sk) = keypair(1);
-		assert_eq!(check(CheckPqcSignature::hybrid(tx_sig(ALICE, &call, &sk)), ALICE, &call), Err(BAD));
+		let hybrid = || CheckPqcSignature::<Test>::hybrid(tx_sig(ALICE, &call, &sk));
+		// In a block: invalid, the binding has to come first.
+		let in_block = hybrid().validate_only(Some(ALICE).into(), &call, &DispatchInfo::default(), 0, InBlock, 0);
+		assert_eq!(in_block.map(|_| ()), Err(BAD));
+		// In the pool: kept, waiting for the binding's tag.
+		let (valid, ..) = hybrid().validate_only(Some(ALICE).into(), &call, &DispatchInfo::default(), 0, External, 0).unwrap();
+		assert_eq!(valid.requires, vec![extension::bound_tag(&ALICE)]);
+	});
+}
+
+#[test]
+fn bind_provides_the_tag_hybrid_requires() {
+	new_test_ext().execute_with(|| {
+		let (public, sk) = keypair(1);
+		let call = RuntimeCall::Pqc(Call::bind_pqc_key { public: Box::new(public.clone()), proof: proof(ALICE, &public, &sk) });
+		let (valid, ..) = CheckPqcSignature::<Test>::legacy()
+			.validate_only(Some(ALICE).into(), &call, &DispatchInfo::default(), 0, External, 0)
+			.unwrap();
+		assert_eq!(valid.provides, vec![extension::bound_tag(&ALICE)]);
+		// Other legacy transactions provide nothing extra.
+		let (valid, ..) = CheckPqcSignature::<Test>::legacy()
+			.validate_only(Some(ALICE).into(), &remark(), &DispatchInfo::default(), 0, External, 0)
+			.unwrap();
+		assert!(valid.provides.is_empty());
 	});
 }
 

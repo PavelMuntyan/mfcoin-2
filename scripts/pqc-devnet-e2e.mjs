@@ -120,9 +120,40 @@ bad[1000] ^= 0x04;
 all &= await submit('hybrid tx, one bit flipped', extrinsic(alice, call, n, bad), false);
 all &= await submit('hybrid tx, ML-DSA signed for another nonce', extrinsic(alice, call, n, mldsa('mfcoin/tx/v1', pqcMessage(alice.publicKey, call, n + 1)).sig), false);
 
+// A PQC signature from an account without a key waits in the pool for a binding and is never
+// included on its own (inside a block it would be invalid).
 n = await nonceOf(bob);
 call = remark('bob');
-all &= await submit('legacy account sends a PQC signature', extrinsic(bob, call, n, mldsa('mfcoin/tx/v1', pqcMessage(bob.publicKey, call, n)).sig), false);
+{
+  const xt = extrinsic(bob, call, n, mldsa('mfcoin/tx/v1', pqcMessage(bob.publicKey, call, n)).sig);
+  const r = await rpc('author_submitExtrinsic', [u8aToHex(xt)]).then(() => true, () => false);
+  await new Promise((res) => setTimeout(res, 12000));
+  const included = (await nonceOf(bob)) > n;
+  const pass = r && !included;
+  console.log(`${pass ? 'PASS' : 'FAIL'} legacy account sends a PQC signature: kept in the pool ${r}, included ${included}`);
+  all &= pass;
+}
+
+// Charlie binds and sends his first hybrid transaction immediately, without waiting: the hybrid
+// transaction requires the binding's pool tag and follows it into the chain.
+{
+  const charlie = keyring.addFromUri('//Charlie');
+  const n0 = await nonceOf(charlie);
+  const { pk: cpk } = mldsa('mfcoin/tx/v1', new Uint8Array([0]));
+  const cpub = u8aConcat(new Uint8Array([0]), compactToU8a(cpk.length), cpk);
+  const cproof = mldsa('mfcoin/pqc-bind/v1', u8aConcat(genesis, charlie.publicKey, cpub)).sig;
+  const cbind = api.tx.pqcKeys.bindPqcKey({ MlDsa65: u8aToHex(cpk) }, { MlDsa65: u8aToHex(cproof) }).method.toU8a();
+  const ccall = remark('charlie right after binding');
+  const first = extrinsic(charlie, cbind, n0, null);
+  const second = extrinsic(charlie, ccall, n0 + 1, mldsa('mfcoin/tx/v1', pqcMessage(charlie.publicKey, ccall, n0 + 1)).sig);
+  // Hybrid first, bind second: the pool must still order them.
+  await rpc('author_submitExtrinsic', [u8aToHex(second)]);
+  await rpc('author_submitExtrinsic', [u8aToHex(first)]);
+  let done = false;
+  for (let i = 0; i < 60 && !done; i++) { await new Promise((res) => setTimeout(res, 1000)); done = (await nonceOf(charlie)) >= n0 + 2; }
+  console.log(`${done ? 'PASS' : 'FAIL'} hybrid tx submitted before its binding is included after it`);
+  all &= done;
+}
 
 // Fee comparison from the runtime.
 // Raw state_call, so polkadot.js never has to decode the new extension itself.
