@@ -1,0 +1,150 @@
+# Review request: hybrid post-quantum accounts for MFCoin
+
+- Status: open, 2026-12-08. Nobody has been engaged yet.
+- For: an independent cryptographic and operational reviewer.
+- Nothing in scope is deployed. MFCoin Main Net runs without any of this code.
+
+## 1. Context
+
+MFCoin is a Polkadot SDK (Substrate) chain: PoW block production, GRANDPA finality, Sr25519 accounts. Stage 11 of the
+roadmap adds **hybrid accounts**:
+- an account keeps its address and binds one ML-DSA-65 (FIPS 204) public key;
+- from then on, every transaction from it needs both an Sr25519 and an ML-DSA signature.
+
+Two documents set the design:
+- the **decision record** chooses the library: ML-DSA-65, verified in the runtime by `fips204` 0.5.0, with `libcrux-ml-dsa`
+  as the second, independent implementation. It stays *Proposed* until this review is done;
+- the **specification** describes the pallet, the transaction extension, encoding, fees and rollout. A working
+  prototype exists on a local devnet.
+
+## 2. Material
+
+Repository: https://github.com/PavelMuntyan/mfcoin-2 (public).
+
+| Item | Where | Commit |
+|---|---|---|
+| Lab: ACVP vectors, benchmarks, differential and coverage-guided fuzzing, timing, Valgrind ctgrind harness | `pqc-lab/`, branch `pqc-lab` | `3521b97` |
+| Lab results | `docs/PQC-LAB.md` | same |
+| Decision record 11.2 | `docs/PQC-DECISION-11.2.md` | same |
+| Specification 11.3 | `docs/PQC-SPEC-11.3.md` | same |
+| Prototype pallet `pqc-keys`, transaction extension `CheckPqcSignature`, runtime wiring | `pallets/pqc-keys/`, `runtime/`, branch `pqc-keys-prototype` | `a3123c2` |
+| Devnet tests: end-to-end, block fill, finality stall, reorg, expiry | `scripts/pqc-devnet-*.mjs`, same branch | same |
+| CI: ctgrind, weights on x86 | `.github/workflows/pqc-ctgrind.yml`, `pqc-weights.yml` | both branches |
+
+Size: about 1,600 changed lines in the prototype (about 850 in the pallet, including tests), 730 lines of lab Rust,
+and `fips204` 0.5.0 itself, about 4,300 lines.
+
+## 3. Scope
+
+### A. Cryptography: `fips204` 0.5.0 (decision record, section 6.1)
+
+1. Verification path: signature and public key decoding, norm checks, hint checks, context handling. The verifier
+   must never panic and must reject every malformed encoding. A wrong accept would split consensus.
+2. Constant-time behaviour of key generation and signing, used by wallets.
+   - Review our ctgrind results (`PQC-LAB.md`, "Per-function analysis"). Six secret-dependent sites were found and
+     classified as expected.
+   - Open item: timing of SampleInBall on the c̃ of *rejected* attempts, which are never published.
+3. Zeroization of keys and intermediates.
+4. The maintainer's release process: one main author, how releases are signed and published.
+
+### B. Protocol and Substrate integration (specification)
+
+1. Binding: proof of possession over `SCALE(genesis, account, public)` with context `mfcoin/pqc-bind/v1`. Is it
+   enough against key substitution and cross-chain replay?
+2. Transaction message: `blake2_256` over the account, the call and every later extension's explicit and implicit
+   data, context `mfcoin/tx/v1`. Is anything that should be signed missing? Is the extension order safe?
+3. Validation rules (spec section 6), including the pool dependency added after the reorg test:
+   - a hybrid transaction from an account with no key yet *requires* the pool tag that `bind_pqc_key` provides, and is
+     not verified while it waits;
+   - the same transaction is rejected with `TransactionSource::InBlock`.
+   Is the future-queue exposure acceptable? Can a block author get an unverified hybrid transaction into a block?
+4. Downgrade: after binding, can a classical-only attacker (one who can forge Sr25519) move funds, unbind, or
+   rotate the key? Pay attention to the 30-day `request_unbind` path, proxies, multisig and `utility` batches.
+5. Denial of service: verification cost before fees, weights (`pallets/pqc-keys/src/weights.rs`), length fees and
+   block limits.
+6. Storage, deposits and migration safety.
+
+### C. Operations (decision record, section 6.2)
+
+1. Version pinning, vendoring and reproducible runtime builds.
+2. The update procedure for a new `fips204` version.
+3. Incident response if an advisory is published against the pinned version, and the fallback when hybrid accounts
+   already exist.
+
+### Out of scope
+
+- Main Net node, PoW, GRANDPA, rewards and the relayer. They are unchanged by this work.
+- Wallet signing code. It does not exist yet; it is stage 11.4.
+- PQC-only accounts, SLH-DSA governance keys, PQC session keys.
+
+## 4. Known open questions
+
+From the decision record and section 12 of the specification:
+1. SampleInBall timing on rejected attempts.
+2. RustCrypto `ml-dsa` wipes secrets only with the opt-in `zeroize` feature; `libcrux` has none. This matters for the
+   wallet choice in 11.4.
+3. The `libcrux` AVX2 path could not run under Valgrind (VEX aborts); only its portable path was analysed.
+4. Is the 30-day unbind path an acceptable recovery trade-off, or should a lost PQC key need governance?
+5. Should the binding also commit to the current Sr25519 public key?
+6. No fee discount on PQC bytes, or a reduced rate for the first year?
+
+## 5. What we ask for
+
+- A written report with findings ranked by severity, and a fix review afterwards.
+- Permission to publish the report, or a summary of it, after fixes.
+- An estimate of effort, cost and the earliest start date.
+
+We can provide a devnet with the prototype, the test scripts, and answers from the team during the review.
+
+---
+
+## Request letter (English)
+
+Subject: Review request — hybrid ML-DSA accounts on a Substrate chain
+
+Hello,
+
+We are preparing hybrid post-quantum accounts for MFCoin, a public Polkadot SDK chain (PoW blocks, GRANDPA finality).
+An existing account binds an ML-DSA-65 key; from then on every transaction needs both its Sr25519 and its ML-DSA
+signature. Verification in the runtime uses the Rust crate `fips204` 0.5.0.
+
+We are looking for an independent review of:
+1. `fips204` 0.5.0: the verification path, constant-time signing and zeroization;
+2. our protocol and Substrate integration: key binding, the signed message, a transaction extension and pool rules;
+3. the operational side: pinning, updates and incident response.
+
+The design, test results and code are public:
+https://github.com/PavelMuntyan/mfcoin-2/blob/pqc-lab/docs/PQC-REVIEW-REQUEST.md
+
+The prototype is about 1,600 lines; `fips204` is about 4,300. Nothing is deployed yet. Could you tell us whether this
+fits your team, with a rough estimate of effort, cost and the earliest start date?
+
+Best regards,
+[name]
+MFCoin
+
+## Письмо-запрос (русский)
+
+Тема: Запрос на ревью — гибридные ML-DSA аккаунты в сети на Substrate
+
+Здравствуйте,
+
+Мы готовим гибридные постквантовые аккаунты для MFCoin — публичной сети на Polkadot SDK (блоки PoW, финальность
+GRANDPA). Существующий аккаунт привязывает ключ ML-DSA-65, и после этого каждая транзакция требует обе подписи:
+Sr25519 и ML-DSA. Проверку в рантайме выполняет Rust-библиотека `fips204` 0.5.0.
+
+Нам нужно независимое ревью:
+1. `fips204` 0.5.0: путь проверки подписи, постоянное время подписи, затирание секретов;
+2. нашего протокола и интеграции в Substrate: привязка ключа, подписываемое сообщение, расширение транзакций и
+   правила пула;
+3. эксплуатационной части: фиксация версий, обновления, реакция на уязвимости.
+
+Дизайн, результаты тестов и код открыты:
+https://github.com/PavelMuntyan/mfcoin-2/blob/pqc-lab/docs/PQC-REVIEW-REQUEST.md
+
+Прототип — около 1 600 строк, `fips204` — около 4 300. Ничего ещё не развёрнуто. Подскажите, пожалуйста, подходит ли
+это вашей команде, и примерную оценку трудозатрат, стоимости и ближайшую дату начала.
+
+С уважением,
+[имя]
+MFCoin
