@@ -1,0 +1,17 @@
+[package]
+name = "pqc-ctgrind"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Run ML-DSA signing under Valgrind memcheck with secret inputs marked undefined (ctgrind/TIMECOP method)"
+
+[workspace]
+
+[dependencies]
+pqc-lab = { path = "..", default-features = false }
+
+[build-dependencies]
+cc = "1"
+
+[profile.release]
+debug = "line-tables-only"
