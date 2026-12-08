@@ -377,8 +377,8 @@ Option 2 is recommended and is now implemented in the prototype (section 6):
 - a hybrid tx from an account without a key requires it in the pool;
 - the same transaction is `BadProof` with `TransactionSource::InBlock`. A block author cannot include it unverified.
 
-With the fix the four-node test is `REORG_OK`, 13 of 13 checks, 2026-12-08: the retracted bind and hybrid tx both
-come back in #49, in nonce order. The test is the regression test for the fix. Unit tests cover the tags and the
+With the fix the four-node test is `REORG_OK`, 13 of 13 checks, in two runs on 2026-12-08: the retracted bind and
+hybrid tx both come back in one block (#49, then #50), in nonce order. The test is the regression test for the fix. Unit tests cover the tags and the
 InBlock check.
 
 ### End-to-end on a local dev node
