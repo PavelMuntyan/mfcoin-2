@@ -37,4 +37,6 @@ API methods `reward_expiration_totals` and `validator_compensation_status`.
 `node/examples/reward_relayer.rs` uses the nearest justified finalized descendant for a target
 that has no justification of its own, but only once the chain reports `specVersion >= 122`. If no
 descendant is justified yet it waits rather than skipping the target; a target is skipped only
-when its obligation has expired. Before the upgrade it behaves exactly as the deployed relayer.
+when its obligation has expired. Before the upgrade it behaves exactly as the deployed relayer
+(local `sdk-upgrade` commit 803f25f, with RPC failover and nonce-race retries), ported to the
+subxt version of this workspace.
