@@ -1,0 +1,51 @@
+name: PQC constant-time check (ctgrind)
+
+# Stage 11.2: run ML-DSA-65 signing of each Rust implementation under Valgrind memcheck with the
+# secret parts of the signing key and the signing randomness marked undefined, and scan the
+# compiled code for hardware division instructions. See pqc-lab/ctgrind/src/main.rs.
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [pqc-lab]
+    paths:
+      - "pqc-lab/**"
+      - ".github/workflows/pqc-ctgrind.yml"
+
+jobs:
+  ctgrind:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install valgrind and the Rust toolchain
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq valgrind binutils
+          rustup toolchain install 1.88.0 --profile minimal
+          valgrind --version; objdump --version | head -1; lscpu | grep -E "Model name|Flags" | cut -c1-200
+      - name: Build
+        working-directory: pqc-lab/ctgrind
+        run: cargo +1.88.0 build --release
+      - name: Run under memcheck
+        working-directory: pqc-lab/ctgrind
+        run: |
+          mkdir -p out
+          for impl in rustcrypto fips204 libcrux; do
+            valgrind --tool=memcheck --error-limit=no --num-callers=16 --track-origins=yes \
+              --xml=yes --xml-file=out/$impl.xml ./target/release/pqc-ctgrind $impl 2> out/$impl.log || true
+            grep CTGRIND_DONE out/$impl.log
+            python3 summarize.py $impl out/$impl.xml | tee out/$impl.summary.md
+          done
+      - name: Scan for hardware division in the implementations
+        working-directory: pqc-lab/ctgrind
+        run: |
+          objdump -d --no-show-raw-insn --demangle target/release/pqc-ctgrind > out/disasm.txt
+          awk '/^[0-9a-f]+ <.*>:$/ {fn=$0} /\t(div|idiv)[bwlq]? / {print fn}' out/disasm.txt \
+            | grep -E "ml_dsa|fips204|libcrux|module_lattice" | sort | uniq -c | tee out/division.txt || true
+          echo "functions with div/idiv: $(wc -l < out/division.txt)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pqc-ctgrind
+          path: pqc-lab/ctgrind/out/
