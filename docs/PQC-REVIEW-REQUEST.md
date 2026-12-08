@@ -27,6 +27,7 @@ Repository: https://github.com/PavelMuntyan/mfcoin-2 (public).
 | Lab results | `docs/PQC-LAB.md` | same |
 | Decision record 11.2 | `docs/PQC-DECISION-11.2.md` | same |
 | Specification 11.3 | `docs/PQC-SPEC-11.3.md` | same |
+| Key derivation and backup, draft for 11.4: a separate 24-word phrase, HKDF-SHA-256, FIPS 204 KeyGen, test vectors | `docs/PQC-KEYS-11.4.md`, `scripts/pqc-keys-vectors.mjs`, `pqc-lab/examples/keygen_vectors.rs` | same |
 | Prototype pallet `pqc-keys`, transaction extension `CheckPqcSignature`, runtime wiring, on the runtime 122 line that Main Net is moving to | `pallets/pqc-keys/`, `runtime/`, branch `pqc-on-122` | `8d62090` |
 | Devnet tests: end-to-end, block fill, finality stall, reorg, expiry, runtime upgrade and rollback through governance | `scripts/pqc-devnet-*.mjs`, same branch | same |
 | CI: ctgrind, weights on x86 | `.github/workflows/pqc-ctgrind.yml`, `pqc-weights.yml` | both branches |
@@ -45,7 +46,8 @@ and `fips204` 0.5.0 itself, about 4,300 lines.
      classified as expected.
    - Open item: timing of SampleInBall on the c̃ of *rejected* attempts, which are never published.
 3. Zeroization of keys and intermediates.
-4. The maintainer's release process: one main author, how releases are signed and published.
+. The key-derivation draft (`PQC-KEYS-11.4.md`). It composes BIP-39, HKDF and FIPS 204 KeyGen. Is the
+   composition sound, and is the backup flow safe? Its section 10 lists five open questions.
 
 ### B. Protocol and Substrate integration (specification)
 
@@ -76,7 +78,7 @@ and `fips204` 0.5.0 itself, about 4,300 lines.
 ### Out of scope
 
 - Main Net node, PoW, GRANDPA, rewards and the relayer. They are unchanged by this work.
-- Wallet signing code. It does not exist yet; it is stage 11.4.
+- Wallet signing code. It does not exist yet; it is stage 11.4. Its key-derivation draft *is* in scope (A.5).
 - PQC-only accounts, SLH-DSA governance keys, PQC session keys.
 
 ## 4. Known open questions
