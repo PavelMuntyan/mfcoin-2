@@ -1,0 +1,46 @@
+name: PQC prototype weights (x86_64)
+
+# Stage 11.3: measure pallet_pqc_keys and the Sr25519 baseline on a standard x86_64 runner, as a
+# second data point next to the Apple M2 Pro numbers. A GitHub runner is not the reference
+# validator machine either; the CPU model is printed with the results.
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [pqc-keys-prototype]
+
+jobs:
+  weights:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest] # the shared dependency action keys on matrix.os
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: ./.github/actions/free-disk-space
+      - uses: ./.github/actions/ubuntu-dependencies
+      - name: Pallet tests and clippy
+        run: |
+          cargo +1.88.0 test -p pallet-pqc-keys --release --features runtime-benchmarks
+          SKIP_WASM_BUILD=1 cargo +1.88.0 clippy -p pallet-pqc-keys --all-targets --all-features --locked
+        timeout-minutes: 40
+      - name: Build the node with runtime benchmarks
+        run: cargo +1.88.0 build --release --locked -p solochain-template-node --features runtime-benchmarks
+        timeout-minutes: 100
+      - name: Benchmark
+        run: |
+          mkdir -p out
+          lscpu | tee out/cpu.txt
+          N=./target/release/solochain-template-node
+          $N benchmark pallet --chain dev --pallet pallet_pqc_keys --extrinsic '*' \
+            --steps 50 --repeat 20 --wasm-execution compiled --heap-pages 4096 2>&1 | tee out/pqc-keys.txt
+          $N benchmark pallet --chain dev --pallet frame_benchmarking --extrinsic sr25519_verification \
+            --steps 2 --repeat 20 --wasm-execution compiled 2>&1 | tee out/sr25519.txt
+          grep -E 'Extrinsic: |Time ~=|\+ i' out/pqc-keys.txt out/sr25519.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pqc-weights-x86_64
+          path: out/
