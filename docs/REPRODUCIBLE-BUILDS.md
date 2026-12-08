@@ -41,6 +41,31 @@ The Main Net proposal `0xda7e8503622d306ffd41ced4eebf9db0ef4e5813c8733bf92af1ac3
 
 A local compressed rebuild did not reproduce that hash. Do not describe it as a matching artifact. The exact on-chain code was instead extracted into an isolated genesis chain and executed directly: it reported runtime 119, stored project metadata and passed a real `burnOwned` balance/supply check. See `AUDIT.md` for the evidence and the remaining reproducibility limitation.
 
+## Main Net node binary
+
+The Main Net node binary `solochain-template-node` (85,397,288 bytes, SHA-256
+`a5f92698f29ac3cb85a39b49421e4521d4ea2186862bf23e1b2d523b6f02c9b4`) was built on 2026-12-01 on
+Node 2 (Ubuntu 22.04, GCC 11.4.0) and is the binary every Main Net validator runs. On 2026-12-08
+it was rebuilt from scratch on the same host, in a private mount namespace with a fresh `target`,
+and the result was byte-identical. Recipe:
+
+- source: commit `fe62999030d7a2316e1bbd1b63d524fa2955ba4e`, checked out without `.git` (the
+  binary reports version `0.1.0-unknown`); all 108 files of the original tree match this commit;
+- directory: `/opt/mfcoin-mainnet-1c602` (absolute paths are embedded);
+- toolchain: rustup `1.88.0-x86_64-unknown-linux-gnu` with `rust-src`, as root
+  (`/root/.rustup`, `/root/.cargo/registry`), no `RUSTFLAGS`;
+- `SKIP_WASM_BUILD=1`: the binary embeds no runtime WASM, it runs the on-chain runtime. Without
+  this flag the binary is about 610 KB larger and differs.
+
+```sh
+SKIP_WASM_BUILD=1 cargo +1.88.0 build --locked --release -p solochain-template-node
+sha256sum target/release/solochain-template-node
+```
+
+The `Reproduce node binary` workflow applies the same recipe in a clean container. The last CI run
+still differed in one ThinLTO module, so the Node 2 rebuild is the current evidence. A matching CI
+run would also prove that the result does not depend on that host.
+
 ## Verify Main Net genesis without starting a node
 
 Export the raw specification with the public candidate configuration:
