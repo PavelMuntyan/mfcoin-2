@@ -37,17 +37,19 @@ jobs:
           for impl in rustcrypto fips204 libcrux; do
             valgrind --tool=memcheck --error-limit=no --num-callers=16 --track-origins=yes \
               --xml=yes --xml-file=out/$impl.xml ./target/release/pqc-ctgrind $impl 2> out/$impl.log || true
-            grep CTGRIND_DONE out/$impl.log
+            grep CTGRIND_DONE out/$impl.log || { echo "$impl did not finish under valgrind:"; tail -n 40 out/$impl.log; }
             python3 summarize.py $impl out/$impl.xml | tee out/$impl.summary.md
           done
       - name: Scan for hardware division in the implementations
+        if: always()
         working-directory: pqc-lab/ctgrind
         run: |
           objdump -d --no-show-raw-insn --demangle target/release/pqc-ctgrind > out/disasm.txt
           awk '/^[0-9a-f]+ <.*>:$/ {fn=$0} /\t(div|idiv)[bwlq]? / {print fn}' out/disasm.txt \
             | grep -E "ml_dsa|fips204|libcrux|module_lattice" | sort | uniq -c | tee out/division.txt || true
           echo "functions with div/idiv: $(wc -l < out/division.txt)"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: pqc-ctgrind
           path: pqc-lab/ctgrind/out/
