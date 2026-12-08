@@ -1,0 +1,86 @@
+name: Reproduce a Main Net node binary
+
+# Rebuilds a node binary in a clean Ubuntu 22.04 container with the toolchain, path and
+# flags recorded in releases/mainnet.json and compares its SHA-256 with the release. The
+# deployed Main Net binary was built from an exported source tree (no .git, hence the
+# "0.1.0-unknown" version) at /opt/mfcoin-mainnet-1c602 with SKIP_WASM_BUILD=1, so the
+# rebuild uses the same layout: rustc embeds absolute source paths in the binary.
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Source commit
+        required: true
+        default: fe62999030d7a2316e1bbd1b63d524fa2955ba4e
+      expected_sha256:
+        description: Expected binary SHA-256
+        required: true
+        default: a5f92698f29ac3cb85a39b49421e4521d4ea2186862bf23e1b2d523b6f02c9b4
+      rust:
+        description: Rust toolchain
+        required: true
+        default: 1.88.0
+      build_dir:
+        description: Absolute build directory used for the original build
+        required: true
+        default: /opt/mfcoin-mainnet-1c602
+  push:
+    branches:
+      - reproduce-mainnet-binary
+
+permissions:
+  contents: read
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: [package, workspace]
+    env:
+      COMMIT: ${{ inputs.commit || 'fe62999030d7a2316e1bbd1b63d524fa2955ba4e' }}
+      EXPECTED: ${{ inputs.expected_sha256 || 'a5f92698f29ac3cb85a39b49421e4521d4ea2186862bf23e1b2d523b6f02c9b4' }}
+      RUST: ${{ inputs.rust || '1.88.0' }}
+      BUILD_DIR: ${{ inputs.build_dir || '/opt/mfcoin-mainnet-1c602' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/free-disk-space
+      - name: Export the source tree
+        run: |
+          set -euo pipefail
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ && "$EXPECTED" =~ ^[0-9a-f]{64}$ && "$RUST" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$BUILD_DIR" =~ ^/[A-Za-z0-9/._-]+$ ]]
+          git fetch --no-tags origin mainnet-gpu-backport
+          mkdir -p /tmp/src /tmp/out
+          git archive "$COMMIT" | tar -x -C /tmp/src
+          echo "exported $(find /tmp/src -type f | wc -l) files from $COMMIT"
+      - name: Build in Ubuntu 22.04
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.scope }}" == package ]]; then TARGET="-p solochain-template-node"; else TARGET=""; fi
+          docker run --rm -v /tmp/src:/src:ro -v /tmp/out:/out -e RUST -e BUILD_DIR -e TARGET="$TARGET" ubuntu:22.04 bash -euo pipefail -c '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq build-essential clang libclang-dev llvm-dev protobuf-compiler curl ca-certificates pkg-config >/dev/null
+            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST" >/dev/null
+            . /root/.cargo/env
+            mkdir -p "$(dirname "$BUILD_DIR")"; cp -a /src "$BUILD_DIR"; cd "$BUILD_DIR"
+            { rustc -vV; gcc --version | head -1; clang --version | head -1; protoc --version; } | tee /out/toolchain.txt
+            SKIP_WASM_BUILD=1 cargo build --release --locked $TARGET
+            cp target/release/solochain-template-node /out/
+          '
+      - name: Compare with the release
+        run: |
+          set -euo pipefail
+          actual=$(sha256sum /tmp/out/solochain-template-node | cut -d' ' -f1)
+          echo "scope ${{ matrix.scope }}: rebuilt $actual, expected $EXPECTED" | tee /tmp/out/result.txt
+          if [[ "$actual" == "$EXPECTED" ]]; then echo "REPRODUCED" | tee -a /tmp/out/result.txt; else echo "DIFFERENT" | tee -a /tmp/out/result.txt; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rebuild-${{ matrix.scope }}
+          path: /tmp/out
+          retention-days: 30
