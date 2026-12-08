@@ -11,7 +11,6 @@ const RELEASE_BATCH_SIZE: usize = 64;
 /// Runtime 122 accepts the GRANDPA justification of a canonical descendant as evidence for a
 /// mature ancestor, so blocks finalized as part of a batch no longer lose their validator reward.
 const DESCENDANT_EVIDENCE_SPEC_VERSION: u64 = 122;
-const MAX_DESCENDANT_SEARCH: u32 = 256;
 
 fn proof_counts(proof: &[u8]) -> Result<(u32, u32), Box<dyn std::error::Error>> {
 	let justification = sc_consensus_grandpa::GrandpaJustification::<
@@ -66,24 +65,34 @@ async fn block_justification(
 	}
 }
 
+#[derive(Default)]
+struct DescendantCache {
+	/// Nearest justified block found so far and its justification.
+	found: Option<(u32, Vec<u8>)>,
+	/// Every block up to this number is known to carry no justification of its own.
+	scanned_through: u32,
+}
+
 /// Finds the nearest finalized descendant of `target` that carries its own justification.
+/// Blocks already known to have none are not fetched again.
 async fn descendant_justification(
 	http: &jsonrpsee::http_client::HttpClient,
 	target: u32,
 	finalized: u32,
-	cache: &mut Option<(u32, Vec<u8>)>,
+	cache: &mut DescendantCache,
 ) -> Result<Option<(u32, Vec<u8>)>, Box<dyn std::error::Error>> {
-	if let Some((source, proof)) = cache {
+	if let Some((source, proof)) = &cache.found {
 		if *source > target && *source <= finalized {
 			return Ok(Some((*source, proof.clone())));
 		}
 	}
-	let last = finalized.min(target.saturating_add(MAX_DESCENDANT_SEARCH));
-	for number in target.saturating_add(1)..=last {
+	let first = target.max(cache.scanned_through).saturating_add(1);
+	for number in first..=finalized {
 		if let Some(proof) = block_justification(http, number).await? {
-			*cache = Some((number, proof.clone()));
+			cache.found = Some((number, proof.clone()));
 			return Ok(Some((number, proof)));
 		}
+		cache.scanned_through = number;
 	}
 	Ok(None)
 }
@@ -270,7 +279,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		queue.next_batch_at = queue.next_target.max(start);
 	}
 	let mut last_lag_report = std::time::Instant::now() - std::time::Duration::from_secs(60);
-	let mut descendant_cache = None;
+	let mut descendant_cache = DescendantCache::default();
 
 	loop {
 		let pending = std::mem::take(&mut queue.pending);
@@ -322,20 +331,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 				.map_err(|error| format!("Cannot release target {target}: {error}"))?;
 			let (proof, source) = match own {
 				Some(proof) => (proof, None),
+				None if descendant_evidence => {
+					match descendant_justification(&http, target, finalized, &mut descendant_cache).await? {
+						Some((source, proof)) => {
+							println!("validator_relay_descendant_evidence=true target={target} source={source}");
+							(proof, Some(source))
+						},
+						// No finalized descendant is justified yet; wait instead of losing the
+						// reward. An obligation that expires meanwhile is skipped above.
+						None => break,
+					}
+				},
 				None => {
-					let descendant = if descendant_evidence {
-						descendant_justification(&http, target, finalized, &mut descendant_cache).await?
-					} else {
-						None
-					};
-					let Some((source, proof)) = descendant else {
-						println!("validator_relay_unfinalized_skipped=true target={target}");
-						queue.next_target += 1;
-						save_queue(&queue_path, &queue)?;
-						continue;
-					};
-					println!("validator_relay_descendant_evidence=true target={target} source={source}");
-					(proof, Some(source))
+					println!("validator_relay_unfinalized_skipped=true target={target}");
+					queue.next_target += 1;
+					save_queue(&queue_path, &queue)?;
+					continue;
 				},
 			};
 			queue.bootstrap_complete = true;

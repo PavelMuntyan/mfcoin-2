@@ -34,6 +34,7 @@ API methods `reward_expiration_totals` and `validator_compensation_status`.
 
 ## Relayer
 
-`node/examples/reward_relayer.rs` uses a descendant's justification for a target that has none
-of its own, but only once the chain reports `specVersion >= 122`. Before the upgrade it behaves
-exactly as the deployed relayer.
+`node/examples/reward_relayer.rs` uses the nearest justified finalized descendant for a target
+that has no justification of its own, but only once the chain reports `specVersion >= 122`. If no
+descendant is justified yet it waits rather than skipping the target; a target is skipped only
+when its obligation has expired. Before the upgrade it behaves exactly as the deployed relayer.
