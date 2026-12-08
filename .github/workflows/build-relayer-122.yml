@@ -6,6 +6,12 @@ name: Build reward relayer 122
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - runtime-122-compensation
+    paths:
+      - .github/workflows/build-relayer-122.yml
+      - node/examples/reward_relayer.rs
 
 permissions:
   contents: read

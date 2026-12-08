@@ -16,6 +16,8 @@ on:
   push:
     branches:
       - runtime-122-compensation
+    paths-ignore:
+      - .github/workflows/build-relayer-122.yml
 
 permissions:
   contents: read
