@@ -75,6 +75,7 @@ jobs:
             SKIP_WASM_BUILD=1 cargo build --release --locked $TARGET
             cp target/release/solochain-template-node /out/
             ls target/release/deps | sort > /out/deps.txt
+            (cd target/release/deps && sha256sum *.rlib) | sort -k2 > /out/rlib-sha256.txt
           '
       - name: Compare with the release
         run: |
