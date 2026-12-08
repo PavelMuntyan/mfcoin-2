@@ -7,6 +7,9 @@ name: Reproduce a Main Net node binary
 # rebuild uses the same layout: rustc embeds absolute source paths in the binary.
 # The original toolchain had the rust-src component installed, so std panic locations point at
 # /root/.rustup/toolchains/<toolchain>/lib/rustlib/src/rust/library instead of /rustc/<hash>.
+# It also had rustc-dev, clippy, rustfmt, rust-analyzer and the wasm32 target. With rust-src only,
+# 238 of 937 rlibs differed in lib.rmeta (the order of resolved doc links), so the rebuild installs
+# the same component set.
 
 on:
   workflow_dispatch:
@@ -73,7 +76,7 @@ jobs:
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
             apt-get install -y -qq build-essential clang libclang-dev llvm-dev protobuf-compiler curl ca-certificates pkg-config >/dev/null
-            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST" --component rust-src >/dev/null
+            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST" --component rust-src,rustc-dev,clippy,rustfmt,rust-analyzer --target wasm32-unknown-unknown >/dev/null
             . /root/.cargo/env
             mkdir -p "$(dirname "$BUILD_DIR")"; cp -a /src "$BUILD_DIR"; cd "$BUILD_DIR"
             { rustc -vV; cargo -vV; rustup component list --installed; gcc --version | head -1; clang --version | head -1; protoc --version; env | grep -E "^(CARGO|RUST)" | sort; } | tee /out/toolchain.txt
