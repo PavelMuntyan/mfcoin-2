@@ -9,248 +9,9 @@
 //! verification: that is the interface an on-chain key binding would use. Key generation uses the
 //! 32-byte seed (ML-DSA.KeyGen_internal).
 
+use pqc_lab::*;
 use serde_json::Value;
 use std::time::Instant;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Param {
-    P44,
-    P65,
-    P87,
-}
-
-impl Param {
-    fn parse(name: &str) -> Self {
-        match name {
-            "ML-DSA-44" => Param::P44,
-            "ML-DSA-65" => Param::P65,
-            "ML-DSA-87" => Param::P87,
-            other => panic!("unknown parameter set {other}"),
-        }
-    }
-    fn name(self) -> &'static str {
-        match self {
-            Param::P44 => "ML-DSA-44",
-            Param::P65 => "ML-DSA-65",
-            Param::P87 => "ML-DSA-87",
-        }
-    }
-}
-
-/// One implementation under test. `None` means the operation is not exposed by that library.
-trait Impl {
-    fn name(&self) -> &'static str;
-    fn keygen(&self, p: Param, seed: &[u8; 32]) -> Option<(Vec<u8>, Vec<u8>)>;
-    /// External ML-DSA.Sign with an explicit 32-byte `rnd` (all zero = deterministic variant).
-    fn sign(&self, p: Param, sk: &[u8], msg: &[u8], ctx: &[u8], rnd: &[u8; 32]) -> Option<Vec<u8>>;
-    fn verify(&self, p: Param, pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> Option<bool>;
-}
-
-// ---------------------------------------------------------------- RustCrypto ml-dsa
-struct RustCrypto;
-
-macro_rules! rc {
-    ($P:ty, $op:ident, $($args:expr),*) => {{
-        use ml_dsa::*;
-        rc_ops::<$P>::$op($($args),*)
-    }};
-}
-
-#[allow(non_camel_case_types)]
-struct rc_ops<P>(core::marker::PhantomData<P>);
-
-#[allow(deprecated)]
-impl<P: ml_dsa::MlDsaParams> rc_ops<P> {
-    fn keygen(seed: &[u8; 32]) -> (Vec<u8>, Vec<u8>) {
-        let seed = ml_dsa::B32::from(*seed);
-        let sk = ml_dsa::SigningKey::<P>::from_seed(&seed);
-        let vk = ml_dsa::signature::Keypair::verifying_key(&sk);
-        (vk.encode().to_vec(), sk.expanded_key().to_expanded().to_vec())
-    }
-    fn sign(sk: &[u8], msg: &[u8], ctx: &[u8], rnd: &[u8; 32]) -> Option<Vec<u8>> {
-        if ctx.len() > 255 {
-            return None;
-        }
-        let enc = ml_dsa::ExpandedSigningKeyBytes::<P>::try_from(sk).ok()?;
-        let sk = ml_dsa::ExpandedSigningKey::<P>::from_expanded(&enc);
-        let prefix = [0u8, ctx.len() as u8];
-        let sig = sk.sign_internal(&[&prefix, ctx, msg], &ml_dsa::B32::from(*rnd));
-        Some(sig.encode().to_vec())
-    }
-    fn verify(pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
-        let Ok(pk) = ml_dsa::EncodedVerifyingKey::<P>::try_from(pk) else { return false };
-        let vk = ml_dsa::VerifyingKey::<P>::decode(&pk);
-        let Ok(sig) = ml_dsa::EncodedSignature::<P>::try_from(sig) else { return false };
-        let Some(sig) = ml_dsa::Signature::<P>::decode(&sig) else { return false };
-        vk.verify_with_context(msg, ctx, &sig)
-    }
-}
-
-impl Impl for RustCrypto {
-    fn name(&self) -> &'static str {
-        "RustCrypto ml-dsa 0.1.2"
-    }
-    fn keygen(&self, p: Param, seed: &[u8; 32]) -> Option<(Vec<u8>, Vec<u8>)> {
-        Some(match p {
-            Param::P44 => rc!(MlDsa44, keygen, seed),
-            Param::P65 => rc!(MlDsa65, keygen, seed),
-            Param::P87 => rc!(MlDsa87, keygen, seed),
-        })
-    }
-    fn sign(&self, p: Param, sk: &[u8], msg: &[u8], ctx: &[u8], rnd: &[u8; 32]) -> Option<Vec<u8>> {
-        match p {
-            Param::P44 => rc!(MlDsa44, sign, sk, msg, ctx, rnd),
-            Param::P65 => rc!(MlDsa65, sign, sk, msg, ctx, rnd),
-            Param::P87 => rc!(MlDsa87, sign, sk, msg, ctx, rnd),
-        }
-    }
-    fn verify(&self, p: Param, pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> Option<bool> {
-        Some(match p {
-            Param::P44 => rc!(MlDsa44, verify, pk, msg, ctx, sig),
-            Param::P65 => rc!(MlDsa65, verify, pk, msg, ctx, sig),
-            Param::P87 => rc!(MlDsa87, verify, pk, msg, ctx, sig),
-        })
-    }
-}
-
-// ---------------------------------------------------------------- fips204 (IntegrityChain)
-struct Fips204;
-
-mod f204_44 {
-    use fips204::ml_dsa_44 as m;
-    use fips204::traits::{KeyGen, SerDes, Signer, Verifier};
-    include!("fips204_ops.rs");
-}
-mod f204_65 {
-    use fips204::ml_dsa_65 as m;
-    use fips204::traits::{KeyGen, SerDes, Signer, Verifier};
-    include!("fips204_ops.rs");
-}
-mod f204_87 {
-    use fips204::ml_dsa_87 as m;
-    use fips204::traits::{KeyGen, SerDes, Signer, Verifier};
-    include!("fips204_ops.rs");
-}
-
-impl Impl for Fips204 {
-    fn name(&self) -> &'static str {
-        "fips204 0.5.0"
-    }
-    fn keygen(&self, p: Param, seed: &[u8; 32]) -> Option<(Vec<u8>, Vec<u8>)> {
-        Some(match p {
-            Param::P44 => f204_44::keygen(seed),
-            Param::P65 => f204_65::keygen(seed),
-            Param::P87 => f204_87::keygen(seed),
-        })
-    }
-    fn sign(&self, p: Param, sk: &[u8], msg: &[u8], ctx: &[u8], rnd: &[u8; 32]) -> Option<Vec<u8>> {
-        match p {
-            Param::P44 => f204_44::sign(sk, msg, ctx, rnd),
-            Param::P65 => f204_65::sign(sk, msg, ctx, rnd),
-            Param::P87 => f204_87::sign(sk, msg, ctx, rnd),
-        }
-    }
-    fn verify(&self, p: Param, pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> Option<bool> {
-        Some(match p {
-            Param::P44 => f204_44::verify(pk, msg, ctx, sig),
-            Param::P65 => f204_65::verify(pk, msg, ctx, sig),
-            Param::P87 => f204_87::verify(pk, msg, ctx, sig),
-        })
-    }
-}
-
-// ---------------------------------------------------------------- libcrux-ml-dsa (Cryspen)
-struct Libcrux;
-
-mod lc_44 {
-    use libcrux_ml_dsa::ml_dsa_44 as m;
-    include!("libcrux_ops.rs");
-}
-mod lc_65 {
-    use libcrux_ml_dsa::ml_dsa_65 as m;
-    include!("libcrux_ops.rs");
-}
-mod lc_87 {
-    use libcrux_ml_dsa::ml_dsa_87 as m;
-    include!("libcrux_ops.rs");
-}
-
-impl Impl for Libcrux {
-    fn name(&self) -> &'static str {
-        "libcrux-ml-dsa 0.0.12"
-    }
-    fn keygen(&self, p: Param, seed: &[u8; 32]) -> Option<(Vec<u8>, Vec<u8>)> {
-        Some(match p {
-            Param::P44 => lc_44::keygen(seed),
-            Param::P65 => lc_65::keygen(seed),
-            Param::P87 => lc_87::keygen(seed),
-        })
-    }
-    fn sign(&self, p: Param, sk: &[u8], msg: &[u8], ctx: &[u8], rnd: &[u8; 32]) -> Option<Vec<u8>> {
-        match p {
-            Param::P44 => lc_44::sign(sk, msg, ctx, rnd),
-            Param::P65 => lc_65::sign(sk, msg, ctx, rnd),
-            Param::P87 => lc_87::sign(sk, msg, ctx, rnd),
-        }
-    }
-    fn verify(&self, p: Param, pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> Option<bool> {
-        Some(match p {
-            Param::P44 => lc_44::verify(pk, msg, ctx, sig),
-            Param::P65 => lc_65::verify(pk, msg, ctx, sig),
-            Param::P87 => lc_87::verify(pk, msg, ctx, sig),
-        })
-    }
-}
-
-// ---------------------------------------------------------------- PQClean via pqcrypto-mldsa
-// Reference C implementation: signing randomness is internal and keys come from the OS RNG, so
-// only verification is checked against the vectors.
-#[cfg(feature = "c-reference")]
-struct PqClean;
-
-#[cfg(feature = "c-reference")]
-mod pq_44 {
-    use pqcrypto_mldsa::mldsa44 as m;
-    include!("pqclean_ops.rs");
-}
-#[cfg(feature = "c-reference")]
-mod pq_65 {
-    use pqcrypto_mldsa::mldsa65 as m;
-    include!("pqclean_ops.rs");
-}
-#[cfg(feature = "c-reference")]
-mod pq_87 {
-    use pqcrypto_mldsa::mldsa87 as m;
-    include!("pqclean_ops.rs");
-}
-
-#[cfg(feature = "c-reference")]
-impl Impl for PqClean {
-    fn name(&self) -> &'static str {
-        "PQClean (pqcrypto-mldsa 0.1.2, C)"
-    }
-    fn keygen(&self, _: Param, _: &[u8; 32]) -> Option<(Vec<u8>, Vec<u8>)> {
-        None
-    }
-    fn sign(&self, _: Param, _: &[u8], _: &[u8], _: &[u8], _: &[u8; 32]) -> Option<Vec<u8>> {
-        None
-    }
-    fn verify(&self, p: Param, pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> Option<bool> {
-        Some(match p {
-            Param::P44 => pq_44::verify(pk, msg, ctx, sig),
-            Param::P65 => pq_65::verify(pk, msg, ctx, sig),
-            Param::P87 => pq_87::verify(pk, msg, ctx, sig),
-        })
-    }
-}
-
-fn implementations() -> Vec<Box<dyn Impl>> {
-    #[allow(unused_mut)]
-    let mut v: Vec<Box<dyn Impl>> = vec![Box::new(RustCrypto), Box::new(Fips204), Box::new(Libcrux)];
-    #[cfg(feature = "c-reference")]
-    v.push(Box::new(PqClean));
-    v
-}
 
 // ---------------------------------------------------------------- ACVP runner
 fn hexv(v: &Value) -> Vec<u8> {
@@ -424,6 +185,79 @@ fn diff(n: usize, seed: u64) {
     if divergences > 0 || accepted > 0 || panics.iter().any(|&c| c > 0) { std::process::exit(1); }
 }
 
+
+// ---------------------------------------------------------------- constant-time test
+/// dudect-style fixed-vs-random test of ML-DSA-65 signing *within one rejection-loop attempt*.
+/// The loop count legitimately depends on the key, message and rnd (FIPS 204 allows it), so the
+/// test first keeps only keys whose signature of the fixed message takes the shortest (one-attempt)
+/// time, then compares a fixed key against keys drawn at random from that pool with Welch's t.
+/// |t| > 4.5 is dudect's threshold for a leak.
+///
+/// Two controls run with the same keys and harness:
+/// - A/A: the fixed key against itself, which measures the harness and OS noise;
+/// - verify: fixed vs random *public* keys. Verification touches no secret, so a large |t| there
+///   shows that the key-to-key difference comes from public data (ExpandA rejection sampling on
+///   rho, SampleInBall), which a whole-operation black-box test cannot separate from a leak.
+fn welch_max(a: &[f64], b: &[f64]) -> f64 {
+    // Like dudect, test several upper crops to remove OS noise; report the largest |t|.
+    let mut all: Vec<f64> = a.iter().chain(b).copied().collect();
+    all.sort_by(|x, y| x.partial_cmp(y).unwrap());
+    let mut worst = 0f64;
+    for q in [1.0, 0.99, 0.95, 0.9, 0.75, 0.5] {
+        let cap = all[((all.len() as f64 * q) as usize).min(all.len() - 1)];
+        let fa: Vec<f64> = a.iter().copied().filter(|x| *x <= cap).collect();
+        let fb: Vec<f64> = b.iter().copied().filter(|x| *x <= cap).collect();
+        let stat = |v: &[f64]| { let n = v.len() as f64; let m = v.iter().sum::<f64>() / n; (m, v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (n - 1.0), n) };
+        let ((ma, va, na), (mb, vb, nb)) = (stat(&fa), stat(&fb));
+        let t = (ma - mb) / (va / na + vb / nb).sqrt();
+        if t.abs() > worst.abs() { worst = t; }
+    }
+    worst.abs()
+}
+
+fn interleave(samples: usize, rng: &mut Rng, pool: usize, mut op: impl FnMut(Option<usize>)) -> f64 {
+    let (mut a, mut b) = (Vec::with_capacity(samples), Vec::with_capacity(samples));
+    for i in 0..2 * samples {
+        let left = i % 2 == 0;
+        let pick = if left { None } else { Some(1 + rng.below(pool - 1)) };
+        let s = Instant::now();
+        op(pick);
+        let t = s.elapsed().as_nanos() as f64;
+        if left { a.push(t) } else { b.push(t) }
+    }
+    welch_max(&a, &b)
+}
+
+fn ct(samples: usize) {
+    let p = Param::P65;
+    let msg = [0x42u8; 32];
+    let ctx = b"mfcoin";
+    let rnd = [0u8; 32];
+    let verdict = |t: f64| if t > 4.5 { "|t|>4.5" } else { "ok" };
+    for imp in implementations().iter().filter(|i| i.keygen(p, &[0; 32]).is_some()) {
+        // Median signing time per candidate key.
+        let mut cands = Vec::new();
+        for k in 0..400u32 {
+            let mut seed = [0u8; 32];
+            seed[..4].copy_from_slice(&k.to_le_bytes());
+            let (pk, sk) = imp.keygen(p, &seed).unwrap();
+            let mut t: Vec<u128> = (0..21).map(|_| { let s = Instant::now(); std::hint::black_box(imp.sign(p, &sk, &msg, ctx, &rnd)); s.elapsed().as_nanos() }).collect();
+            t.sort();
+            let sig = imp.sign(p, &sk, &msg, ctx, &rnd).unwrap();
+            cands.push((t[10], pk, sk, sig));
+        }
+        let fastest = cands.iter().map(|c| c.0).min().unwrap();
+        let pool: Vec<_> = cands.into_iter().filter(|c| (c.0 as f64) < fastest as f64 * 1.25).collect();
+        let n = pool.len();
+        let mut rng = Rng(0x5eed_c0de);
+        let sign = interleave(samples, &mut rng, n, |k| { let c = &pool[k.unwrap_or(0)]; std::hint::black_box(imp.sign(p, &c.2, &msg, ctx, &rnd)); });
+        let aa = interleave(samples, &mut rng, n, |_| { std::hint::black_box(imp.sign(p, &pool[0].2, &msg, ctx, &rnd)); });
+        let ver = interleave(samples, &mut rng, n, |k| { let c = &pool[k.unwrap_or(0)]; std::hint::black_box(imp.verify(p, &c.1, &msg, ctx, &c.3)); });
+        println!("{:38} pool {:3}/400, {samples}/class: sign |t| = {:6.2} {:8} A/A |t| = {:5.2} {:8} verify control |t| = {:6.2} {}",
+            imp.name(), n, sign, verdict(sign), aa, verdict(aa), ver, verdict(ver));
+    }
+}
+
 // ---------------------------------------------------------------- benchmarks
 fn bench(n: usize) {
     let impls = implementations();
@@ -464,7 +298,8 @@ fn main() {
             args.get(2).map(|n| n.parse().unwrap()).unwrap_or(100_000),
             args.get(3).map(|s| s.parse().unwrap()).unwrap_or(0x6d66_6331),
         ),
+        Some("ct") => ct(args.get(2).map(|n| n.parse().unwrap()).unwrap_or(50_000)),
         Some("bench") => bench(args.get(2).map(|n| n.parse().unwrap()).unwrap_or(200)),
-        _ => eprintln!("usage: pqc-lab kat DIR | diff [N] [SEED] | bench [N]"),
+        _ => eprintln!("usage: pqc-lab kat DIR | diff [N] [SEED] | ct [N] | bench [N]"),
     }
 }
