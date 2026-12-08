@@ -1,0 +1,27 @@
+[package]
+name = "pqc-lab"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Stage 11.2 laboratory: compare ML-DSA implementations, NIST ACVP vectors, benchmarks"
+
+# Standalone: not part of the node workspace and never linked into the runtime.
+[workspace]
+
+[dependencies]
+ml-dsa = { version = "=0.1.2", features = ["rand_core"] }
+fips204 = "=0.5.0"
+libcrux-ml-dsa = "=0.0.12"
+pqcrypto-mldsa = { version = "=0.1.2", optional = true }
+pqcrypto-traits = { version = "0.3", optional = true }
+serde_json = "1"
+hex = "0.4"
+rand_core = { version = "0.6", features = ["getrandom"] }
+
+[features]
+# PQClean C reference (desktop only; not built for Wasm)
+default = ["c-reference"]
+c-reference = ["dep:pqcrypto-mldsa", "dep:pqcrypto-traits"]
+
+[profile.release]
+debug = false
