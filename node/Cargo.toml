@@ -105,6 +105,7 @@ substrate-frame-rpc-system.workspace = true
 jsonrpsee = { features = ["http-client"], workspace = true }
 subxt.workspace = true
 subxt-signer.workspace = true
+scale-info = { workspace = true, features = ["std"] }
 tokio = { features = ["macros", "rt-multi-thread"], workspace = true }
 
 [build-dependencies]

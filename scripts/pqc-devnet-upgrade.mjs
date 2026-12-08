@@ -1,7 +1,11 @@
 // Stage 11.3: runtime upgrade and rollback rehearsal for the PQC pallet, on the runtime 122 line
 // that Main Net is moving to. Two nodes on `--dev`: A mines and votes, B only follows.
 //
-//   node pqc-devnet-upgrade.mjs NODE_122 RUNTIME_123_PQC RUNTIME_124_ROLLBACK MLDSA_SIGN WORKDIR
+//   node pqc-devnet-upgrade.mjs NODE_122 RUNTIME_123_PQC RUNTIME_124_ROLLBACK MLDSA_SIGN WORKDIR [RELAYER OLD_RELAYER]
+//
+// With RELAYER, the reward relayer runs through the whole scenario and must finalize releases on
+// every runtime. With OLD_RELAYER (a relayer without CheckPqcSignature support), that one is run
+// briefly on runtime 123 and must fail.
 //
 // All three artifacts are built with the devnet-only feature `devnet-fast-governance` (SetCode
 // delay of 10 blocks instead of two days). Everything else is the code that would ship.
@@ -15,14 +19,14 @@
 // 5. Runtime 124 carries a cleanup migration: Eve's deposit comes back and the PqcKeys storage
 //    is cleared. Eve's PQC protection is gone, as expected for a rollback.
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, rmSync, openSync, readFileSync } from 'node:fs';
+import { mkdirSync, rmSync, openSync, readFileSync, existsSync } from 'node:fs';
 import { ApiPromise, WsProvider } from '@polkadot/api';
 import { Keyring } from '@polkadot/keyring';
 import { u8aToHex } from '@polkadot/util';
 import { blake2AsHex, cryptoWaitReady, xxhashAsHex } from '@polkadot/util-crypto';
 import { connect } from './pqc-devnet-lib.mjs';
 
-const [bin, wasm123Path, wasm124Path, signer, work] = process.argv.slice(2);
+const [bin, wasm123Path, wasm124Path, signer, work, relayerBin, oldRelayerBin] = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 rmSync(work, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
@@ -37,7 +41,8 @@ for (const [name, n] of Object.entries(NODES)) {
 const common = (name) => ['--base-path', `${work}/${name}`, '--node-key-file', NODES[name].nodeKey, '--port', String(NODES[name].p2p),
   '--rpc-port', String(NODES[name].rpc), '--rpc-methods', 'unsafe', '--no-prometheus', '--no-mdns', '--state-pruning', 'archive'];
 const procs = [];
-const startNode = (name, args) => procs.push(spawn(bin, [...common(name), ...args], { stdio: ['ignore', openSync(`${work}/${name}.log`, 'a'), openSync(`${work}/${name}.log`, 'a')] }));
+// Justification for every finalized block, as on Main Net: the relayer needs them as evidence.
+const startNode = (name, args) => procs.push(spawn(bin, [...common(name), ...args], { env: { ...process.env, MFCOIN_GRANDPA_JUSTIFICATION_PERIOD: '1' }, stdio: ['ignore', openSync(`${work}/${name}.log`, 'a'), openSync(`${work}/${name}.log`, 'a')] }));
 startNode('A', ['--dev']);
 startNode('B', ['--chain', 'dev', '--disable-pow-mining', '--reserved-only', '--reserved-nodes', `/ip4/127.0.0.1/tcp/${NODES.A.p2p}/p2p/${NODES.A.peerId}`]);
 
@@ -111,6 +116,23 @@ async function upgrade(wasmPath, label) {
 }
 
 await waitFor(async () => (await finalized()) >= 3, 120, 'initial finality');
+// The reward relayer, signing as AliceStash so its nonces do not collide with Alice's governance calls.
+const relayerLog = `${work}/relayer.log`;
+const startRelayer = (path, log, extra = {}) => {
+  const p = spawn(path, [], { env: { ...process.env, DEVNET_WS_URL: `ws://127.0.0.1:${NODES.A.rpc}`, MFC_RELAYER_QUEUE: `${work}/${log}.queue.json`, MFC_RELAYER_SEED: '//Alice//stash', ...extra },
+    stdio: ['ignore', openSync(`${work}/${log}`, 'a'), openSync(`${work}/${log}`, 'a')] });
+  procs.push(p);
+  return p;
+};
+if (relayerBin) startRelayer(relayerBin, 'relayer.log');
+const releasedAfter = (block) => existsSync(relayerLog) && [...readFileSync(relayerLog, 'utf8').matchAll(/validator_relay_finalized=true target=(\d+)/g)].some((m) => Number(m[1]) > block);
+async function checkRelayer(label, block) {
+  if (!relayerBin) return;
+  const ok = await waitFor(async () => releasedAfter(block), 180, `a relayer release after #${block}`);
+  const log = existsSync(relayerLog) ? readFileSync(relayerLog, 'utf8') : '';
+  const unknown = /UnknownTransactionExtension|signed extension with the name CheckPqcSignature/.test(log);
+  check(`${label}: the relayer finalizes reward releases for blocks after #${block}`, ok && !unknown, unknown ? 'UnknownTransactionExtension' : undefined);
+}
 console.log(`network up: spec ${await spec(api)}, best #${await best()}, finalized #${await finalized()}`);
 
 // 1. Runtime 122.
@@ -118,6 +140,7 @@ check('chain starts on runtime 122', (await spec(api)) === 122);
 {
   const r = await submit(api, api.tx.balances.transferKeepAlive(ferdie.address, 10n ** 12n), dave);
   check('122: legacy transfer', r.ok, r.error ?? `#${r.height}`);
+  await checkRelayer('122', 0);
   const f = await submit(api, api.tx.balances.transferKeepAlive(eve.address, 10n * 10n ** 12n), dave);
   if (!f.ok) throw new Error(`funding Eve: ${f.error}`);
 }
@@ -129,6 +152,15 @@ await waitFor(async () => (await spec(api)) === 123 && (await spec(apiB)) === 12
 check('both nodes run 123 after the upgrade', (await spec(api)) === 123 && (await spec(apiB)) === 123);
 await waitFor(async () => (await finalized()) > upgradedAt + 2, 120, 'finality after the upgrade');
 check('finality continues after the upgrade', (await finalized()) > upgradedAt + 2, `finalized #${await finalized()}, B best #${await best(apiB)}`);
+await checkRelayer('123', upgradedAt);
+if (oldRelayerBin) {
+  const old = startRelayer(oldRelayerBin, 'old-relayer.log');
+  await waitFor(async () => /signed extension with the name CheckPqcSignature|UnknownTransactionExtension/.test(readFileSync(`${work}/old-relayer.log`, 'utf8')), 60, 'the old relayer to fail');
+  const log = readFileSync(`${work}/old-relayer.log`, 'utf8');
+  const m = log.match(/(signed extension with the name CheckPqcSignature|UnknownTransactionExtension)[^\n]{0,40}/);
+  check('123: a relayer without CheckPqcSignature support cannot submit', !!m, m?.[0] ?? log.split('\n').filter(Boolean).pop()?.slice(0, 100));
+  old.kill('SIGINT');
+}
 {
   const prefix = xxhashAsHex('PqcKeys', 128) + xxhashAsHex(':__STORAGE_VERSION__:', 128).slice(2);
   info('PqcKeys on-chain storage version after the upgrade', (await api.rpc.state.getStorage(prefix))?.toHex() ?? 'none');
@@ -187,6 +219,7 @@ await waitFor(async () => (await spec(api)) === 124 && (await spec(apiB)) === 12
 check('both nodes run 124 after the rollback', (await spec(api)) === 124 && (await spec(apiB)) === 124);
 await waitFor(async () => (await finalized()) > rolledAt + 2, 120, 'finality after the rollback');
 check('finality continues after the rollback', (await finalized()) > rolledAt + 2, `finalized #${await finalized()}`);
+await checkRelayer('124', rolledAt);
 
 // 5. Runtime 124, with the cleanup migration.
 {
