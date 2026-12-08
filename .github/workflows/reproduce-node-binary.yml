@@ -74,6 +74,7 @@ jobs:
             { rustc -vV; gcc --version | head -1; clang --version | head -1; protoc --version; } | tee /out/toolchain.txt
             SKIP_WASM_BUILD=1 cargo build --release --locked $TARGET
             cp target/release/solochain-template-node /out/
+            ls target/release/deps | sort > /out/deps.txt
           '
       - name: Compare with the release
         run: |
