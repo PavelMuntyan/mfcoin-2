@@ -85,7 +85,8 @@ These runs used libFuzzer with `cargo +nightly fuzz run -O` on an M2 Pro on 2026
 parallel. Neither run wrote a crash artifact.
 
 ```sh
-cd pqc-lab/fuzz && cargo +nightly fuzz run -O verify_diff corpus/verify_diff -- -max_len=8192
+cd pqc-lab/fuzz && cargo +nightly run --release --bin seed_corpus corpus/verify_diff
+cargo +nightly fuzz run -O verify_diff corpus/verify_diff -- -max_len=8192
 ```
 
 ## Benchmarks
