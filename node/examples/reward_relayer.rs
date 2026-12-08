@@ -382,6 +382,15 @@ async fn connect(
     Box<dyn std::error::Error>,
 > {
     let api = OnlineClient::<PolkadotConfig>::from_insecure_url(url).await?;
+    // Follow runtime upgrades: without this, the client keeps the metadata, spec version and
+    // transaction extensions of the runtime it connected to, and every release after an upgrade
+    // fails until the process is restarted.
+    let updater = api.updater();
+    tokio::spawn(async move {
+        if let Err(error) = updater.perform_runtime_updates().await {
+            eprintln!("validator_relay_runtime_update_error=true error={error}");
+        }
+    });
     let http = HttpClientBuilder::default().build(url.replace("ws://", "http://"))?;
     Ok((api, http))
 }
@@ -464,6 +473,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut descendant_cache = DescendantCache::default();
 
     loop {
+        // The runtime version the client builds transactions for in this round.
+        let spec_at_start = api.runtime_version().spec_version;
         let result: Result<(), Box<dyn std::error::Error>> = async {
             let mut unreleased = Vec::new();
             for pending in &queue.pending {
@@ -581,6 +592,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await;
         if let Err(error) = result {
             let message = error_chain(error.as_ref());
+            // A runtime upgrade between building and submitting: the transaction was encoded for
+            // the old runtime (spec version, extensions). The updater task follows the upgrade;
+            // wait for it and build again.
+            let spec_now = spec_version(&http).await.ok();
+            if spec_now.is_some() && spec_now != Some(u64::from(spec_at_start)) {
+                eprintln!(
+                    "validator_relay_runtime_upgrade_retry=true from={spec_at_start} to={} error={error}",
+                    spec_now.unwrap_or_default()
+                );
+                tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+                continue;
+            }
             if should_retry(&message) {
                 eprintln!(
                     "validator_relay_nonce_retry=true endpoint={} error={error}",

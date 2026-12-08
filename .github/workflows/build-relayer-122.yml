@@ -9,6 +9,7 @@ on:
   push:
     branches:
       - runtime-122-compensation
+      - relayer-follow-upgrades
     paths:
       - .github/workflows/build-relayer-122.yml
       - node/examples/reward_relayer.rs
