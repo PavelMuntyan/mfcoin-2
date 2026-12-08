@@ -9,6 +9,9 @@ description = "Run ML-DSA signing under Valgrind memcheck with secret inputs mar
 
 [dependencies]
 pqc-lab = { path = "..", default-features = false }
+# Direct dependency for the portable (non-SIMD) code path: valgrind cannot emulate some of the
+# AVX2 instructions libcrux selects at run time ("LibVEX called failure_exit").
+libcrux-ml-dsa = "=0.0.12"
 
 [build-dependencies]
 cc = "1"

@@ -5,7 +5,7 @@ by the error kind (UninitCondition = branch, UninitValue = address or syscall ar
 import sys, xml.etree.ElementTree as ET
 from collections import OrderedDict
 
-CRATES = {"rustcrypto": ("ml_dsa::", "module_lattice::"), "fips204": ("fips204::",), "libcrux": ("libcrux_ml_dsa::", "libcrux_")}
+CRATES = {"rustcrypto": ("ml_dsa::", "module_lattice::"), "fips204": ("fips204::",), "libcrux": ("libcrux_ml_dsa::", "libcrux_"), "libcrux-portable": ("libcrux_ml_dsa::", "libcrux_")}
 
 def main(which, path):
     root = ET.parse(path).getroot()

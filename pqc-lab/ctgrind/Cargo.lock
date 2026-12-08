@@ -636,6 +636,7 @@ name = "pqc-ctgrind"
 version = "0.0.0"
 dependencies = [
  "cc",
+ "libcrux-ml-dsa",
  "pqc-lab",
 ]
 

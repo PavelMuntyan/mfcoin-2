@@ -16,6 +16,24 @@
 //! the reports can be attributed.
 use pqc_lab::{Fips204, Impl, Libcrux, Param, RustCrypto};
 
+/// libcrux forced onto its portable code path (same keys as `Libcrux`).
+struct LibcruxPortable;
+impl Impl for LibcruxPortable {
+    fn name(&self) -> &'static str {
+        "libcrux-ml-dsa 0.0.12 (portable)"
+    }
+    fn keygen(&self, p: Param, seed: &[u8; 32]) -> Option<(Vec<u8>, Vec<u8>)> {
+        Libcrux.keygen(p, seed)
+    }
+    fn sign(&self, _: Param, sk: &[u8], msg: &[u8], ctx: &[u8], rnd: &[u8; 32]) -> Option<Vec<u8>> {
+        let sk = libcrux_ml_dsa::MLDSASigningKey::new(sk.try_into().ok()?);
+        libcrux_ml_dsa::ml_dsa_65::portable::sign(&sk, msg, ctx, *rnd).ok().map(|s| s.as_slice().to_vec())
+    }
+    fn verify(&self, p: Param, pk: &[u8], msg: &[u8], ctx: &[u8], sig: &[u8]) -> Option<bool> {
+        Libcrux.verify(p, pk, msg, ctx, sig)
+    }
+}
+
 extern "C" {
     fn ct_secret(p: *mut u8, n: usize);
     fn ct_public(p: *mut u8, n: usize);
@@ -27,6 +45,7 @@ fn main() {
         "rustcrypto" => &RustCrypto,
         "fips204" => &Fips204,
         "libcrux" => &Libcrux,
+        "libcrux-portable" => &LibcruxPortable,
         other => panic!("unknown implementation {other}"),
     };
     let p = Param::P65;

@@ -34,7 +34,7 @@ jobs:
         working-directory: pqc-lab/ctgrind
         run: |
           mkdir -p out
-          for impl in rustcrypto fips204 libcrux; do
+          for impl in rustcrypto fips204 libcrux libcrux-portable; do
             valgrind --tool=memcheck --error-limit=no --num-callers=16 --track-origins=yes \
               --xml=yes --xml-file=out/$impl.xml ./target/release/pqc-ctgrind $impl 2> out/$impl.log || true
             grep CTGRIND_DONE out/$impl.log || { echo "$impl did not finish under valgrind:"; tail -n 40 out/$impl.log; }
