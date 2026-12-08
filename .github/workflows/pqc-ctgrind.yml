@@ -23,11 +23,13 @@ jobs:
       - name: Install valgrind and the Rust toolchain
         run: |
           sudo apt-get update -q && sudo apt-get install -yq valgrind binutils
-          rustup toolchain install 1.88.0 --profile minimal
+          rustup toolchain install stable --profile minimal
+          rustc +stable --version
           valgrind --version; objdump --version | head -1; lscpu | grep -E "Model name|Flags" | cut -c1-200
       - name: Build
         working-directory: pqc-lab/ctgrind
-        run: cargo +1.88.0 build --release
+        # Stable, not 1.88: libcrux-platform 0.0.4 calls __cpuid outside unsafe, which needs Rust >= 1.89 on x86_64.
+        run: cargo +stable build --release --locked
       - name: Run under memcheck
         working-directory: pqc-lab/ctgrind
         run: |
