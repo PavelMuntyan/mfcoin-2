@@ -62,7 +62,7 @@ implementation accepts is reported separately.
 | Run | Cases | Divergences | Panics | Changed input accepted |
 |---|---|---|---|---|
 | seed 1835426609 | 300,000 × 4 implementations | 0 | 0 | 0 |
-| seed 20261208 | 3,000,000 × 4 implementations | running | running | running |
+| seed 20261208 | 3,000,000 × 4 implementations | 0 | 0 | 0 |
 
 Mutations that left the input unchanged were excluded, for example writing zeros over the zero tail of the hint.
 
