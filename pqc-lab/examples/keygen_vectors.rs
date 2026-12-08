@@ -14,7 +14,9 @@ fn main() {
         let xi: [u8; 32] = bytes.try_into().expect("32-byte seed");
         let mut first: Option<Vec<u8>> = None;
         for imp in implementations() {
-            let Some((pk, _)) = imp.keygen(Param::P65, &xi) else { continue };
+            let Some((pk, _)) = imp.keygen(Param::P65, &xi) else {
+                continue;
+            };
             match &first {
                 None => {
                     println!("xi {} pk {}", hex::encode(xi), hex::encode(&pk));
