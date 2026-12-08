@@ -12,7 +12,8 @@
 //    know CheckPqcSignature cannot submit; a client that registers it can; Eve binds a key and
 //    sends a hybrid transaction; a legacy transaction from Eve is rejected.
 // 4. Governance schedules set_code(124), which is runtime 122's code; Dave executes it.
-// 5. Runtime 124: what happens to Eve, her deposit and the PqcKeys storage.
+// 5. Runtime 124 carries a cleanup migration: Eve's deposit comes back and the PqcKeys storage
+//    is cleared. Eve's PQC protection is gone, as expected for a rollback.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, openSync, readFileSync } from 'node:fs';
 import { ApiPromise, WsProvider } from '@polkadot/api';
@@ -187,21 +188,23 @@ check('both nodes run 124 after the rollback', (await spec(api)) === 124 && (awa
 await waitFor(async () => (await finalized()) > rolledAt + 2, 120, 'finality after the rollback');
 check('finality continues after the rollback', (await finalized()) > rolledAt + 2, `finalized #${await finalized()}`);
 
-// 5. Runtime 124.
+// 5. Runtime 124, with the cleanup migration.
 {
   const plain = await ApiPromise.create({ provider: new WsProvider(`ws://127.0.0.1:${NODES.A.rpc}`), noInitWarn: true });
   const r = await submit(plain, plain.tx.system.remark('legacy from Eve after the rollback'), eve);
   check('124: a client without the extension works again', r.ok, r.error ?? `#${r.height}`);
   info('124: Eve can send Sr25519-only transactions again: her PQC protection is gone', r.ok ? 'yes' : 'no');
+  // The rollback runtime carries pqc_cleanup::ClearPqcKeys: deposits released, storage cleared.
   const acc = (await plain.query.system.account(eve.address)).data;
-  info('124: Eve\'s balance', `free ${acc.free}, reserved ${acc.reserved}`);
+  check('124: Eve\'s binding deposit is released', acc.reserved.isZero() && acc.free.toBigInt() > eveBefore.free.toBigInt(),
+    `free ${eveBefore.free} -> ${acc.free}, reserved ${eveBefore.reserved} -> ${acc.reserved}`);
   const holdsKey = plain.query.balances.holds.key(eve.address);
-  info('124: raw Balances.Holds for Eve', (await plain.rpc.state.getStorage(holdsKey))?.toHex() ?? 'none');
-  let decoded;
-  try { decoded = (await plain.query.balances.holds(eve.address)).toJSON(); } catch (e) { decoded = `decode error: ${e.message}`; }
-  info('124: decoded Balances.Holds for Eve', JSON.stringify(decoded));
+  const rawHolds = (await plain.rpc.state.getStorage(holdsKey))?.toHex();
+  check('124: Eve has no undecodable hold left', !rawHolds || rawHolds === '0x', rawHolds ?? 'none');
   const keys = await plain.rpc.state.getKeysPaged(xxhashAsHex('PqcKeys', 128), 100);
-  info('124: PqcKeys storage keys left behind', keys.length);
+  check('124: no PqcKeys storage is left', keys.length === 0, `${keys.length} keys`);
+  const consumers = (await plain.query.system.account(eve.address)).consumers.toNumber();
+  info('124: Eve\'s consumer references', consumers);
   const t = await submit(plain, plain.tx.balances.transferKeepAlive(ferdie.address, eveBefore.free.toBigInt() / 2n), eve);
   info('124: Eve transfers half of her free balance', t.ok ? `ok #${t.height}` : t.error);
   await plain.disconnect();
