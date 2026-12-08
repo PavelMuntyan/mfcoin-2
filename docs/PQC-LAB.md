@@ -1,6 +1,6 @@
 # Stage 11.2 laboratory: ML-DSA implementations
 
-Status: first results, 2026-12-08. Nothing here is deployed. The code is in [`pqc-lab/`](../pqc-lab), a
+Status: results and a proposed decision, 2026-12-08. Nothing here is deployed. The code is in [`pqc-lab/`](../pqc-lab), a
 standalone crate that is not part of the node workspace and is never linked into the runtime.
 
 ## Candidates
@@ -66,8 +66,27 @@ implementation accepts is reported separately.
 
 Mutations that left the input unchanged were excluded, for example writing zeros over the zero tail of the hint.
 
-This is a deterministic mutation harness, not coverage-guided fuzzing. `cargo-fuzz` targets on
-decoding and verification are still to do.
+### Coverage-guided fuzzing
+
+`pqc-lab/fuzz` has two `cargo-fuzz` (libFuzzer) targets. Both run on the same implementations as the harness above.
+- **`verify_diff`** treats the fuzz input as a parameter set, a context, a message, a public key and a signature, and
+  requires the same verdict from all four implementations. The corpus starts with 12 valid tuples, so the fuzzer can
+  mutate real signatures and does not have to discover the format from scratch.
+- **`sign_diff`** derives a key pair from a fuzzed seed. Each Rust implementation signs a fuzzed message and context
+  with fuzzed signing randomness. The target requires byte-identical keys and signatures from all three, and
+  acceptance by every verifier.
+
+| Target | Time | Executions | Coverage (edges) | Corpus | Crashes or divergences |
+|---|---|---|---|---|---|
+| `verify_diff` | 20 min | 1,821,269 | 6,225 | 408 inputs | 0 |
+| `sign_diff` | 20 min | 164,367 | 14,866 | 1,085 inputs | 0 |
+
+These runs used libFuzzer with `cargo +nightly fuzz run -O` on an M2 Pro on 2026-12-08, and the two targets ran in
+parallel. Neither run wrote a crash artifact.
+
+```sh
+cd pqc-lab/fuzz && cargo +nightly fuzz run -O verify_diff corpus/verify_diff -- -max_len=8192
+```
 
 ## Benchmarks
 
@@ -123,6 +142,48 @@ answered all of them correctly. Rebuilding each one from scratch reproduced the 
 
 Android has not been measured yet.
 
+## Side channels and secret handling
+
+### Timing of signing
+
+`pqc-lab ct N` runs a dudect-style fixed-vs-random Welch t-test on ML-DSA-65 signing:
+- It keeps only keys that sign the fixed message in a single rejection-loop attempt. The number of attempts may
+  legitimately vary under FIPS 204.
+- It then compares one fixed key against random keys from that pool. |t| > 4.5 is dudect's leak threshold.
+
+Two controls run with the same keys and the same harness:
+- **A/A:** the fixed key against itself, which measures noise;
+- **verify:** fixed vs random *public* keys. Verification touches no secret at all.
+
+| Implementation | Sign, fixed vs random key | A/A | Verify control |
+|---|---|---|---|
+| RustCrypto | 13.3 | 7.1 | 54.6 |
+| `fips204` | 24.9 | 0.9 | 41.6 |
+| `libcrux` | 44.2 | 0.9 | 72.9 |
+
+These are 30,000 samples per class on an M2 Pro, with the fuzzers running at the same time. RustCrypto's A/A value
+shows that the noise was high in its run.
+
+**Reading.** Verification shows a *larger* key-to-key difference than signing, although it uses only public data.
+The whole-operation difference therefore comes from public key material, as expected: ExpandA samples the matrix
+from `rho` by rejection. The test cannot confirm or refute constant-time handling of the secret. That needs
+per-function analysis that tracks secret data, such as ctgrind or TIMECOP-style Valgrind runs on Linux, or a review of
+the generated code. This is part of the independent review in the decision record.
+
+`fips204` states that key generation and signing do not branch on secret data within one attempt. It ships its own
+dudect measurements under the `dudect` feature.
+
+### Wiping secrets
+
+| Implementation | Secret key on drop | Intermediates |
+|---|---|---|
+| `fips204` | `ZeroizeOnDrop` on the private key | `rnd`, hash state (sha3 `zeroize`) and `c_tilde` wiped |
+| RustCrypto `ml-dsa` | only with the optional `zeroize` feature, which is **off by default** | same feature |
+| `libcrux-ml-dsa` | not wiped: no `zeroize` in the crate | not wiped |
+
+This only matters for wallets, which hold secret keys. The runtime only verifies. A wallet that uses RustCrypto must
+enable the `zeroize` feature. A wallet that uses `libcrux` must keep the key in its own wiped buffer.
+
 ## Sizes (FIPS 204)
 
 | Param | NIST category | Public key | Signature |
@@ -150,9 +211,14 @@ Bandwidth, block fill and archive growth are the dominant costs, not CPU. They a
 - **Parameter set:** ML-DSA-65 (category 3) is the working default, matching the architecture record. ML-DSA-44 saves
   about 0.9 KB per signature.
 
+## Decision record
+
+The draft is [PQC-DECISION-11.2.md](PQC-DECISION-11.2.md), with status **Proposed**:
+- ML-DSA-65, verified in the runtime by `fips204`;
+- `libcrux` as the second, independent implementation.
+
 ## Remaining 11.2 work
 
-- `cargo-fuzz` targets for key, signature and extrinsic decoding.
+- An independent cryptographic and operational review: section 6 of the decision record.
+- Per-function constant-time analysis of signing on Linux.
 - Android benchmarks, needed for the wallet.
-- A decision record with an independent review of the chosen crate. That covers constant-time signing, the rejection
-  loop, the zeroization of secrets and the maintainers' release process.
