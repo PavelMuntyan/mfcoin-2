@@ -49,7 +49,7 @@ where
 	sk
 }
 
-#[benchmarks(where T::Currency: Mutate<T::AccountId>, T::RuntimeCall: Dispatchable<Info = DispatchInfo>)]
+#[benchmarks(where T::Currency: Mutate<T::AccountId>, T::RuntimeCall: Dispatchable<Info = DispatchInfo> + frame_support::traits::IsSubType<Call<T>>)]
 mod benchmarks {
 	use super::*;
 
