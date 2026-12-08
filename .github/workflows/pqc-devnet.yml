@@ -1,0 +1,94 @@
+name: PQC devnet upgrade rehearsal
+
+# Stage 11.3: reproduce the runtime upgrade and rollback rehearsal on a clean runner.
+#
+# Artifacts, all built with the devnet-only feature `devnet-fast-governance` (SetCode delay of
+# 10 blocks instead of two days):
+# - node and genesis runtime 122: branch pqc-rehearsal-rollback~2 (runtime 122 code + the feature);
+# - runtime 124: branch pqc-rehearsal-rollback (runtime 122 code as spec 124 + cleanup migration);
+# - runtime 123 (PQC), the relayer with CheckPqcSignature support and the ML-DSA signer: this branch;
+# - the deployed relayer source (control): the same commit as the node.
+# Then scripts/pqc-devnet-upgrade.mjs runs 122 -> 123 -> 124 through governance on two nodes.
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [pqc-on-122]
+    paths:
+      - .github/workflows/pqc-devnet.yml
+      - pallets/pqc-keys/**
+      - runtime/**
+      - node/examples/reward_relayer.rs
+      - scripts/pqc-devnet-*.mjs
+
+env:
+  ROLLBACK_REF: pqc-rehearsal-rollback
+
+jobs:
+  rehearsal:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/free-disk-space
+      - uses: ./.github/actions/ubuntu-dependencies
+      - name: Check out the runtime 122 and rollback trees
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$ROLLBACK_REF"
+          base=$(git rev-parse "FETCH_HEAD~2")
+          git worktree add -q ../base "$base"
+          git worktree add -q ../rollback FETCH_HEAD
+          echo "base $base, rollback $(git rev-parse FETCH_HEAD), pqc $(git rev-parse HEAD)" | tee rehearsal-sources.txt
+      - name: Build
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/../target
+        run: |
+          set -euo pipefail
+          out=$GITHUB_WORKSPACE/../bin; mkdir -p "$out"
+          wasm=$CARGO_TARGET_DIR/release/wbuild/solochain-template-runtime/solochain_template_runtime.compact.compressed.wasm
+          (cd ../base && cargo +1.88.0 build --release --locked -p solochain-template-node --features solochain-template-runtime/devnet-fast-governance)
+          cp "$CARGO_TARGET_DIR/release/solochain-template-node" "$out/node-122"
+          (cd ../base && SKIP_WASM_BUILD=1 cargo +1.88.0 build --release --locked -p solochain-template-node --example reward_relayer)
+          cp "$CARGO_TARGET_DIR/release/examples/reward_relayer" "$out/relayer-old"
+          (cd ../rollback && cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance)
+          cp "$wasm" "$out/runtime-124-rollback.wasm"
+          cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance
+          cp "$wasm" "$out/runtime-123-pqc.wasm"
+          SKIP_WASM_BUILD=1 cargo +1.88.0 build --release --locked -p solochain-template-node --example reward_relayer
+          cp "$CARGO_TARGET_DIR/release/examples/reward_relayer" "$out/relayer-pqc"
+          SKIP_WASM_BUILD=1 cargo +1.88.0 build --release --locked -p pallet-pqc-keys --example mldsa_sign
+          cp "$CARGO_TARGET_DIR/release/examples/mldsa_sign" "$out/"
+          (cd "$out" && sha256sum * | tee "$GITHUB_WORKSPACE/rehearsal-artifacts.txt")
+        timeout-minutes: 180
+      - name: Run the rehearsal
+        run: |
+          set -euo pipefail
+          cd scripts
+          node --version
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund @polkadot/api@16.4.4 @polkadot/keyring@13.5.5 @polkadot/util@13.5.5 @polkadot/util-crypto@13.5.5 >/dev/null
+          b=$GITHUB_WORKSPACE/../bin
+          node pqc-devnet-upgrade.mjs "$b/node-122" "$b/runtime-123-pqc.wasm" "$b/runtime-124-rollback.wasm" "$b/mldsa_sign" \
+            /tmp/pqc-upgrade "$b/relayer-pqc" "$b/relayer-old" 2>&1 | grep -v "API/INIT" | tee "$GITHUB_WORKSPACE/rehearsal.txt"
+          grep -q '^UPGRADE_OK' "$GITHUB_WORKSPACE/rehearsal.txt"
+        timeout-minutes: 30
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p out
+          cp rehearsal-*.txt rehearsal.txt out/ 2>/dev/null || true
+          cp /tmp/pqc-upgrade/*.log out/ 2>/dev/null || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: pqc-devnet-rehearsal
+          path: out/
