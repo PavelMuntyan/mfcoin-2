@@ -27,8 +27,8 @@ Repository: https://github.com/PavelMuntyan/mfcoin-2 (public).
 | Lab results | `docs/PQC-LAB.md` | same |
 | Decision record 11.2 | `docs/PQC-DECISION-11.2.md` | same |
 | Specification 11.3 | `docs/PQC-SPEC-11.3.md` | same |
-| Prototype pallet `pqc-keys`, transaction extension `CheckPqcSignature`, runtime wiring | `pallets/pqc-keys/`, `runtime/`, branch `pqc-keys-prototype` | `a3123c2` |
-| Devnet tests: end-to-end, block fill, finality stall, reorg, expiry | `scripts/pqc-devnet-*.mjs`, same branch | same |
+| Prototype pallet `pqc-keys`, transaction extension `CheckPqcSignature`, runtime wiring, on the runtime 122 line that Main Net is moving to | `pallets/pqc-keys/`, `runtime/`, branch `pqc-on-122` | `8d62090` |
+| Devnet tests: end-to-end, block fill, finality stall, reorg, expiry, runtime upgrade and rollback through governance | `scripts/pqc-devnet-*.mjs`, same branch | same |
 | CI: ctgrind, weights on x86 | `.github/workflows/pqc-ctgrind.yml`, `pqc-weights.yml` | both branches |
 
 Size: about 1,600 changed lines in the prototype (about 850 in the pallet, including tests), 730 lines of lab Rust,
@@ -62,7 +62,9 @@ and `fips204` 0.5.0 itself, about 4,300 lines.
    rotate the key? Pay attention to the 30-day `request_unbind` path, proxies, multisig and `utility` batches.
 5. Denial of service: verification cost before fees, weights (`pallets/pqc-keys/src/weights.rs`), length fees and
    block limits.
-6. Storage, deposits and migration safety.
+6. Storage, deposits and migration safety, including the rollback finding in spec section 11: a rollback strands
+   binding deposits under an undecodable hold reason.
+7. The emergency switch `set_binding_closed`, which the governance account can call directly.
 
 ### C. Operations (decision record, section 6.2)
 

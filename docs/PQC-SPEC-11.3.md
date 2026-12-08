@@ -250,16 +250,30 @@ The extension design covers everything by construction. The roadmap requires tha
 ## 10. Failure modes and fallback
 
 - **Verification bug found after accounts are hybrid.**
-  - Governance sets `BindingOpen = false`, which stops new bindings.
+  - The governance multisig calls `set_binding_closed(true)` directly. It takes effect in the next block, with no
+    timelock: the governance pallet cannot dispatch arbitrary Root calls, so the switch accepts the governance
+    account as well as Root. New bindings stop; existing hybrid accounts keep working.
   - If the bug makes verification *reject* valid signatures, a governance call can switch the verifier to the second
     implementation, `libcrux`, compiled into the runtime only for that purpose. That is a runtime upgrade.
   - If it makes verification *accept* forgeries, hybrid accounts still have Sr25519, which is not broken today.
+- **Rolling the runtime back to code without the pallet** (rehearsed, section 11). This is the last resort, because:
+  - every bound account silently returns to Sr25519 only;
+  - each binding deposit, 0.2075 MFC, stays reserved under a hold reason that the old runtime cannot decode, so it
+    cannot be released;
+  - the `PqcKeys` storage stays behind.
+  A rollback runtime must therefore carry a one-off migration that releases the deposits and clears the storage, and
+  the change must be announced before it executes.
 - **Lost PQC key:** `request_unbind`, then wait 30 days.
 - **Lost Sr25519 key:** as today, the account is lost. Hybrid does not add recovery.
 
 ## 11. Prototype results
 
-The code is on branch `pqc-keys-prototype`:
+The code is on two branches:
+- `pqc-on-122` (current): the prototype ported onto the runtime 122 line that Main Net is moving to, with the
+  governance switch below. The upgrade rehearsal runs here.
+- `pqc-keys-prototype`: the first version, on `main` (runtime 120 line). Kept for history.
+
+Contents:
 - `pallets/pqc-keys`: storage, `bind_pqc_key`, `rotate_pqc_key`, `unbind_pqc_key`, `set_binding_closed`, and the
   `CheckPqcSignature` extension. The delayed-unbind recovery calls are not implemented yet.
 - The extension is wired into the runtime directly after `AuthorizeCall`, with `transaction_version` 2.
@@ -406,6 +420,49 @@ msg = blake2_256(account ‖ 0x00 ‖ call ‖ era ‖ compact(nonce) ‖ compac
 
 The `0x00` is the extension version that the base implication carries for a v4 signed extrinsic. Wallets need exactly
 this formula.
+
+### Runtime upgrade and rollback on the runtime 122 line
+
+`scripts/pqc-devnet-upgrade.mjs` on branch `pqc-on-122`. There are two `--dev` nodes: A mines and votes, B only
+follows. The node binary and the genesis are runtime 122. All three runtimes are built with the devnet-only feature
+`devnet-fast-governance`, which shortens the SetCode delay from two days to 10 blocks. Upgrades go through the real
+path: a 2-of-3 governance multisig (Alice, Bob, Charlie) schedules `set_code`, and Dave, who has no special rights,
+executes it.
+
+`UPGRADE_OK`, 20 of 20 checks, 2026-12-08. The scenario without the governance switch also passed twice.
+
+| Step | Result |
+|---|---|
+| Governance schedules `set_code(123)`, 573 KB; `execute` before the delay | rejected, `DelayTooShort` |
+| Dave executes after the delay | applied; A and B both switch to 123; finality continues |
+| The PQC runtime on the unchanged runtime 122 node binary | works: no new host functions |
+| A transaction signed on 122 and submitted after the upgrade | rejected, 1002 |
+| A polkadot.js client that does not register `CheckPqcSignature` | cannot submit, 1002 |
+| A client that registers it | legacy transfers and 2-of-3 multisig calls work |
+| Eve binds a key and sends a hybrid transaction | included; her legacy transaction is rejected, 1010 |
+| Governance closes bindings with one multisig call | in effect at once; Ferdie's bind fails; reopening works |
+| Governance schedules `set_code(124)`, runtime 122's code; Dave executes | A and B switch to 124; finality continues |
+| Eve after the rollback | sends Sr25519-only transactions again: protection gone |
+| Eve's deposit after the rollback | 0.2075 MFC still reserved; `Balances.Holds` no longer decodes; transfers of free balance work |
+| `PqcKeys` storage after the rollback | left behind |
+
+Findings:
+1. **Clients must upgrade before the runtime.** Any client that does not know `CheckPqcSignature` fails with an
+   opaque 1002 (a decode trap), not a readable error. This includes wallets, the explorer, the reward relayer and
+   governance scripts. Section 9's order, tooling first, is mandatory. Transactions signed before the upgrade are
+   rejected too, as with any `transaction_version` bump.
+2. Registering the extension in polkadot.js is enough for legacy accounts:
+   ```js
+   types: { PqcSignatureEnc: { _enum: { MlDsa65: 'Bytes' } } },
+   signedExtensions: { CheckPqcSignature: { extrinsic: { pqcSignature: 'Option<PqcSignatureEnc>' }, payload: {} } }
+   ```
+   On a runtime without the extension it has no effect, so the same client works before and after the upgrade.
+3. **The emergency switch was unreachable.** `set_binding_closed` was Root-only, and the governance pallet can only
+   reach Root through `set_code`. It now also accepts the governance account (fixed on `pqc-on-122`).
+4. **A code rollback strands deposits and removes protection.** See section 10: a rollback runtime needs a cleanup
+   migration.
+5. The new pallet's on-chain storage version is 0 after the upgrade, the same as its in-code version. A release
+   should declare an explicit storage version.
 
 ### Compatibility findings
 
