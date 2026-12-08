@@ -1,0 +1,35 @@
+[package]
+name = "pqc-lab-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+pqc-lab = { path = ".." }
+
+[[bin]]
+name = "verify_diff"
+path = "fuzz_targets/verify_diff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sign_diff"
+path = "fuzz_targets/sign_diff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "seed_corpus"
+path = "fuzz_targets/seed_corpus.rs"
+test = false
+doc = false
+bench = false
