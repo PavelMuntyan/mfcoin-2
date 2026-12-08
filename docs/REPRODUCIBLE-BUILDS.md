@@ -62,9 +62,21 @@ SKIP_WASM_BUILD=1 cargo +1.88.0 build --locked --release -p solochain-template-n
 sha256sum target/release/solochain-template-node
 ```
 
-The `Reproduce node binary` workflow applies the same recipe in a clean container. The last CI run
-still differed in one ThinLTO module, so the Node 2 rebuild is the current evidence. A matching CI
-run would also prove that the result does not depend on that host.
+The `Reproduce node binary` workflow applies the same recipe in a clean container. CI does **not** yet
+reproduce `a5f92698`, so the Node 2 rebuild is the current evidence. A matching CI run would also prove
+that the result does not depend on that host. What is known, 2026-12-08:
+
+- CI is deterministic on its own: every run gives `0780fa23…` for `-p solochain-template-node`, with
+  `-j 4` and with `-j 16` (runs 48117186225 and 48174024405). Parallelism is not the cause.
+- Node 2 is not fully stable either: of three clean rebuilds there, the first gave `6ab470b3…`, the
+  next two gave `a5f92698`.
+- The binaries differ only in one ThinLTO module of `toml_edit`: 22 strings, all `.llvm.<hash>` suffixes
+  of promoted symbols and the order of a few constants. The `toml_edit` rlibs themselves are identical,
+  so the difference appears in the final link.
+- 126 of 937 rlibs differ between CI and Node 2, but not in ways that reach the binary:
+  `macro_magic_core` embeds `const_random!(u32)`, a new random value on every compilation, even on
+  Node 2; jemalloc's generated `private_namespace.h` changes its debug macro hashes.
+- Remaining difference between the hosts: Intel i9-13900K (Node 2) against AMD EPYC (CI runners).
 
 ## Verify Main Net genesis without starting a node
 
