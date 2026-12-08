@@ -5,6 +5,8 @@ name: Reproduce a Main Net node binary
 # deployed Main Net binary was built from an exported source tree (no .git, hence the
 # "0.1.0-unknown" version) at /opt/mfcoin-mainnet-1c602 with SKIP_WASM_BUILD=1, so the
 # rebuild uses the same layout: rustc embeds absolute source paths in the binary.
+# The original toolchain had the rust-src component installed, so std panic locations point at
+# /root/.rustup/toolchains/<toolchain>/lib/rustlib/src/rust/library instead of /rustc/<hash>.
 
 on:
   workflow_dispatch:
@@ -66,7 +68,7 @@ jobs:
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
             apt-get install -y -qq build-essential clang libclang-dev llvm-dev protobuf-compiler curl ca-certificates pkg-config >/dev/null
-            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST" >/dev/null
+            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST" --component rust-src >/dev/null
             . /root/.cargo/env
             mkdir -p "$(dirname "$BUILD_DIR")"; cp -a /src "$BUILD_DIR"; cd "$BUILD_DIR"
             { rustc -vV; gcc --version | head -1; clang --version | head -1; protoc --version; } | tee /out/toolchain.txt
