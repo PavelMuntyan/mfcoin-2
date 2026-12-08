@@ -31,5 +31,6 @@ frame_benchmarking::define_benchmarks!(
 	[pallet_freeland_records, FreelandRecords]
 	[pallet_mfc_rewards, MfcRewards]
 	[pallet_multisig, Multisig]
+	[pallet_pqc_keys, PqcKeys]
 	[pallet_timestamp, Timestamp]
 );

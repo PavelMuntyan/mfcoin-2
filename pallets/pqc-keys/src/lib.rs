@@ -1,0 +1,269 @@
+//! # PQC key binding (prototype for stage 11.3)
+//!
+//! Binds one ML-DSA-65 public key to an existing account. Once bound, every signed transaction
+//! from that account must also carry an ML-DSA-65 signature in the [`CheckPqcSignature`]
+//! transaction extension (hybrid state). See `docs/PQC-SPEC-11.3.md`.
+//!
+//! Prototype scope: `request_unbind`/`cancel_unbind`/`finish_unbind` (recovery for a lost PQC
+//! key) are specified but not implemented here.
+
+#![cfg_attr(not(feature = "std"), no_std)]
+
+extern crate alloc;
+
+pub use pallet::*;
+
+mod extension;
+pub mod weights;
+pub use extension::CheckPqcSignature;
+pub use weights::WeightInfo;
+
+#[cfg(test)]
+mod mock;
+#[cfg(test)]
+mod tests;
+
+#[cfg(feature = "runtime-benchmarks")]
+mod benchmarking;
+
+use codec::{Decode, DecodeWithMemTracking, Encode, MaxEncodedLen};
+use scale_info::TypeInfo;
+use sp_runtime::RuntimeDebug;
+
+/// ML-DSA-65 public key length (FIPS 204).
+pub const ML_DSA_65_PUBLIC_KEY: usize = 1952;
+/// ML-DSA-65 signature length (FIPS 204).
+pub const ML_DSA_65_SIGNATURE: usize = 3309;
+
+/// ML-DSA context for transaction signatures.
+pub const CONTEXT_TX: &[u8] = b"mfcoin/tx/v1";
+/// ML-DSA context for the proof of possession in `bind_pqc_key` and `rotate_pqc_key`.
+pub const CONTEXT_BIND: &[u8] = b"mfcoin/pqc-bind/v1";
+
+/// Bytes of a PQC key or signature.
+///
+/// Not a fixed-size array on purpose: polkadot.js refuses to initialise against metadata that
+/// contains an array longer than 2,048 elements ("Only support for [Type; <length>], where
+/// length <= 2048"), and an ML-DSA-65 signature is 3,309 bytes. A bounded vector costs a 2-byte
+/// length prefix; `verify` accepts only the exact FIPS 204 length, so the encoding of a valid
+/// key or signature stays unique.
+pub type PqcBytes<const N: u32> = sp_runtime::BoundedVec<u8, frame_support::traits::ConstU32<N>>;
+
+/// A PQC public key. New schemes are new variants; variants are never reused.
+#[derive(Clone, PartialEq, Eq, Encode, Decode, DecodeWithMemTracking, TypeInfo, MaxEncodedLen, RuntimeDebug)]
+pub enum PqcPublicKey {
+	MlDsa65(PqcBytes<{ ML_DSA_65_PUBLIC_KEY as u32 }>),
+}
+
+/// A PQC signature. Same versioning rule as [`PqcPublicKey`].
+#[derive(Clone, PartialEq, Eq, Encode, Decode, DecodeWithMemTracking, TypeInfo, MaxEncodedLen, RuntimeDebug)]
+pub enum PqcSignature {
+	MlDsa65(PqcBytes<{ ML_DSA_65_SIGNATURE as u32 }>),
+}
+
+impl PqcPublicKey {
+	/// An ML-DSA-65 key; `None` unless `bytes` has exactly the FIPS 204 length.
+	pub fn ml_dsa_65(bytes: &[u8]) -> Option<Self> {
+		(bytes.len() == ML_DSA_65_PUBLIC_KEY).then(|| Self::MlDsa65(bytes.to_vec().try_into().expect("length checked")))
+	}
+}
+
+impl PqcSignature {
+	/// An ML-DSA-65 signature; `None` unless `bytes` has exactly the FIPS 204 length.
+	pub fn ml_dsa_65(bytes: &[u8]) -> Option<Self> {
+		(bytes.len() == ML_DSA_65_SIGNATURE).then(|| Self::MlDsa65(bytes.to_vec().try_into().expect("length checked")))
+	}
+}
+
+/// Verify `sig` over `msg` with the external, pure ML-DSA interface and context `ctx`.
+/// Never panics. A scheme mismatch or a malformed key is a failed verification.
+pub fn verify(public: &PqcPublicKey, ctx: &[u8], msg: &[u8], sig: &PqcSignature) -> bool {
+	match (public, sig) {
+		(PqcPublicKey::MlDsa65(pk), PqcSignature::MlDsa65(sig)) => {
+			use fips204::{
+				ml_dsa_65,
+				traits::{SerDes, Verifier},
+			};
+			// Exact lengths only: a shorter or longer encoding is never a valid key or signature.
+			let Ok(pk) = <[u8; ML_DSA_65_PUBLIC_KEY]>::try_from(pk.as_slice()) else { return false };
+			let Ok(sig) = <[u8; ML_DSA_65_SIGNATURE]>::try_from(sig.as_slice()) else { return false };
+			let Ok(pk) = ml_dsa_65::PublicKey::try_from_bytes(pk) else { return false };
+			pk.verify(msg, &sig, ctx)
+		},
+	}
+}
+
+/// The message signed by a hybrid transaction's ML-DSA signature:
+/// `blake2_256(SCALE(account, inherited_implication))`.
+pub fn transaction_message(account: &impl Encode, implication: &impl Encode) -> [u8; 32] {
+	sp_io::hashing::blake2_256(&(account, implication).encode())
+}
+
+#[frame_support::pallet]
+pub mod pallet {
+	use super::*;
+	use alloc::boxed::Box;
+	use frame_support::{
+		pallet_prelude::*,
+		traits::{
+			fungible::{Inspect, MutateHold},
+			tokens::Precision,
+		},
+	};
+	use frame_system::pallet_prelude::*;
+	use sp_runtime::traits::{Saturating, Zero};
+
+	pub type BalanceOf<T> =
+		<<T as Config>::Currency as Inspect<<T as frame_system::Config>::AccountId>>::Balance;
+
+	#[derive(Clone, PartialEq, Eq, Encode, Decode, TypeInfo, MaxEncodedLen, RuntimeDebug)]
+	#[scale_info(skip_type_params(T))]
+	pub struct PqcKeyRecord<T: Config> {
+		pub public: PqcPublicKey,
+		pub bound_at: BlockNumberFor<T>,
+		pub deposit: BalanceOf<T>,
+	}
+
+	#[pallet::pallet]
+	pub struct Pallet<T>(_);
+
+	#[pallet::composite_enum]
+	pub enum HoldReason {
+		/// Deposit for a stored PQC public key.
+		PqcKey,
+	}
+
+	#[pallet::config]
+	pub trait Config: frame_system::Config + Send + Sync {
+		type RuntimeHoldReason: From<HoldReason>;
+		type Currency: MutateHold<Self::AccountId, Reason = Self::RuntimeHoldReason>;
+		/// Fixed part of the deposit.
+		#[pallet::constant]
+		type DepositBase: Get<BalanceOf<Self>>;
+		/// Deposit per byte of the stored record.
+		#[pallet::constant]
+		type DepositPerByte: Get<BalanceOf<Self>>;
+		type WeightInfo: WeightInfo;
+	}
+
+	/// Bound PQC keys. An entry means the account is in the hybrid state.
+	#[pallet::storage]
+	pub type PqcKeys<T: Config> = StorageMap<_, Blake2_128Concat, T::AccountId, PqcKeyRecord<T>>;
+
+	/// Governance switch: when `true`, no new keys can be bound. Existing bindings keep working.
+	#[pallet::storage]
+	pub type BindingClosed<T: Config> = StorageValue<_, bool, ValueQuery>;
+
+	#[pallet::event]
+	#[pallet::generate_deposit(pub(super) fn deposit_event)]
+	pub enum Event<T: Config> {
+		KeyBound { who: T::AccountId, deposit: BalanceOf<T> },
+		KeyRotated { who: T::AccountId },
+		KeyUnbound { who: T::AccountId },
+		BindingClosedSet { closed: bool },
+	}
+
+	#[pallet::error]
+	pub enum Error<T> {
+		/// The account already has a bound key. Use `rotate_pqc_key`.
+		AlreadyBound,
+		/// The account has no bound key.
+		NotBound,
+		/// The proof of possession does not verify.
+		BadProof,
+		/// Governance has closed new bindings.
+		BindingClosed,
+	}
+
+	#[pallet::call]
+	impl<T: Config> Pallet<T> {
+		/// Bind `public` to the signer. `proof` is an ML-DSA signature with the new key over
+		/// `SCALE(genesis_hash, account, public)` in context `mfcoin/pqc-bind/v1`.
+		#[pallet::call_index(0)]
+		#[pallet::weight(T::WeightInfo::bind_pqc_key())]
+		pub fn bind_pqc_key(
+			origin: OriginFor<T>,
+			public: Box<PqcPublicKey>,
+			proof: Box<PqcSignature>,
+		) -> DispatchResult {
+			let who = ensure_signed(origin)?;
+			ensure!(!BindingClosed::<T>::get(), Error::<T>::BindingClosed);
+			ensure!(!PqcKeys::<T>::contains_key(&who), Error::<T>::AlreadyBound);
+			ensure!(Self::check_proof(&who, &public, &proof), Error::<T>::BadProof);
+			let deposit = Self::deposit_for();
+			T::Currency::hold(&HoldReason::PqcKey.into(), &who, deposit)?;
+			let bound_at = frame_system::Pallet::<T>::block_number();
+			PqcKeys::<T>::insert(&who, PqcKeyRecord { public: *public, bound_at, deposit });
+			Self::deposit_event(Event::KeyBound { who, deposit });
+			Ok(())
+		}
+
+		/// Replace the bound key. The transaction itself is hybrid, so it is signed by the old
+		/// key; `proof` shows possession of the new one.
+		#[pallet::call_index(1)]
+		#[pallet::weight(T::WeightInfo::rotate_pqc_key())]
+		pub fn rotate_pqc_key(
+			origin: OriginFor<T>,
+			public: Box<PqcPublicKey>,
+			proof: Box<PqcSignature>,
+		) -> DispatchResult {
+			let who = ensure_signed(origin)?;
+			let mut record = PqcKeys::<T>::get(&who).ok_or(Error::<T>::NotBound)?;
+			ensure!(Self::check_proof(&who, &public, &proof), Error::<T>::BadProof);
+			let deposit = Self::deposit_for();
+			let reason = HoldReason::PqcKey.into();
+			if deposit > record.deposit {
+				T::Currency::hold(&reason, &who, deposit.saturating_sub(record.deposit))?;
+			} else if deposit < record.deposit {
+				T::Currency::release(&reason, &who, record.deposit.saturating_sub(deposit), Precision::BestEffort)?;
+			}
+			record.public = *public;
+			record.deposit = deposit;
+			record.bound_at = frame_system::Pallet::<T>::block_number();
+			PqcKeys::<T>::insert(&who, record);
+			Self::deposit_event(Event::KeyRotated { who });
+			Ok(())
+		}
+
+		/// Remove the bound key and release the deposit. Hybrid, so signed by the current key.
+		#[pallet::call_index(2)]
+		#[pallet::weight(T::WeightInfo::unbind_pqc_key())]
+		pub fn unbind_pqc_key(origin: OriginFor<T>) -> DispatchResult {
+			let who = ensure_signed(origin)?;
+			let record = PqcKeys::<T>::take(&who).ok_or(Error::<T>::NotBound)?;
+			if !record.deposit.is_zero() {
+				T::Currency::release(&HoldReason::PqcKey.into(), &who, record.deposit, Precision::BestEffort)?;
+			}
+			Self::deposit_event(Event::KeyUnbound { who });
+			Ok(())
+		}
+
+		/// Open or close new bindings. Root only (governance on Main Net).
+		#[pallet::call_index(3)]
+		#[pallet::weight(T::WeightInfo::set_binding_closed())]
+		pub fn set_binding_closed(origin: OriginFor<T>, closed: bool) -> DispatchResult {
+			ensure_root(origin)?;
+			BindingClosed::<T>::put(closed);
+			Self::deposit_event(Event::BindingClosedSet { closed });
+			Ok(())
+		}
+	}
+
+	impl<T: Config> Pallet<T> {
+		/// The proof-of-possession message: `SCALE(genesis_hash, account, public)`.
+		pub fn bind_message(who: &T::AccountId, public: &PqcPublicKey) -> alloc::vec::Vec<u8> {
+			let genesis = frame_system::Pallet::<T>::block_hash(BlockNumberFor::<T>::zero());
+			(genesis, who, public).encode()
+		}
+
+		fn check_proof(who: &T::AccountId, public: &PqcPublicKey, proof: &PqcSignature) -> bool {
+			verify(public, CONTEXT_BIND, &Self::bind_message(who, public), proof)
+		}
+
+		/// Deposit for one record, sized by its maximum encoded length.
+		pub fn deposit_for() -> BalanceOf<T> {
+			let bytes: BalanceOf<T> = (PqcKeyRecord::<T>::max_encoded_len() as u32).into();
+			T::DepositBase::get().saturating_add(T::DepositPerByte::get().saturating_mul(bytes))
+		}
+	}
+}

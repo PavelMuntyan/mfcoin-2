@@ -68,10 +68,11 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
 	//   `spec_version`, and `authoring_version` are the same between Wasm and native.
 	// This value is set to 100 to notify Polkadot-JS App (https://polkadot.js.org/apps) to use
 	//   the compatible custom types.
-	spec_version: 122,
+	spec_version: 123,
 	impl_version: 1,
 	apis: apis::RUNTIME_API_VERSIONS,
-	transaction_version: 1,
+	// 2: the extrinsic format gained CheckPqcSignature (stage 11.3 prototype).
+	transaction_version: 2,
 	system_version: 1,
 };
 
@@ -150,6 +151,9 @@ pub type BlockId = generic::BlockId<Block>;
 /// The `TransactionExtension` to the basic transaction logic.
 pub type TxExtension = (
 	frame_system::AuthorizeCall<Runtime>,
+	// Stage 11.3 prototype: must come right after AuthorizeCall so that its ML-DSA signature
+	// covers the call and every later extension (versions, genesis, era, nonce, tip, metadata).
+	pallet_pqc_keys::CheckPqcSignature<Runtime>,
 	frame_system::CheckNonZeroSender<Runtime>,
 	frame_system::CheckSpecVersion<Runtime>,
 	frame_system::CheckTxVersion<Runtime>,
@@ -225,4 +229,7 @@ mod runtime {
 
 	#[runtime::pallet_index(12)]
 	pub type Assets = pallet_assets;
+
+	#[runtime::pallet_index(14)]
+	pub type PqcKeys = pallet_pqc_keys;
 }
