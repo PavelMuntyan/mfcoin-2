@@ -17,8 +17,8 @@ permissions:
   contents: read
 
 env:
-  BASE_COMMIT: 2606af8d6ec2f927c3ad60a3e9ca0cf65d615485
-  BASE_BLAKE2: 0xb7f166eb61484bc13749ce4ee03046eb9be2185b9c8c8eafd45367dd319378bf
+  BASE_COMMIT: "2606af8d6ec2f927c3ad60a3e9ca0cf65d615485"
+  BASE_BLAKE2: "0xb7f166eb61484bc13749ce4ee03046eb9be2185b9c8c8eafd45367dd319378bf"
   WASM: target/release/wbuild/solochain-template-runtime/solochain_template_runtime.compact.compressed.wasm
 
 jobs:
@@ -48,12 +48,12 @@ jobs:
       - name: Build the runtime
         timeout-minutes: 120
         run: |
-          export LIBCLANG_PATH="$(dirname "$(find /usr/lib/llvm* -name 'libclang.so*' -print -quit)")"
+          LIBCLANG_PATH="$(dirname "$(find /usr/lib/llvm* -name 'libclang.so*' -print -quit)")"; export LIBCLANG_PATH
           cargo +1.88.0 build --locked --release
       - name: Test the rewards pallet and runtime
         if: matrix.build == 'candidate'
         run: |
-          export LIBCLANG_PATH="$(dirname "$(find /usr/lib/llvm* -name 'libclang.so*' -print -quit)")"
+          LIBCLANG_PATH="$(dirname "$(find /usr/lib/llvm* -name 'libclang.so*' -print -quit)")"; export LIBCLANG_PATH
           SKIP_WASM_BUILD=1 cargo +1.88.0 test --locked --release -p pallet-mfc-rewards --features runtime-benchmarks
           SKIP_WASM_BUILD=1 cargo +1.88.0 test --locked --release -p solochain-template-runtime
           cargo +1.88.0 build --locked --release -p solochain-template-node --example reward_relayer
