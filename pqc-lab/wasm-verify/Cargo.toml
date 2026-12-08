@@ -1,0 +1,27 @@
+[package]
+name = "pqc-wasm-verify"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Verify-only ML-DSA-65 as a no_std wasm32-unknown-unknown module, to size what a runtime would carry"
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ml-dsa = { version = "=0.1.2", default-features = false, optional = true }
+fips204 = { version = "=0.5.0", default-features = false, features = ["ml-dsa-65"], optional = true }
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65"], optional = true }
+
+[features]
+rustcrypto = ["dep:ml-dsa"]
+fips204 = ["dep:fips204"]
+libcrux = ["dep:libcrux-ml-dsa"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
