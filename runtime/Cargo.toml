@@ -58,6 +58,8 @@ substrate-wasm-builder = { optional = true, workspace = true, default-features =
 
 [features]
 default = ["std"]
+# Devnet rehearsals only: shortens the SetCode delay to 10 blocks.
+devnet-fast-governance = []
 std = [
 	"codec/std",
 	"frame-benchmarking?/std",
