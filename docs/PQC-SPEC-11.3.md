@@ -4,7 +4,8 @@
 - Builds on:
   - [PQC-ROADMAP.md](PQC-ROADMAP.md): account model, binding, hybrid first;
   - [PQC-DECISION-11.2.md](PQC-DECISION-11.2.md): ML-DSA-65 verified by `fips204` 0.5.0.
-- Prototype: `pallets/pqc-keys` on a local development network. Results are in section 11.
+- Prototype: branch `pqc-keys-prototype`, `pallets/pqc-keys` on a local development network. Results are in
+  section 11.
 
 ## 1. Goals and non-goals
 
@@ -44,7 +45,6 @@ pub type PqcKeys<T> = StorageMap<_, Blake2_128Concat, T::AccountId, PqcKeyRecord
 pub type PendingUnbind<T> = StorageMap<_, Blake2_128Concat, T::AccountId, BlockNumberFor<T>>;
 
 pub struct PqcKeyRecord<T> {
-    pub scheme: PqcScheme,            // u8 enum, see section 5
     pub public: PqcPublicKey,         // enum, MlDsa65([u8; 1952])
     pub bound_at: BlockNumberFor<T>,
     pub deposit: BalanceOf<T>,
@@ -104,14 +104,17 @@ a different genesis.
 ## 5. Encoding and versioning
 
 ```rust
-#[repr(u8)] enum PqcScheme { MlDsa65 = 1 }                  // 0 is never used; 2.. reserved
-enum PqcPublicKey { MlDsa65([u8; 1952]) }                    // SCALE index 0
-enum PqcSignature { MlDsa65([u8; 3309]) }                    // SCALE index 0
+enum PqcPublicKey { MlDsa65(BoundedVec<u8, ConstU32<1952>>) }   // SCALE index 0
+enum PqcSignature { MlDsa65(BoundedVec<u8, ConstU32<3309>>) }   // SCALE index 0
 ```
 
-- Fixed-size arrays: there is no length prefix to malleate, and decoding a wrong length fails in SCALE before any
-  cryptography runs.
-- A new scheme adds an enum variant and a `PqcScheme` value. Old variants are never reused.
+- **Not fixed-size arrays.** The first prototype used `[u8; 3309]`. polkadot.js then refused to initialise against the
+  runtime metadata at all: "Only support for [Type; <length>], where length <= 2048". That would break every wallet,
+  explorer and script, including those that never touch PQC.
+- A bounded vector costs a 2-byte compact length prefix. Verification accepts only the exact FIPS 204 length, so a
+  valid key or signature still has exactly one encoding.
+- The scheme is the enum variant. A separate `PqcScheme` field is not needed.
+- A new scheme adds an enum variant. Old variants are never reused.
 - Every message signed with ML-DSA uses the external, pure ML-DSA interface with a context string of the form
   `mfcoin/<purpose>/v<n>`. Different purposes can therefore never verify each other's signatures.
 
@@ -192,8 +195,8 @@ account's valid Sr25519 signature, because the Sr25519 check comes first and cov
 | | Bytes added | Length fee | CPU, prototype benchmark |
 |---|---|---|---|
 | Legacy transaction | 1, the `None` tag | 0.00001 MFC | 1 read |
-| Hybrid transaction | 3,311 | 0.0331 MFC | 1 read + verification |
-| `bind_pqc_key` | about 5,265: key + proof | 0.0527 MFC + 0.21 MFC held deposit | 1 verification + 1 write |
+| Hybrid transaction | 3,313 | 0.0331 MFC | 1 read + verification |
+| `bind_pqc_key` | whole extrinsic 5,375 in the prototype: key + proof | 0.054 MFC + 0.2075 MFC held deposit | 1 verification + 2 writes |
 
 At these rates, the length fee dominates. A hybrid transfer costs about 0.035 MFC instead of about 0.0015 MFC.
 Discounting PQC bytes is possible but **not proposed**: the 3.3 KB are real bandwidth and archive cost. The fee review before the public Testnet stage, 11.5, decides.
@@ -250,11 +253,81 @@ The extension design covers everything by construction. The roadmap requires tha
 
 ## 11. Prototype results
 
-The prototype is in `pallets/pqc-keys`, on a local `--dev` network. It implements:
-- the storage and calls in section 4, without the unbind delay calls;
-- the extension in section 6.
+The code is on branch `pqc-keys-prototype`:
+- `pallets/pqc-keys`: storage, `bind_pqc_key`, `rotate_pqc_key`, `unbind_pqc_key`, `set_binding_closed`, and the
+  `CheckPqcSignature` extension. The delayed-unbind recovery calls are not implemented yet.
+- The extension is wired into the runtime directly after `AuthorizeCall`, with `transaction_version` 2.
+- `scripts/pqc-devnet-e2e.mjs`: an end-to-end test on a local `--dev` node.
 
-The numbers will be filled in after the benchmarks.
+### Unit tests and benchmarks
+
+16 tests pass, including the 6 benchmark tests. They cover:
+- deposit and hold;
+- a proof made for another account or with another key;
+- double binding;
+- closed binding;
+- rotation and unbinding;
+- legacy transactions on a hybrid account;
+- a signature over another call, for another account, by another key or with another context;
+- single-bit flips at 273 positions;
+- a truncated signature.
+
+### Weights
+
+These are compiled Wasm measurements from the benchmark CLI: 50 steps, 20 repeats, on an Apple M2 Pro laptop. **This is
+not the reference validator machine.**
+
+| Operation | Time | Storage |
+|---|---|---|
+| `check_hybrid`: extension on a hybrid transaction | 204 µs | 1 read |
+| `check_legacy`: extension on every other transaction | 3 µs | 1 read |
+| `bind_pqc_key` | 265 µs | 4 reads, 2 writes |
+| `rotate_pqc_key` | 221 µs | 2 reads, 1 write |
+| `unbind_pqc_key` | 41 µs | 2 reads, 2 writes |
+| For comparison: Sr25519 verification, native host function | 34.6 µs | — |
+
+- ML-DSA-65 verification inside the runtime costs about 6 Sr25519 verifications.
+  - A host function would make it native. That is a node change, so it goes through the release discipline of 11.1.
+    For now, Wasm keeps the verifier inside the runtime artifact that governance enacts.
+- At 204 µs, 1 second of block execution fits about 4,900 hybrid checks. The 3.75 MiB normal-class length limit allows
+  about 1,100 hybrid transactions. **Length is the binding limit, not CPU.**
+- Proof size: the `PqcKeys` read is estimated at 5,486 bytes, because a record can be 2,021 bytes. On a solochain
+  this does not limit anything. It would matter as a parachain.
+
+### End-to-end on a local dev node
+
+`E2E_OK`, 2026-12-08:
+
+| Step | Result |
+|---|---|
+| Legacy transaction from a legacy account | included, 115 bytes |
+| `bind_pqc_key` | included, 5,375 bytes. `KeyBound`, deposit 0.2075 MFC held |
+| Legacy transaction from the now hybrid account | rejected by the pool: 1010, bad signature |
+| Hybrid transaction with a valid ML-DSA signature | included, 3,427 bytes |
+| Hybrid transaction, one bit of the ML-DSA signature flipped | rejected, 1010 |
+| Hybrid transaction, ML-DSA signature for another nonce | rejected, 1010 |
+| Legacy account sending a PQC signature | rejected, 1010 |
+| Fee for a transfer, from `TransactionPaymentApi` | legacy: 147 bytes, 0.00148 MFC. Hybrid: 3,459 bytes, 0.0346 MFC, 23× |
+
+The script builds extrinsics by hand. It therefore confirms the signed bytes independently of the runtime code:
+
+```
+msg = blake2_256(account ‖ 0x00 ‖ call ‖ era ‖ compact(nonce) ‖ compact(tip) ‖ metadata_mode
+                 ‖ spec_version ‖ tx_version ‖ genesis ‖ era_block_hash ‖ metadata_hash_option)
+```
+
+The `0x00` is the extension version that the base implication carries for a v4 signed extrinsic. Wallets need exactly
+this formula.
+
+### Compatibility findings
+
+1. polkadot.js 16.4 rejects metadata containing arrays longer than 2,048. This is fixed by using bounded vectors.
+2. polkadot.js does not know `CheckPqcSignature`. It treats the extension as having no effect, then **re-encodes the
+   extrinsic without it**, even for raw submission through `api.rpc.author.submitExtrinsic`. The runtime then cannot
+   decode the result.
+   - The e2e script avoids this with raw JSON-RPC.
+   - Real clients must register the extension. This confirms the rollout rule in section 9: tooling first, then the
+     runtime.
 
 ## 12. Open questions for review
 
