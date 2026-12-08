@@ -28,6 +28,7 @@ frame-try-runtime = { optional = true, workspace = true }
 pallet-balances.workspace = true
 pallet-assets.workspace = true
 pallet-mfc-assets-meta.workspace = true
+pallet-pqc-keys.workspace = true
 pallet-freeland-records.workspace = true
 pallet-mfc-rewards.workspace = true
 pallet-grandpa.workspace = true
@@ -72,6 +73,7 @@ std = [
 	"pallet-balances/std",
 	"pallet-assets/std",
 	"pallet-mfc-assets-meta/std",
+	"pallet-pqc-keys/std",
 	"pallet-freeland-records/std",
 	"pallet-mfc-rewards/std",
 	"pallet-grandpa/std",
@@ -106,6 +108,7 @@ runtime-benchmarks = [
 	"frame-system/runtime-benchmarks",
 	"pallet-balances/runtime-benchmarks",
 	"pallet-mfc-assets-meta/runtime-benchmarks",
+	"pallet-pqc-keys/runtime-benchmarks",
 	"pallet-freeland-records/runtime-benchmarks",
 	"pallet-grandpa/runtime-benchmarks",
 	"pallet-mfc-rewards/runtime-benchmarks",
@@ -121,6 +124,7 @@ try-runtime = [
 	"frame-try-runtime/try-runtime",
 	"pallet-balances/try-runtime",
 	"pallet-mfc-assets-meta/try-runtime",
+	"pallet-pqc-keys/try-runtime",
 	"pallet-freeland-records/try-runtime",
 	"pallet-grandpa/try-runtime",
 	"pallet-multisig/try-runtime",

@@ -111,6 +111,7 @@ pub fn create_benchmark_extrinsic(
 		.unwrap_or(2) as u64;
 	let tx_ext: runtime::TxExtension = (
 		frame_system::AuthorizeCall::<runtime::Runtime>::new(),
+		pallet_pqc_keys::CheckPqcSignature::<runtime::Runtime>::legacy(),
 		frame_system::CheckNonZeroSender::<runtime::Runtime>::new(),
 		frame_system::CheckSpecVersion::<runtime::Runtime>::new(),
 		frame_system::CheckTxVersion::<runtime::Runtime>::new(),
@@ -130,6 +131,7 @@ pub fn create_benchmark_extrinsic(
 		call.clone(),
 		tx_ext.clone(),
 		(
+			(),
 			(),
 			(),
 			runtime::VERSION.spec_version,
