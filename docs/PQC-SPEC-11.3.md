@@ -163,8 +163,14 @@ In `validate`, which runs in the transaction pool and again in the block:
 1. Unsigned transactions and inherents: the extension does nothing.
 2. Signed origin `who`:
    - No `PqcKeys[who]` and `None`: valid, legacy.
-   - No `PqcKeys[who]` and `Some(_)`: **invalid** (`BadProof`). This stops paying for verification nobody needs, and
-     stops clients from believing they are protected.
+   - No `PqcKeys[who]` and `None`, call `bind_pqc_key`: valid, and the transaction *provides* the pool tag
+     `("pqc-bound", who)`.
+   - No `PqcKeys[who]` and `Some(_)`:
+     - in the pool: valid without verification, and the transaction *requires* the tag `("pqc-bound", who)`. It waits
+       in the future queue until the binding is in a block, and is then revalidated with the key. This keeps it alive
+       when a wallet sends it right after its bind, and when a reorg retracts the binding (section 11);
+     - in a block (`TransactionSource::InBlock`): **invalid** (`BadProof`). Pool tags have no effect inside a block,
+       so the check is explicit. No block can contain an unverified hybrid transaction.
    - `PqcKeys[who]` and `None`: **invalid** (`BadProof`), except for the calls `request_unbind` and `finish_unbind`.
    - `PqcKeys[who]` and `Some(sig)`: the scheme of `sig` must match the record. The signature must verify. Otherwise
      the transaction is **invalid** (`BadProof`).
@@ -274,29 +280,110 @@ The code is on branch `pqc-keys-prototype`:
 
 ### Weights
 
-These are compiled Wasm measurements from the benchmark CLI: 50 steps, 20 repeats, on an Apple M2 Pro laptop. **This is
-not the reference validator machine.**
+These are compiled Wasm measurements from the benchmark CLI: 50 steps, 20 repeats. The runtime uses the slower of the
+two machines. **Neither is the reference validator machine.**
 
-| Operation | Time | Storage |
-|---|---|---|
-| `check_hybrid`: extension on a hybrid transaction | 204 µs | 1 read |
-| `check_legacy`: extension on every other transaction | 3 µs | 1 read |
-| `bind_pqc_key` | 265 µs | 4 reads, 2 writes |
-| `rotate_pqc_key` | 221 µs | 2 reads, 1 write |
-| `unbind_pqc_key` | 41 µs | 2 reads, 2 writes |
-| For comparison: Sr25519 verification, native host function | 34.6 µs | — |
+| Operation | Apple M2 Pro | AMD EPYC 9V74, 4 vCPU (GitHub runner) | Storage |
+|---|---|---|---|
+| `check_hybrid`: extension on a hybrid transaction | 204 µs | 352 µs | 1 read |
+| `check_legacy`: extension on every other transaction | 3 µs | 4 µs | 1 read |
+| `bind_pqc_key` | 265 µs | 438 µs | 4 reads, 2 writes |
+| `rotate_pqc_key` | 221 µs | 381 µs | 2 reads, 1 write |
+| `unbind_pqc_key` | 41 µs | 56 µs | 2 reads, 2 writes |
+| For comparison: Sr25519 verification, native host function | 34.6 µs | 38.0 µs | — |
 
-- ML-DSA-65 verification inside the runtime costs about 6 Sr25519 verifications.
+The x86 numbers come from workflow `pqc-weights.yml`, run 48138619546. It also ran the pallet tests and clippy.
+
+- ML-DSA-65 verification inside the runtime costs 6 to 9 Sr25519 verifications.
   - A host function would make it native. That is a node change, so it goes through the release discipline of 11.1.
     For now, Wasm keeps the verifier inside the runtime artifact that governance enacts.
-- At 204 µs, 1 second of block execution fits about 4,900 hybrid checks. The 3.75 MiB normal-class length limit allows
-  about 1,100 hybrid transactions. **Length is the binding limit, not CPU.**
 - Proof size: the `PqcKeys` read is estimated at 5,486 bytes, because a record can be 2,021 bytes. On a solochain
   this does not limit anything. It would matter as a parachain.
 
+### Block fill, bandwidth and archive growth
+
+`scripts/pqc-devnet-fill.mjs` ran on a local dev node with archive pruning. Each of the three phases submits 3,000
+transactions from one sender:
+- small legacy remarks;
+- hybrid remarks;
+- a control: legacy remarks padded to the hybrid size.
+
+| | Legacy, 142 B | Hybrid, 3,454 B | Legacy padded to 3,451 B |
+|---|---|---|---|
+| Transactions per full block | 2,397, weight limit | 1,138, length limit 3.75 MiB | 1,139, length limit |
+| Time to build a full block (M2 Pro) | 420 ms | 500 ms | 250 ms |
+| Database growth per transaction, archive node | about 0.6 KB | about 6.6 KB | about 4.9 KB |
+
+- **Length, not CPU, limits hybrid throughput.** A block fits the same number of hybrid transactions as legacy
+  transactions of the same size.
+- Verification doubles the time to build a full block of large transactions, to about 0.5 s.
+- Archive growth: about 6.6 KB per hybrid transaction, about 11× a small legacy one. That is about 7.5 MB per full
+  block of hybrid transactions. Database growth is measured on RocksDB and includes compaction noise.
+- **Transaction pool finding, not PQC-specific.** In 4 of 7 phases with 3,000 large transactions from a single sender, the
+  node's fork-aware pool silently dropped part of the burst. Every submission had returned success.
+  - It happened to hybrid transactions in 3 of 5 runs and to the padded legacy control in 1 of 2.
+  - The stuck remainder was 607 transactions. That matches the pool's 2 MiB future-queue limit (`--pool-kbytes`/10)
+    at 3.4 KB per transaction. So a burst whose later nonces are validated before earlier ones overflows the future
+    queue.
+  - Small legacy transactions never hit this.
+  - Consequence:
+    - wallets, the relayer and exchanges must not assume a submitted large transaction is kept;
+    - they should watch the transaction (`author_submitAndWatch`), or check the nonce and resubmit;
+    - nodes that accept bulk hybrid traffic should raise `--pool-kbytes`.
+
+### Finality stall, reorg and expiry on four nodes
+
+`scripts/pqc-devnet-reorg.mjs` runs on `--chain local`, with PoW mining and four GRANDPA voters. A and B mine; C and D
+only vote. Finality needs three voters.
+
+| Check | Result |
+|---|---|
+| Alice binds a key; the block is finalized | pass |
+| C and D stop: finality stalls at 2 of 4 voters, and a hybrid tx is still included | pass: included in #18, finalized stays #15 while best reaches #28 |
+| C and D return: the block with the hybrid tx becomes final | pass |
+| Partition by stopping nodes. Eve binds and sends a hybrid tx on fork A; B alone mines a longer fork | pass: fork A tip #31, fork B tip #47 |
+| A restarts and reorgs onto fork B | pass |
+| The pool re-includes the retracted `bind_pqc_key` on the new chain | pass: #48 (with the fix: #49) |
+| The pool re-includes the retracted hybrid tx after it | before the fix: **nondeterministic**, dropped in one of two runs. With the fix: pass, #49, same block as the bind, after it |
+| Mortal hybrid tx inside its era | accepted |
+| Mortal hybrid tx after its era | rejected with 1010 "bad signature". This is the usual Substrate result for an expired era: the birth hash is no longer known, so the signed payload differs. |
+| ML-DSA signature over another birth block hash | rejected, 1010 |
+
+**Finding: a reorg can drop hybrid transactions that depend on a retracted binding.**
+
+After the reorg, the pool revalidates the retracted hybrid tx against the new best block. If the re-included
+`bind_pqc_key` is not yet in a block, the account is legacy there. Rule 2 in section 6, "no key and `Some(sig)`",
+then returns **Invalid**, and the pool drops the transaction permanently.
+
+The same happens if a wallet submits `bind_pqc_key` and its first hybrid transaction back to back, before the binding
+is included.
+
+Options, for the review:
+1. **Wallet rule only.** Start signing hybrid transactions only after the binding is *final*. After a reorg, watch and
+   resubmit. No runtime change, but every client must get it right.
+2. **Pool dependency.**
+   - `bind_pqc_key` provides the tag `("pqc-bound", who)`.
+   - For "no key and `Some(sig)`", the extension returns a valid result that *requires* that tag instead of Invalid,
+     and skips verification.
+   - The pool then holds the hybrid tx in its future queue until a block contains the binding, then revalidates it
+     with the key.
+   - It costs one unverified, Sr25519-signed transaction per account in the future queue. That is the same exposure
+     as any future-nonce transaction.
+3. Treat "no key and `Some(sig)`" as **Future** without a tag. It is simpler, but the pool has no signal for when to
+   retry.
+
+Option 2 is recommended and is now implemented in the prototype (section 6):
+- `bind_pqc_key` provides `("pqc-bound", who)`;
+- a hybrid tx from an account without a key requires it in the pool;
+- the same transaction is `BadProof` with `TransactionSource::InBlock`. A block author cannot include it unverified.
+
+With the fix the four-node test is `REORG_OK`, 13 of 13 checks, 2026-12-08: the retracted bind and hybrid tx both
+come back in #49, in nonce order. The test is the regression test for the fix. Unit tests cover the tags and the
+InBlock check.
+
 ### End-to-end on a local dev node
 
-`E2E_OK`, 2026-12-08:
+`E2E_OK`, 2026-12-08, 9 of 9 checks, with the pool dependency from section 6:
 
 | Step | Result |
 |---|---|
@@ -306,7 +393,8 @@ not the reference validator machine.**
 | Hybrid transaction with a valid ML-DSA signature | included, 3,427 bytes |
 | Hybrid transaction, one bit of the ML-DSA signature flipped | rejected, 1010 |
 | Hybrid transaction, ML-DSA signature for another nonce | rejected, 1010 |
-| Legacy account sending a PQC signature | rejected, 1010 |
+| Legacy account sending a PQC signature | accepted into the future queue, never included (it requires the binding tag) |
+| Charlie's hybrid tx submitted *before* his `bind_pqc_key` | included after the binding, in a later block |
 | Fee for a transfer, from `TransactionPaymentApi` | legacy: 147 bytes, 0.00148 MFC. Hybrid: 3,459 bytes, 0.0346 MFC, 23× |
 
 The script builds extrinsics by hand. It therefore confirms the signed bytes independently of the runtime code:
@@ -335,4 +423,6 @@ this formula.
 2. Should the binding transaction also commit to the current Sr25519 public key, in case account IDs and keys
    diverge in a later PQC-only stage?
 3. Fee: no discount on PQC bytes, as proposed, or a reduced rate for the first year?
-4. Should `Some(sig)` on a legacy account be invalid, as proposed, or ignored?
+4. How should `Some(sig)` on a legacy account be handled? Invalid, as first proposed, drops hybrid transactions across
+   a reorg (section 11). The prototype now implements option 2, a pool dependency on the binding with an explicit
+   InBlock check. Reviewers should confirm that the future-queue exposure is acceptable.
