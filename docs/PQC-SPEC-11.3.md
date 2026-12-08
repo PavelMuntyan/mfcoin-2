@@ -437,8 +437,9 @@ follows. The node binary and the genesis are runtime 122. All three runtimes are
 path: a 2-of-3 governance multisig (Alice, Bob, Charlie) schedules `set_code`, and Dave, who has no special rights,
 executes it.
 
-`UPGRADE_OK`, 24 of 24 checks with the cleanup migration, 2026-12-08. Earlier runs: 20 of 20 without the migration,
-and the scenario without the governance switch passed twice.
+`UPGRADE_OK`, 28 of 28 checks, 2026-12-08: the cleanup migration, plus the reward relayer running through the
+whole scenario. Earlier runs: 24 of 24 without the relayer, 20 of 20 without the migration, and the scenario without
+the governance switch passed twice.
 
 | Step | Result |
 |---|---|
@@ -455,6 +456,8 @@ and the scenario without the governance switch passed twice.
 | Eve's deposit after the rollback, without the migration | 0.2075 MFC still reserved; `Balances.Holds` no longer decodes |
 | `PqcKeys` storage after the rollback, without the migration | left behind |
 | With `ClearPqcKeys` in runtime 124 | deposit returned to free balance, reserved 0, no holds, consumers 0, `PqcKeys` prefix empty |
+| The reward relayer from branch `pqc-on-122` on 122, 123 and 124 | finalizes releases on every runtime without a restart; it retried once at each upgrade |
+| The deployed relayer source, started on 123 | cannot build any transaction: subxt `UnknownTransactionExtension(CheckPqcSignature)` |
 
 Findings:
 1. **Clients must upgrade before the runtime.** Any client that does not know `CheckPqcSignature` fails with an
@@ -467,11 +470,22 @@ Findings:
    signedExtensions: { CheckPqcSignature: { extrinsic: { pqcSignature: 'Option<PqcSignatureEnc>' }, payload: {} } }
    ```
    On a runtime without the extension it has no effect, so the same client works before and after the upgrade.
-3. **The emergency switch was unreachable.** `set_binding_closed` was Root-only, and the governance pallet can only
+   - Done in mf-life: `MFC_API_OPTIONS` in `@mfcoin/mfc20/chain-options`, used by the SDK, the explorer and every
+     script; a test fails if a new client skips it. On Main Net (spec 117) live blocks decode identically and fee
+     estimates match, with and without it.
+   - Done in the wallet: branch `pqc-extension-registration` of mfcoin-wallet, not released.
+3. **The reward relayer (subxt 0.43) needed two changes.**
+   - subxt refuses to build any transaction when the metadata has an extension it does not know and that carries
+     data. The relayer now uses `MfcConfig`: Polkadot's configuration plus `CheckPqcSignature`, always `None`.
+   - It did not follow runtime upgrades. It kept the metadata and spec version it connected with, so after *any*
+     upgrade, including 117 to 122, every release failed until a restart. It now runs subxt's runtime updater and
+     retries a release that failed because the runtime changed under it. This part does not depend on PQC. It is on
+     branch `relayer-follow-upgrades` (runtime 122 line), with its own rehearsal, `RELAYER_UPGRADE_OK`.
+4. **The emergency switch was unreachable.** `set_binding_closed` was Root-only, and the governance pallet can only
    reach Root through `set_code`. It now also accepts the governance account (fixed on `pqc-on-122`).
-4. **A code rollback strands deposits and removes protection.** The cleanup migration in section 10 fixes the
+5. **A code rollback strands deposits and removes protection.** The cleanup migration in section 10 fixes the
    deposits and storage; the loss of protection has to be announced.
-5. The new pallet's on-chain storage version is 0 after the upgrade, the same as its in-code version. A release
+6. The new pallet's on-chain storage version is 0 after the upgrade, the same as its in-code version. A release
    should declare an explicit storage version.
 
 ### Compatibility findings
