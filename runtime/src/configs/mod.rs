@@ -297,5 +297,6 @@ impl pallet_pqc_keys::Config for Runtime {
 	// Same rates as asset metadata: 0.01 MFC + 100 µMFC per stored byte, about 0.21 MFC in total.
 	type DepositBase = ConstU128<{ 10 * EXISTENTIAL_DEPOSIT }>;
 	type DepositPerByte = ConstU128<{ 100 * MICRO_UNIT }>;
+	type GovernanceAccount = pallet_mfc_governance::RuntimeGovernanceAccount<Runtime>;
 	type WeightInfo = pallet_pqc_keys::weights::SubstrateWeight<Runtime>;
 }

@@ -59,9 +59,15 @@ impl pallet_pqc_keys::Config for Test {
 	type Currency = Balances;
 	type DepositBase = ConstU64<10>;
 	type DepositPerByte = ConstU64<1>;
+	type GovernanceAccount = Governance;
 	type WeightInfo = ();
 }
 
+frame_support::parameter_types! {
+	pub Governance: Option<u64> = Some(GOVERNANCE);
+}
+
+pub const GOVERNANCE: u64 = 9;
 pub const ALICE: u64 = 1;
 pub const BOB: u64 = 2;
 pub const POOR: u64 = 3;

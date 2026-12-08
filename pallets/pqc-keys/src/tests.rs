@@ -97,6 +97,11 @@ fn bind_needs_funds_and_open_binding() {
 			Pqc::bind_pqc_key(RuntimeOrigin::signed(ALICE), Box::new(public.clone()), proof(ALICE, &public, &sk)),
 			Error::<Test>::BindingClosed
 		);
+		// The governance account can switch it directly.
+		assert_ok!(Pqc::set_binding_closed(RuntimeOrigin::signed(GOVERNANCE), false));
+		assert_ok!(Pqc::bind_pqc_key(RuntimeOrigin::signed(ALICE), Box::new(public.clone()), proof(ALICE, &public, &sk)));
+		assert_ok!(Pqc::set_binding_closed(RuntimeOrigin::signed(GOVERNANCE), true));
+		assert!(BindingClosed::<Test>::get());
 	});
 }
 

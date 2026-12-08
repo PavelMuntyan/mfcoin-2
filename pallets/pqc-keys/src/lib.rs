@@ -143,6 +143,9 @@ pub mod pallet {
 		/// Deposit per byte of the stored record.
 		#[pallet::constant]
 		type DepositPerByte: Get<BalanceOf<Self>>;
+		/// The governance account (the multisig on Main Net). It can close and reopen new bindings
+		/// at once, without a runtime upgrade: closing is the first response to a verifier bug.
+		type GovernanceAccount: Get<Option<Self::AccountId>>;
 		type WeightInfo: WeightInfo;
 	}
 
@@ -238,11 +241,16 @@ pub mod pallet {
 			Ok(())
 		}
 
-		/// Open or close new bindings. Root only (governance on Main Net).
+		/// Open or close new bindings. Root, or the governance account directly: the governance
+		/// pallet on Main Net cannot dispatch arbitrary Root calls, so a Root-only switch would
+		/// need a runtime upgrade with its two-day delay.
 		#[pallet::call_index(3)]
 		#[pallet::weight(T::WeightInfo::set_binding_closed())]
 		pub fn set_binding_closed(origin: OriginFor<T>, closed: bool) -> DispatchResult {
-			ensure_root(origin)?;
+			match ensure_signed_or_root(origin)? {
+				None => {},
+				Some(who) => ensure!(T::GovernanceAccount::get() == Some(who), sp_runtime::DispatchError::BadOrigin),
+			}
 			BindingClosed::<T>::put(closed);
 			Self::deposit_event(Event::BindingClosedSet { closed });
 			Ok(())
