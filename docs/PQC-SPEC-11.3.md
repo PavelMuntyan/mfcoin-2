@@ -261,8 +261,16 @@ The extension design covers everything by construction. The roadmap requires tha
   - each binding deposit, 0.2075 MFC, stays reserved under a hold reason that the old runtime cannot decode, so it
     cannot be released;
   - the `PqcKeys` storage stays behind.
-  A rollback runtime must therefore carry a one-off migration that releases the deposits and clears the storage, and
-  the change must be announced before it executes.
+  A rollback runtime must therefore carry the one-off migration `pqc_cleanup::ClearPqcKeys` (branch
+  `pqc-rehearsal-rollback`, `runtime/src/pqc_cleanup.rs`), and the change must be announced before it executes.
+  - For each bound account, the migration removes the PQC entries from the raw `Balances::Holds`. It then unreserves
+    the same amount through `pallet_balances`, which also drops the consumer reference. Finally it clears the
+    `PqcKeys` prefix.
+  - It runs in one block, about 3 reads and 3 writes per account. Count the bindings first; above a few thousand, use
+    a multi-block migration.
+  - Holds that do not parse as 2-byte reason + `u128` are left alone and counted.
+  - Unit tests cover these cases: another pallet's hold on the same account is kept; unparsable holds are left alone;
+    a second run does nothing.
 - **Lost PQC key:** `request_unbind`, then wait 30 days.
 - **Lost Sr25519 key:** as today, the account is lost. Hybrid does not add recovery.
 
@@ -429,7 +437,8 @@ follows. The node binary and the genesis are runtime 122. All three runtimes are
 path: a 2-of-3 governance multisig (Alice, Bob, Charlie) schedules `set_code`, and Dave, who has no special rights,
 executes it.
 
-`UPGRADE_OK`, 20 of 20 checks, 2026-12-08. The scenario without the governance switch also passed twice.
+`UPGRADE_OK`, 24 of 24 checks with the cleanup migration, 2026-12-08. Earlier runs: 20 of 20 without the migration,
+and the scenario without the governance switch passed twice.
 
 | Step | Result |
 |---|---|
@@ -443,8 +452,9 @@ executes it.
 | Governance closes bindings with one multisig call | in effect at once; Ferdie's bind fails; reopening works |
 | Governance schedules `set_code(124)`, runtime 122's code; Dave executes | A and B switch to 124; finality continues |
 | Eve after the rollback | sends Sr25519-only transactions again: protection gone |
-| Eve's deposit after the rollback | 0.2075 MFC still reserved; `Balances.Holds` no longer decodes; transfers of free balance work |
-| `PqcKeys` storage after the rollback | left behind |
+| Eve's deposit after the rollback, without the migration | 0.2075 MFC still reserved; `Balances.Holds` no longer decodes |
+| `PqcKeys` storage after the rollback, without the migration | left behind |
+| With `ClearPqcKeys` in runtime 124 | deposit returned to free balance, reserved 0, no holds, consumers 0, `PqcKeys` prefix empty |
 
 Findings:
 1. **Clients must upgrade before the runtime.** Any client that does not know `CheckPqcSignature` fails with an
@@ -459,8 +469,8 @@ Findings:
    On a runtime without the extension it has no effect, so the same client works before and after the upgrade.
 3. **The emergency switch was unreachable.** `set_binding_closed` was Root-only, and the governance pallet can only
    reach Root through `set_code`. It now also accepts the governance account (fixed on `pqc-on-122`).
-4. **A code rollback strands deposits and removes protection.** See section 10: a rollback runtime needs a cleanup
-   migration.
+4. **A code rollback strands deposits and removes protection.** The cleanup migration in section 10 fixes the
+   deposits and storage; the loss of protection has to be announced.
 5. The new pallet's on-chain storage version is 0 after the upgrade, the same as its in-code version. A release
    should declare an explicit storage version.
 
