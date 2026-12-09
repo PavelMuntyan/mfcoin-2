@@ -1,6 +1,7 @@
 # Public Testnet 2: plan (draft)
 
-- Status: **draft for the owner's decision, 2026-12-09. Nothing is deployed.**
+- Status: **approved in outline by the owner on 2026-12-09; nothing is deployed yet.** Testnet 115 was retired the same
+  day (section 9).
 - Serves: the public Testnet gate of [RELEASE-PROCESS.md](RELEASE-PROCESS.md) (stage 11.1) and the hybrid-account
   Testnet of the [PQC roadmap](PQC-ROADMAP.md) (stage 11.5).
 
@@ -37,10 +38,10 @@ Non-goals:
 | Genesis runtime | 117, the Main Net runtime (Blake2-256 `0xb7f166eb…`, [REPRODUCIBLE-BUILDS.md](REPRODUCIBLE-BUILDS.md)), so the first upgrade is the real 117 → 122 path |
 | Node binary | the Main Net release binary `a5f92698…` from `releases/mainnet.json`, then each new release in the Main Net order |
 | Chain spec | `id`, `protocolId` and network ID of its own; genesis built with `export-chain-spec` from a reviewed config, published with its SHA-256 |
-| Addresses | its own HRP (proposal `t2mfcx`), so a Testnet address cannot be pasted into a Main Net wallet or the other way round |
+| Addresses | `tmfcx`, the Testnet HRP built into runtime 117 (`primitives/address`); a new HRP would need a runtime change, and Testnet 115, the only other `tmfcx` chain, is retired. The genesis hash check in the wallet keeps the two apart |
 | PoW | the Main Net algorithm and retargeting, lower initial difficulty; open to public miners |
 | GRANDPA | 4 validators, one per host (section 4) |
-| Governance | 2-of-3 multisig, the same pallet and delays as Main Net |
+| Governance | multisig of the keys `test117-gov-01` … `test117-gov-04` (section 5), the same pallet and delays as Main Net |
 | Rewards, relayer, Explorer, API | the Main Net software, with the Testnet manifest; Explorer under a separate path |
 | Release manifest | `releases/testnet2.json`, checked by `check-release-manifest.mjs`; preflight on every validator from day one |
 
@@ -48,12 +49,15 @@ Non-goals:
 
 | Role | Host | Note |
 |---|---|---|
-| Validator T1 | Node 3 (Scaleway) | next to Main Net validator 3, separate user, ports and data directory |
-| Validator T2 | Node 4 (Vultr New York) | next to Main Net validator 2, same separation |
-| Validator T3 | Node 2 (office) | only after Testnet 115 is retired or moved, because of disk space |
-| Validator T4 | an independent operator | the gate's independent node; a candidate validator can take it |
-| Archive node, Explorer indexer, relayer | Node 2 or Avena | Avena already serves the Testnet 115 API |
+| Validator T1 | Node 1 | next to Main Net validator 1 |
+| Validator T2 | Node 2 (office) | next to Main Net validator 4; Testnet 115 data (33 GB) can be deleted to free space |
+| Validator T3 | Node 3 (Scaleway) | next to Main Net validator 3 |
+| Validator T4 | Node 4 (Vultr New York) | next to Main Net validator 2 |
+| Independent node | an operator outside the team | the gate's independent node; a validator candidate counts their 14 days with it |
+| Archive node, Explorer indexer, relayer | Avena | where the Testnet 115 Explorer runs today |
 | Boot nodes | Nodes 3 and 4 | |
+
+Each Testnet validator runs as its own systemd unit with its own user, ports and data directory.
 
 A Testnet process must never share a keystore or a base path with a Main Net process, and must run with lower CPU
 priority (`Nice=10`) so Main Net validators keep theirs. Expected load from Testnet 115: about 1.8 GB of memory and 1
@@ -62,8 +66,12 @@ CPU per validator, 6 to 15 GB of disk per node after 200,000 blocks.
 ## 5. Governance keys
 
 The loss on Testnet 115 sets the rules:
-1. The owner generates the three signer keys offline. They are never placed on a server, in CI secrets or in a
-   repository.
+1. The signer keys `test117-gov-01` … `test117-gov-04` were generated on 2026-12-09 on the owner's machine and handed
+   to the owner for 1Password. They are never placed on a server, in CI secrets or in a repository. Public keys:
+   - `test117-gov-01`: `tmfcx1qqsvpylclptj8hzeev6rx5lf7yeq7m23y6wq0seck7nyqxl3xespjkatmjx`
+   - `test117-gov-02`: `tmfcx1qprdyx9u44f09tfuyg4rmafl54jedvx29tduxd5m5ljuutr2s2352fpvgsh`
+   - `test117-gov-03`: `tmfcx1qq8y8wmsfx8hfguzn03wf80h5psvnyfptngs8rq5p4gkm9y3v2c8k9uvfs2`
+   - `test117-gov-04`: `tmfcx1qpn8rz9de57eaxnv38ygdaa6a6xl2ank5p244kxztpcud2n65utqgyjpxcc`
 2. Each key has two encrypted backups in two different places, and the owner keeps the passwords apart from them.
 3. Before launch, a restore drill: the owner signs a remark from each restored backup on a throwaway chain.
 4. Execution stays permissionless: a separate executor account with no governance power submits `execute`.
@@ -72,11 +80,18 @@ The loss on Testnet 115 sets the rules:
 ## 6. Launch
 
 1. Build the genesis spec from a reviewed config; publish the spec SHA-256 and the genesis hash.
-2. Start the boot nodes and validators T1 and T2, then T3; finality needs 3 of 4, so T4 joins before any upgrade.
+2. Start the boot nodes and validators T1 to T4; finality needs 3 of 4. The independent node joins before any upgrade.
 3. Run the preflight on every node; record the first checkpoints in `releases/testnet2.json`.
 4. Start mining, the relayer, the indexer and the Explorer; check reward delivery.
 5. Point a Testnet build of the wallet and the SDK at it.
 6. Announce it on mf.life with the spec hash, boot nodes and faucet rules.
+
+### Faucet
+
+The rewards pallet pays the Treasury share of every block subsidy to the Treasury account, so the Testnet Treasury
+refills itself. The faucet never holds the Treasury key: the Treasury holder tops up a separate faucet account once a
+week, and the faucet service sends a small fixed amount (proposal: 10 MFC) to one address once a day, with a limit per
+IP address. Testnet coins have no value, so a lost faucet key costs one week's top-up at most.
 
 ## 7. First gate: runtime 117 → 122
 
@@ -101,15 +116,19 @@ After the independent review of stages 11.2 to 11.4:
 
 ## 9. Testnet 115
 
-It stays up while Testnet 2 starts, as a chain and relayer test bed that never changes runtime. When Testnet 2 has
-passed its first gate, Testnet 115 can be retired, after a final backup and an announcement, to free Node 2's disk.
-Candidate validators already counting their 14 days there keep their days.
+Retired on 2026-12-09 (owner's decision): its four validators, archive node and relayers on Node 2 were stopped at
+finalized block 206,681 (`0x78ca7bc6…02498`, genesis `0xdb6842ad…39092`). The data stays on disk until the owner
+approves deleting it. The Explorer keeps the indexed history read-only. Candidate validators count their 14 days on
+Testnet 2.
 
-## 10. Decisions for the owner
+## 10. Decisions
 
-1. Approve the plan or change it, especially the hosts in section 4.
-2. Who runs the independent node T4.
-3. When to generate the governance keys and run the restore drill (section 5).
-4. The address HRP and the name.
-5. Whether and when to retire Testnet 115.
-6. Faucet: none, or a small daily amount per address.
+Taken on 2026-12-09: validators on Nodes 1 to 4, HRP `tmfcx`, governance key names, Testnet 115 retired, a Treasury
+faucet.
+
+Open:
+1. Who runs the independent node.
+2. The governance threshold: 3 of 4 signers (the minimum the chain spec builder allows for four), or 2 of 3 like Main
+   Net with the fourth key kept as the Treasury account.
+3. The restore drill date for the four keys.
+4. Deleting the Testnet 115 data on Node 2.
