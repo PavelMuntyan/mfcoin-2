@@ -1,6 +1,6 @@
 # Review request: hybrid post-quantum accounts for MFCoin
 
-- Status: open, 2026-12-08. Nobody has been engaged yet.
+- Status: open, updated 2026-12-09. Nobody has been engaged yet.
 - For: an independent cryptographic and operational reviewer.
 - Nothing in scope is deployed. MFCoin Main Net runs without any of this code.
 
@@ -23,17 +23,20 @@ Repository: https://github.com/PavelMuntyan/mfcoin-2 (public).
 
 | Item | Where | Commit |
 |---|---|---|
-| Lab: ACVP vectors, benchmarks, differential and coverage-guided fuzzing, timing, Valgrind ctgrind harness | `pqc-lab/`, branch `pqc-lab` | `3521b97` |
+| Lab: ACVP vectors, benchmarks, differential and coverage-guided fuzzing, timing, Valgrind ctgrind harness | `pqc-lab/`, branch `pqc-lab` | `8187917` |
 | Lab results | `docs/PQC-LAB.md` | same |
 | Decision record 11.2 | `docs/PQC-DECISION-11.2.md` | same |
 | Specification 11.3 | `docs/PQC-SPEC-11.3.md` | same |
 | Key derivation and backup, draft for 11.4: a separate 24-word phrase, HKDF-SHA-256, FIPS 204 KeyGen, test vectors | `docs/PQC-KEYS-11.4.md`, `scripts/pqc-keys-vectors.mjs`, `pqc-lab/examples/keygen_vectors.rs` | same |
-| Prototype pallet `pqc-keys`, transaction extension `CheckPqcSignature`, runtime wiring, on the runtime 122 line that Main Net is moving to | `pallets/pqc-keys/`, `runtime/`, branch `pqc-on-122` | `410dbfc` |
+| Prototype pallet `pqc-keys`, transaction extension `CheckPqcSignature`, runtime wiring, on the runtime 122 line that Main Net is moving to. Includes the lost-key recovery calls (`request_unbind`, `cancel_unbind`, `finish_unbind`) and measured weights | `pallets/pqc-keys/`, `runtime/`, branch `pqc-on-122` | `54e21cb` |
 | Devnet tests: end-to-end, block fill, finality stall, reorg, expiry, runtime upgrade and rollback through governance | `scripts/pqc-devnet-*.mjs`, same branch | same |
 | CI: ctgrind, weights on x86 | `.github/workflows/pqc-ctgrind.yml`, `pqc-weights.yml` | both branches |
+| Wallet ML-DSA module: `fips204` 0.5.0 as a `no_std` Wasm module. Keygen from ξ, signing with a context, verify, wipe. The secret key is rebuilt from ξ for every call and zeroed afterwards; the build is byte-reproducible and the wallet pins its SHA-256 | `pqc-lab/wasm-wallet/`, branch `pqc-lab` | `8187917` |
+| Wallet preview (11.4, not released): the 11.4 derivation and backup flow, key binding, hybrid signing, rotation, restore, unbind and recovery. Its message encoding is the same as in our TypeScript SDK 0.4.0 (`signHybrid`), which we can share on request | https://github.com/PavelMuntyan/mfcoin-wallet, branch `pqc-wallet`: `src/pqc/`, `src/background/pqc.ts`, `tests/pqc.test.mjs`, `scripts/pqc-devnet.mjs` | `dabf968` |
 
 Size: about 1,600 changed lines in the prototype (about 850 in the pallet, including tests), 730 lines of lab Rust,
-and `fips204` 0.5.0 itself, about 4,300 lines.
+the wallet preview (about 720 lines of key and signing code, 110 lines of Wasm module Rust), and `fips204` 0.5.0 itself,
+about 4,300 lines.
 
 ## 3. Scope
 
@@ -46,8 +49,16 @@ and `fips204` 0.5.0 itself, about 4,300 lines.
      classified as expected.
    - Open item: timing of SampleInBall on the c̃ of *rejected* attempts, which are never published.
 3. Zeroization of keys and intermediates.
-. The key-derivation draft (`PQC-KEYS-11.4.md`). It composes BIP-39, HKDF and FIPS 204 KeyGen. Is the
+4. The key-derivation draft (`PQC-KEYS-11.4.md`). It composes BIP-39, HKDF and FIPS 204 KeyGen. Is the
    composition sound, and is the backup flow safe? Its section 10 lists five open questions.
+5. The wallet preview's use of the primitive (`src/pqc/`, `pqc-lab/wasm-wallet/`):
+   - HKDF via WebCrypto, BIP-39 entropy, and KeyGen_internal(ξ) in the Wasm module;
+   - hedged signing with 32 bytes from `crypto.getRandomValues`, and a self-verification before a signature leaves
+     the wallet;
+   - secret handling: what stays in JavaScript memory (the phrase, `E`, ξ) and what the module wipes. Stack copies
+     inside `fips204` are out of our reach; a fresh instance is used for each operation;
+   - storage: the wallet stores the PQC phrase (equivalent to `E`) and the key index, encrypted in the same
+     password vault as the Sr25519 secret, with the account as additional data.
 
 ### B. Protocol and Substrate integration (specification)
 
@@ -67,6 +78,10 @@ and `fips204` 0.5.0 itself, about 4,300 lines.
 6. Storage, deposits and migration safety, including the rollback finding in spec section 11: a rollback strands
    binding deposits under an undecodable hold reason.
 7. The emergency switch `set_binding_closed`, which the governance account can call directly.
+8. Client-side message construction (wallet `src/pqc/chain.ts`, the same as SDK `signHybrid`). Clients rebuild the
+   signed message from the runtime's extension list and refuse to sign if an unknown extension follows
+   `CheckPqcSignature`. Is that the right failure mode, and is anything in the signed payload left to the client
+   that the runtime does not re-derive?
 
 ### C. Operations (decision record, section 6.2)
 
@@ -78,7 +93,7 @@ and `fips204` 0.5.0 itself, about 4,300 lines.
 ### Out of scope
 
 - Main Net node, PoW, GRANDPA, rewards and the relayer. They are unchanged by this work.
-- Wallet signing code. It does not exist yet; it is stage 11.4. Its key-derivation draft *is* in scope (A.5).
+- Wallet UI and the rest of the wallet. The wallet's post-quantum key code *is* in scope (A.4, A.5, B.8).
 - PQC-only accounts, SLH-DSA governance keys, PQC session keys.
 
 ## 4. Known open questions
@@ -91,6 +106,8 @@ From the decision record and section 12 of the specification:
 4. Is the 30-day unbind path an acceptable recovery trade-off, or should a lost PQC key need governance?
 5. Should the binding also commit to the current Sr25519 public key?
 6. No fee discount on PQC bytes, or a reduced rate for the first year?
+7. The wallet keeps the phrase, the entropy and ξ in JavaScript memory while signing. Is a Wasm-only derivation
+   (phrase in, signature out) worth the extra module surface?
 
 ## 5. What we ask for
 
@@ -98,7 +115,8 @@ From the decision record and section 12 of the specification:
 - Permission to publish the report, or a summary of it, after fixes.
 - An estimate of effort, cost and the earliest start date.
 
-We can provide a devnet with the prototype, the test scripts, and answers from the team during the review.
+We can provide a devnet with the prototype, the test scripts (the wallet's `scripts/pqc-devnet.mjs` runs its own
+code against one), and answers from the team during the review.
 
 ---
 
@@ -115,12 +133,13 @@ signature. Verification in the runtime uses the Rust crate `fips204` 0.5.0.
 We are looking for an independent review of:
 1. `fips204` 0.5.0: the verification path, constant-time signing and zeroization;
 2. our protocol and Substrate integration: key binding, the signed message, a transaction extension and pool rules;
-3. the operational side: pinning, updates and incident response.
+3. the wallet's key derivation, backup and signing code (a preview, not released);
+4. the operational side: pinning, updates and incident response.
 
 The design, test results and code are public:
 https://github.com/PavelMuntyan/mfcoin-2/blob/pqc-lab/docs/PQC-REVIEW-REQUEST.md
 
-The prototype is about 1,600 lines; `fips204` is about 4,300. Nothing is deployed yet. Could you tell us whether this
+The prototype is about 1,600 lines, the wallet's key code about 830; `fips204` is about 4,300. Nothing is deployed yet. Could you tell us whether this
 fits your team, with a rough estimate of effort, cost and the earliest start date?
 
 Best regards,
@@ -141,12 +160,13 @@ Sr25519 и ML-DSA. Проверку в рантайме выполняет Rust-
 1. `fips204` 0.5.0: путь проверки подписи, постоянное время подписи, затирание секретов;
 2. нашего протокола и интеграции в Substrate: привязка ключа, подписываемое сообщение, расширение транзакций и
    правила пула;
-3. эксплуатационной части: фиксация версий, обновления, реакция на уязвимости.
+3. кода кошелька для вывода ключа, резервной копии и подписи (превью, не выпущен);
+4. эксплуатационной части: фиксация версий, обновления, реакция на уязвимости.
 
 Дизайн, результаты тестов и код открыты:
 https://github.com/PavelMuntyan/mfcoin-2/blob/pqc-lab/docs/PQC-REVIEW-REQUEST.md
 
-Прототип — около 1 600 строк, `fips204` — около 4 300. Ничего ещё не развёрнуто. Подскажите, пожалуйста, подходит ли
+Прототип — около 1 600 строк, код ключей в кошельке — около 830, `fips204` — около 4 300. Ничего ещё не развёрнуто. Подскажите, пожалуйста, подходит ли
 это вашей команде, и примерную оценку трудозатрат, стоимости и ближайшую дату начала.
 
 С уважением,
