@@ -1,6 +1,8 @@
 # MFCoin PQC key derivation and backup (stage 11.4) — DRAFT
 
-Status: **draft for external review. Not implemented in any wallet. Not used on Main Net.**
+Status: **draft for external review. Not used on Main Net.** A preview implementation is in the wallet branch
+`pqc-wallet` (mfcoin-wallet), checked against the vectors below and on a devnet; it is not released and waits for this
+review.
 
 This document defines how a wallet creates, backs up, restores and rotates the ML-DSA-65 key of a hybrid account
 (see [PQC-SPEC-11.3.md](PQC-SPEC-11.3.md)). It follows two rules from [PQC-ROADMAP.md](PQC-ROADMAP.md):
