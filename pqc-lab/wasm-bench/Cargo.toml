@@ -1,0 +1,20 @@
+[package]
+name = "pqc-wasm-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "ML-DSA-65 keygen, sign and verify (fips204) as a no_std wasm32 module for the browser benchmark page"
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+fips204 = { version = "=0.5.0", default-features = false, features = ["ml-dsa-65"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
