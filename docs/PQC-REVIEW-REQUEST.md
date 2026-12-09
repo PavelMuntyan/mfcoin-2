@@ -31,7 +31,7 @@ Repository: https://github.com/PavelMuntyan/mfcoin-2 (public).
 | Prototype pallet `pqc-keys`, transaction extension `CheckPqcSignature`, runtime wiring, on the runtime 122 line that Main Net is moving to. Includes the lost-key recovery calls (`request_unbind`, `cancel_unbind`, `finish_unbind`) and measured weights | `pallets/pqc-keys/`, `runtime/`, branch `pqc-on-122` | `54e21cb` |
 | Devnet tests: end-to-end, block fill, finality stall, reorg, expiry, runtime upgrade and rollback through governance | `scripts/pqc-devnet-*.mjs`, same branch | same |
 | CI: ctgrind, weights on x86 | `.github/workflows/pqc-ctgrind.yml`, `pqc-weights.yml` | both branches |
-| Wallet ML-DSA module: `fips204` 0.5.0 as a `no_std` Wasm module. Keygen from ξ, signing with a context, verify, wipe. The secret key is rebuilt from ξ for every call and zeroed afterwards; two builds on one machine (rustc 1.88.0) gave the same SHA-256, which the wallet pins; an independent rebuild is not done yet | `pqc-lab/wasm-wallet/`, branch `pqc-lab` | `8187917` |
+| Wallet ML-DSA module: `fips204` 0.5.0 with `hkdf` 0.12.4 and `sha2` 0.10.9 as a `no_std` Wasm module. It takes the BIP-39 entropy `E` and the key index, runs the 11.4 HKDF and KeyGen inside, signs with a context, verifies and wipes; ξ and the secret key never leave it. Two clean builds on one machine (rustc 1.88.0) gave the same SHA-256, which the wallet pins; an independent rebuild is not done yet | `pqc-lab/wasm-wallet/`, branch `pqc-lab` | see below |
 | Wallet preview (11.4, not released): the 11.4 derivation and backup flow, key binding, hybrid signing, rotation, restore, unbind and recovery. Its message encoding is the same as in our TypeScript SDK 0.4.0 (`signHybrid`), which we can share on request | https://github.com/PavelMuntyan/mfcoin-wallet, branch `pqc-wallet`: `src/pqc/`, `src/background/pqc.ts`, `tests/pqc.test.mjs`, `scripts/pqc-devnet.mjs` | `dabf968` |
 
 Size: about 1,600 changed lines in the prototype (about 850 in the pallet, including tests), 730 lines of lab Rust,
@@ -52,11 +52,13 @@ about 4,300 lines.
 4. The key-derivation draft (`PQC-KEYS-11.4.md`). It composes BIP-39, HKDF and FIPS 204 KeyGen. Is the
    composition sound, and is the backup flow safe? Its section 10 lists five open questions.
 5. The wallet preview's use of the primitive (`src/pqc/`, `pqc-lab/wasm-wallet/`):
-   - HKDF via WebCrypto, BIP-39 entropy, and KeyGen_internal(ξ) in the Wasm module;
+   - BIP-39 phrase to entropy in JavaScript; HKDF to ξ and KeyGen_internal(ξ) inside the Wasm module;
    - hedged signing with 32 bytes from `crypto.getRandomValues`, and a self-verification before a signature leaves
      the wallet;
-   - secret handling: what stays in JavaScript memory (the phrase, `E`, ξ) and what the module wipes. Stack copies
-     inside `fips204` are out of our reach; a fresh instance is used for each operation;
+   - secret handling: the phrase and `E` exist in JavaScript memory while signing (`E` is overwritten afterwards; the
+     decrypted phrase is a string and cannot be wiped); ξ and the secret key exist only in the module, which wipes
+     them. Stack copies inside `fips204`, `hkdf` and `sha2` are out of our reach; a fresh instance is used for each
+     operation;
    - storage: the wallet stores the PQC phrase (equivalent to `E`) and the key index, encrypted in the same
      password vault as the Sr25519 secret, with the account as additional data.
 
@@ -106,8 +108,8 @@ From the decision record and section 12 of the specification:
 4. Is the 30-day unbind path an acceptable recovery trade-off, or should a lost PQC key need governance?
 5. Should the binding also commit to the current Sr25519 public key?
 6. No fee discount on PQC bytes, or a reduced rate for the first year?
-7. The wallet keeps the phrase, the entropy and ξ in JavaScript memory while signing. Is a Wasm-only derivation
-   (phrase in, signature out) worth the extra module surface?
+7. The wallet now derives ξ inside the Wasm module, so only the phrase and `E` pass through JavaScript. Moving the
+   BIP-39 step into the module too would need a wordlist and an allocator there. Is the remaining exposure acceptable?
 
 ## 5. What we ask for
 
