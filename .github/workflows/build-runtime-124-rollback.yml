@@ -1,0 +1,127 @@
+name: Build runtime 124 (rollback to 117)
+
+# Runtime 124 = the on-chain runtime 117 (7cf7e48) with only spec_version raised to 124, so that
+# 2-of-3 governance can restore the 117 logic after runtime 122 (frame_system::set_code accepts only a
+# higher spec_version). 123 is taken by the PQC runtime line. Same build directory and toolchain as
+# the runtime 122 build; base-117 must reproduce the on-chain hash before the candidate is trusted.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - runtime-124-rollback
+
+permissions:
+  contents: read
+
+env:
+  BASE_BLAKE2: "0xb7f166eb61484bc13749ce4ee03046eb9be2185b9c8c8eafd45367dd319378bf"
+  BUILD_DIR: /home/runner/work/mf-life/mf-life
+  WASM: target/release/wbuild/solochain-template-runtime/solochain_template_runtime.compact.compressed.wasm
+
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: base-117
+            ref: 7cf7e48a30eb084c14e51325839e3ea5bfc8f0c1
+          - build: candidate
+            ref: ""
+    defaults:
+      run:
+        working-directory: /home/runner/work/mf-life/mf-life
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ matrix.ref || github.sha }}
+          path: src
+      - name: Move the source to the original build directory
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "$BUILD_DIR")"
+          mv src "$BUILD_DIR"
+          git -C "$BUILD_DIR" log --oneline -1
+      - uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
+        with:
+          android: true
+          dotnet: false
+          haskell: false
+          large-packages: false
+          swap-storage: false
+      - name: Install Rust compilation prerequisites
+        run: |
+          sudo apt update
+          sudo apt install -y protobuf-compiler llvm-dev libclang-dev clang zstd
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt,clippy,rust-src --target wasm32-unknown-unknown
+      - name: Build the runtime
+        timeout-minutes: 120
+        run: |
+          LIBCLANG_PATH="$(dirname "$(find /usr/lib/llvm* -name 'libclang.so*' -print -quit)")"; export LIBCLANG_PATH
+          cargo +1.88.0 build --locked --release
+      - name: Hash and list host imports
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          git rev-parse HEAD > out/mfcoin-source-sha
+          cp "$WASM" out/runtime.compact.compressed.wasm
+          python3 - "$WASM" out <<'PY'
+          import hashlib, subprocess, sys
+          path, out = sys.argv[1], sys.argv[2]
+          data = open(path, "rb").read()
+          digest = "0x" + hashlib.blake2b(data, digest_size=32).hexdigest()
+          # Substrate prefixes zstd-compressed code with an 8-byte magic.
+          assert data[:8] == bytes([82, 188, 83, 118, 70, 219, 142, 5])
+          wasm = subprocess.run(["zstd", "-d", "-c"], input=data[8:], capture_output=True, check=True).stdout
+          def leb(buf, i):
+              result = shift = 0
+              while True:
+                  b = buf[i]; i += 1
+                  result |= (b & 0x7f) << shift; shift += 7
+                  if b < 0x80: return result, i
+          i, imports = 8, []
+          while i < len(wasm):
+              sid = wasm[i]; size, i = leb(wasm, i + 1); end = i + size
+              if sid == 2:
+                  count, j = leb(wasm, i)
+                  for _ in range(count):
+                      n, j = leb(wasm, j); module = wasm[j:j+n].decode(); j += n
+                      n, j = leb(wasm, j); name = wasm[j:j+n].decode(); j += n
+                      kind = wasm[j]; j += 1
+                      if kind == 0: _, j = leb(wasm, j)
+                      elif kind == 1: j += 1; flags, j = leb(wasm, j); _, j = leb(wasm, j); j = leb(wasm, j)[1] if flags & 1 else j
+                      elif kind == 2: flags, j = leb(wasm, j); _, j = leb(wasm, j); j = leb(wasm, j)[1] if flags & 1 else j
+                      else: j += 2
+                      imports.append(f"{module}.{name}")
+              i = end
+          open(f"{out}/blake2", "w").write(digest + "\n")
+          open(f"{out}/host-imports.txt", "w").write("\n".join(sorted(imports)) + "\n")
+          print(f"{path}: {len(data)} bytes, blake2 {digest}, {len(imports)} imports")
+          PY
+          if [[ "${{ matrix.build }}" == base-117 ]]; then
+            [[ "$(cat out/blake2)" == "$BASE_BLAKE2" ]] || { echo "base build does not reproduce the on-chain runtime 117" >&2; exit 1; }
+            echo "REPRODUCED on-chain runtime 117"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: runtime-${{ matrix.build }}
+          path: ${{ env.BUILD_DIR }}/out
+          retention-days: 90
+
+  compatibility:
+    needs: runtime
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          path: artifacts
+      - name: Runtime 124 imports exactly the host functions of runtime 117
+        run: |
+          set -euo pipefail
+          cat artifacts/runtime-candidate/blake2
+          diff artifacts/runtime-base-117/host-imports.txt artifacts/runtime-candidate/host-imports.txt
+          echo "OK: runtime 124 imports the same host functions as runtime 117"
