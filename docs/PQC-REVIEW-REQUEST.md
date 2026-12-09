@@ -28,7 +28,7 @@ Repository: https://github.com/PavelMuntyan/mfcoin-2 (public).
 | Decision record 11.2 | `docs/PQC-DECISION-11.2.md` | same |
 | Specification 11.3 | `docs/PQC-SPEC-11.3.md` | same |
 | Key derivation and backup, draft for 11.4: a separate 24-word phrase, HKDF-SHA-256, FIPS 204 KeyGen, test vectors | `docs/PQC-KEYS-11.4.md`, `scripts/pqc-keys-vectors.mjs`, `pqc-lab/examples/keygen_vectors.rs` | same |
-| Prototype pallet `pqc-keys`, transaction extension `CheckPqcSignature`, runtime wiring, on the runtime 122 line that Main Net is moving to | `pallets/pqc-keys/`, `runtime/`, branch `pqc-on-122` | `8d62090` |
+| Prototype pallet `pqc-keys`, transaction extension `CheckPqcSignature`, runtime wiring, on the runtime 122 line that Main Net is moving to | `pallets/pqc-keys/`, `runtime/`, branch `pqc-on-122` | `410dbfc` |
 | Devnet tests: end-to-end, block fill, finality stall, reorg, expiry, runtime upgrade and rollback through governance | `scripts/pqc-devnet-*.mjs`, same branch | same |
 | CI: ctgrind, weights on x86 | `.github/workflows/pqc-ctgrind.yml`, `pqc-weights.yml` | both branches |
 

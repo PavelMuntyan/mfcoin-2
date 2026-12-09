@@ -88,6 +88,21 @@ can warn the owner, who cancels with a hybrid transaction. This is the one place
 
 During a pending unbind, the account stays `Hybrid`.
 
+Rules, as implemented on `pqc-on-122`:
+- The Sr25519-only exception applies to `request_unbind` and `finish_unbind` **as the top-level call only**. Wrapped in
+  `multisig`, a proxy or any other call, they need the ML-DSA signature like everything else. The extension checks
+  the outer call, so a wrapper cannot smuggle another call past it.
+- `cancel_unbind` is hybrid. So are `rotate_pqc_key` and `unbind_pqc_key`, and both also remove a pending request. A
+  rotation after an attacker's request would otherwise let the attacker finish against the new key.
+- `request_unbind` needs a bound key and no pending request (`NotBound`, `UnbindPending`).
+- `finish_unbind` before the delay passes the extension, but its dispatch fails with `UnbindTooEarly`: the sender
+  pays the fee and nothing changes.
+- Events: `UnbindRequested { who, executable_at }`, `UnbindCancelled { who }`, and `KeyUnbound { who }` when the
+  unbind finishes.
+- No deposit for `PendingUnbind`: only a bound account can request, so there is at most one entry per deposit.
+- `UnbindDelay` is 30 days (`30 * DAYS`). Devnet builds with `devnet-fast-governance` use 20 blocks.
+- The rollback cleanup migration clears the whole pallet prefix, so it removes pending requests too.
+
 ### Proof of possession
 
 `proof` is an ML-DSA-65 signature made with the new key over:
@@ -283,18 +298,21 @@ The code is on two branches:
 
 Contents:
 - `pallets/pqc-keys`: storage, `bind_pqc_key`, `rotate_pqc_key`, `unbind_pqc_key`, `set_binding_closed`, and the
-  `CheckPqcSignature` extension. The delayed-unbind recovery calls are not implemented yet.
+  `CheckPqcSignature` extension, and the delayed-unbind recovery (`request_unbind`, `cancel_unbind`,
+  `finish_unbind`).
 - The extension is wired into the runtime directly after `AuthorizeCall`, with `transaction_version` 2.
 - `scripts/pqc-devnet-e2e.mjs`: an end-to-end test on a local `--dev` node.
 
 ### Unit tests and benchmarks
 
-16 tests pass, including the 6 benchmark tests. They cover:
+24 tests pass with `runtime-benchmarks`, including the 9 benchmark tests. They cover:
 - deposit and hold;
 - a proof made for another account or with another key;
 - double binding;
 - closed binding;
 - rotation and unbinding;
+- the recovery unbind: the delay, the deposit release, cancelling by `cancel_unbind`, a rotation or an unbind, and
+  which calls may skip the ML-DSA signature, in the pool and inside a block;
 - legacy transactions on a hybrid account;
 - a signature over another call, for another account, by another key or with another context;
 - single-bit flips at 273 positions;
@@ -437,8 +455,8 @@ follows. The node binary and the genesis are runtime 122. All three runtimes are
 path: a 2-of-3 governance multisig (Alice, Bob, Charlie) schedules `set_code`, and Dave, who has no special rights,
 executes it.
 
-`UPGRADE_OK`, 28 of 28 checks, 2026-12-08: the cleanup migration, plus the reward relayer running through the
-whole scenario. Earlier runs: 24 of 24 without the relayer, 20 of 20 without the migration, and the scenario without
+`UPGRADE_OK`, 36 of 36 checks, 2026-12-08, commit `410dbfc`: the 28 checks below plus 8 for the lost-key recovery.
+Earlier runs: 28 of 28 with the cleanup migration and the relayer, 24 of 24 without the relayer, 20 of 20 without the migration, and the scenario without
 the governance switch passed twice.
 
 | Step | Result |
@@ -497,6 +515,27 @@ Findings:
    - The e2e script avoids this with raw JSON-RPC.
    - Real clients must register the extension. This confirms the rollout rule in section 9: tooling first, then the
      runtime.
+
+### Lost-key recovery on the devnet
+
+Part of the same rehearsal, on runtime 123 with `UnbindDelay` = 20 blocks (30 days on a real network). Ferdie binds a
+key and then acts as if it were lost:
+
+| Step | Result |
+|---|---|
+| `request_unbind`, Sr25519 only | included; pending until block #81 |
+| A remark, Sr25519 only, while pending | rejected, `BadProof`: the account stays hybrid |
+| `request_unbind` wrapped in `multisig.as_multi_threshold_1`, Sr25519 only | rejected, `BadProof` |
+| `finish_unbind` at block #62, before the delay | included, dispatch fails; key still bound |
+| `cancel_unbind`, hybrid | pending request removed |
+| New request, then `finish_unbind` after the delay | key removed; held 0.2075 MFC returned |
+| A remark, Sr25519 only | included: Ferdie is legacy again |
+
+The SDK preview (`@mfcoin/mfc20/pqc`, mf-life branch `sdk-pqc`) repeats bind, request and finish through plain
+polkadot.js `signAndSend`. The explorer then lists all three in the account's key history as Sr25519-only:
+`PQC_EXPLORER_OK`, 23 of 23.
+
+The weights of the three new calls are provisional until the x86 benchmark run.
 
 ## 12. Open questions for review
 
