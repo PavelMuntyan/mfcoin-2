@@ -22,7 +22,7 @@ Every network has one manifest in [`releases/`](../releases). The current Main N
 
 `node scripts/check-release-manifest.mjs --git` validates the manifest and requires both commits to exist and `binaryCommit` to be an ancestor of `consensusCommit`. CI runs it on every push.
 
-A manifest changes only in a reviewed commit, never on a server. The current binary has not yet been rebuilt independently (`reproduced: false`); a reproducible rebuild of `binaryCommit` is the next step for this release.
+A manifest changes only in a reviewed commit, never on a server. The current Main Net binary was rebuilt byte-identical on a clean GitHub runner on 2026-12-09 (`reproduced: true`, [REPRODUCIBLE-BUILDS.md](REPRODUCIBLE-BUILDS.md)).
 
 ## 2. Node preflight
 
@@ -96,6 +96,7 @@ A runtime upgrade cannot be undone by restarting nodes. The rehearsed rollback i
 | 2026-12-07 | Testnet 115 | `mfc115-archive`, Node 2 (PM2) | Binary upgrade with `upgrade-node-binary.sh` (same binary `edaa225e…`) | Healthy, same Peer ID, 3–35 s |
 | 2026-12-07 | Testnet 115 | `mfc115-archive`, Node 2 (PM2) | Forced health failure (`MFC_MAINNET_GUARD_MIN_PEERS=1000`) and automatic rollback | `ROLLBACK OK` in 96 s, node back with its Peer ID and peers |
 | 2026-12-07 | Main Net | Validators 3 (Node 3) and 2 (Node 4) | Preflight as `ExecStartPre` in the validators' systemd sandbox, without restarting them | `PREFLIGHT OK`; active from the next start |
+| 2026-12-09 | Main Net | GitHub runner (run 48230959799) | Independent rebuild of the node binary in a clean Ubuntu 22.04 container | Byte-identical `a5f92698…` |
 
-Still to rehearse: a runtime upgrade and its rollback proposal on the Testnet, and an independent rebuild of the Main Net binary (`reproduced: true`).
+Still to rehearse: a runtime upgrade and its rollback proposal on a public Testnet. Testnet 115 cannot do it (its governance keys are lost); the plan for a new one is [TESTNET-PLAN.md](TESTNET-PLAN.md).
 
