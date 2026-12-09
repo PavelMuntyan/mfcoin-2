@@ -62,21 +62,24 @@ SKIP_WASM_BUILD=1 cargo +1.88.0 build --locked --release -p solochain-template-n
 sha256sum target/release/solochain-template-node
 ```
 
-The `Reproduce node binary` workflow applies the same recipe in a clean container. CI does **not** yet
-reproduce `a5f92698`, so the Node 2 rebuild is the current evidence. A matching CI run would also prove
-that the result does not depend on that host. What is known, 2026-12-08:
+The `Reproduce node binary` workflow applies the same recipe in a clean Ubuntu 22.04 container. On 2026-12-09 it
+reproduced `a5f92698` byte for byte (run 48230959799, AMD EPYC runner), so the result does not depend on Node 2.
 
-- CI is deterministic on its own: every run gives `0780fa23…` for `-p solochain-template-node`, with
-  `-j 4` and with `-j 16` (runs 48117186225 and 48174024405). Parallelism is not the cause.
-- Node 2 is not fully stable either: of three clean rebuilds there, the first gave `6ab470b3…`, the
-  next two gave `a5f92698`.
-- The binaries differ only in one ThinLTO module of `toml_edit`: 22 strings, all `.llvm.<hash>` suffixes
-  of promoted symbols and the order of a few constants. The `toml_edit` rlibs themselves are identical,
-  so the difference appears in the final link.
-- 126 of 937 rlibs differ between CI and Node 2, but not in ways that reach the binary:
-  `macro_magic_core` embeds `const_random!(u32)`, a new random value on every compilation, even on
-  Node 2; jemalloc's generated `private_namespace.h` changes its debug macro hashes.
-- Remaining difference between the hosts: Intel i9-13900K (Node 2) against AMD EPYC (CI runners).
+Two conditions that are easy to miss:
+
+- **git must be installed**, and the build directory must not be inside a git repository. The build script of
+  `wasmtime-internal-cache` 35.0.0 runs `git rev-parse HEAD` in its registry directory and embeds the output as
+  `GIT_REV`. With git present outside a repository the value is empty, as on Node 2. Without git it falls back to
+  `35.0.0`. That changes one code-generation unit of the crate, and through it the `.llvm.<hash>` suffixes of
+  promoted symbols in the binary. This was the only difference between the earlier CI builds (`0780fa23…`) and the
+  release.
+- **Build the package, not the workspace**: `-p solochain-template-node`. A workspace build unifies features across
+  all members and gives a different binary (`539e9835…` in the same run).
+
+Other differences that do not reach the binary: 125 of 937 rlibs still differ between hosts. For example,
+`macro_magic_core` embeds a new random `const_random!(u32)` on every compilation, and jemalloc's generated
+`private_namespace.h` changes its debug macro hashes. One of three clean rebuilds on Node 2 gave `6ab470b3…`; its
+cause is not known.
 
 ## Verify Main Net genesis without starting a node
 
