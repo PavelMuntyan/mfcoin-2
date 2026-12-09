@@ -16,6 +16,7 @@
 //    know CheckPqcSignature cannot submit; a client that registers it can; Eve binds a key and
 //    sends a hybrid transaction; a legacy transaction from Eve is rejected.
 // 4. Governance schedules set_code(124), which is runtime 122's code; Dave executes it.
+// 3b. Recovery for a lost PQC key: request_unbind, cancel, finish after the delay.
 // 5. Runtime 124 carries a cleanup migration: Eve's deposit comes back and the PqcKeys storage
 //    is cleared. Eve's PQC protection is gone, as expected for a rollback.
 import { spawn, spawnSync } from 'node:child_process';
@@ -208,6 +209,46 @@ const d = await connect(`ws://127.0.0.1:${NODES.A.rpc}`, signer);
   check('123: a new binding fails while closed', !bound, r.ok ? `submitted, bound: ${bound}` : r.error?.slice(0, 60));
   await governanceCall(api.tx.pqcKeys.setBindingClosed(false), 'reopen bindings');
   check('123: governance reopens bindings', (await api.query.pqcKeys.bindingClosed()).isFalse);
+}
+{
+  // Recovery for a lost PQC key: Ferdie binds, then "loses" the key. request_unbind and
+  // finish_unbind need only Sr25519; the delay is 20 blocks in this devnet build (30 days on a
+  // real network). The owner can stop a request with the PQC key.
+  const SEED_F = '77'.repeat(32);
+  const f = await submit(api, api.tx.balances.transferKeepAlive(ferdie.address, 10n * 10n ** 12n), dave);
+  if (!f.ok) throw new Error(`funding Ferdie: ${f.error}`);
+  const call = (name) => d.api.tx.pqcKeys[name]().method.toU8a();
+  const pending = async () => (await api.query.pqcKeys.pendingUnbind(ferdie.address)).unwrapOr(null)?.toNumber() ?? null;
+  const bound = async () => (await api.query.pqcKeys.pqcKeys(ferdie.address)).isSome;
+  const legacy = async (xt) => { const r = await d.send(xt); return r.ok ? !!(await d.waitIncluded(xt, 90)) : r.error; };
+  let n = await d.nonceOf(ferdie);
+  check('123 recovery: Ferdie binds a key', (await legacy(d.extrinsic(ferdie, d.bindCall(ferdie, SEED_F), n++, null))) === true && (await bound()));
+
+  const r1 = await legacy(d.extrinsic(ferdie, call('requestUnbind'), n++, null));
+  const at = await pending();
+  check('123 recovery: request_unbind with Sr25519 alone is included', r1 === true && at !== null, `executable at #${at}`);
+  const remark = await d.send(d.extrinsic(ferdie, d.remark('legacy while pending'), n, null));
+  check('123 recovery: other Sr25519-only transactions are still rejected', !remark.ok, remark.error?.slice(0, 60));
+  const wrapped = d.api.tx.multisig.asMultiThreshold1([dave.address], d.api.tx.pqcKeys.requestUnbind()).method.toU8a();
+  const w = await d.send(d.extrinsic(ferdie, wrapped, n, null));
+  check('123 recovery: a wrapped request (multisig) needs the PQC signature', !w.ok, w.error?.slice(0, 60));
+  const early = await legacy(d.extrinsic(ferdie, call('finishUnbind'), n++, null));
+  check('123 recovery: finish_unbind before the delay leaves the key bound', early === true && (await bound()) && (await pending()) === at, `best #${await best()} < #${at}`);
+
+  const c = await d.send(d.hybrid(ferdie, SEED_F, call('cancelUnbind'), n++));
+  await waitFor(async () => (await pending()) === null, 60, 'the cancel');
+  check('123 recovery: the owner cancels with the PQC key', c.ok && (await pending()) === null && (await bound()));
+
+  const reserved = (await api.query.system.account(ferdie.address)).data.reserved.toBigInt();
+  await legacy(d.extrinsic(ferdie, call('requestUnbind'), n++, null));
+  const at2 = await pending();
+  await waitFor(async () => (await best()) >= at2, 300, 'the unbind delay');
+  const fin = await legacy(d.extrinsic(ferdie, call('finishUnbind'), n++, null));
+  const after = (await api.query.system.account(ferdie.address)).data.reserved.toBigInt();
+  check('123 recovery: after the delay finish_unbind removes the key and releases the deposit',
+    fin === true && !(await bound()) && (await pending()) === null && after < reserved, `reserved ${reserved} -> ${after}`);
+  const back = await legacy(d.extrinsic(ferdie, d.remark('legacy again'), n++, null));
+  check('123 recovery: Ferdie is legacy again', back === true);
 }
 const eveBefore = (await api.query.system.account(eve.address)).data;
 info('Eve on 123', `free ${eveBefore.free}, reserved ${eveBefore.reserved}`);

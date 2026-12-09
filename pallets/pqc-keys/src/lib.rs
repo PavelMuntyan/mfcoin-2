@@ -4,8 +4,9 @@
 //! from that account must also carry an ML-DSA-65 signature in the [`CheckPqcSignature`]
 //! transaction extension (hybrid state). See `docs/PQC-SPEC-11.3.md`.
 //!
-//! Prototype scope: `request_unbind`/`cancel_unbind`/`finish_unbind` (recovery for a lost PQC
-//! key) are specified but not implemented here.
+//! Recovery for a lost PQC key: `request_unbind` (Sr25519 alone), then `finish_unbind` after
+//! `UnbindDelay` blocks. The owner, who still holds the PQC key, stops a request with a hybrid
+//! `cancel_unbind`, `rotate_pqc_key` or `unbind_pqc_key`.
 
 #![cfg_attr(not(feature = "std"), no_std)]
 
@@ -146,6 +147,11 @@ pub mod pallet {
 		/// The governance account (the multisig on Main Net). It can close and reopen new bindings
 		/// at once, without a runtime upgrade: closing is the first response to a verifier bug.
 		type GovernanceAccount: Get<Option<Self::AccountId>>;
+		/// Blocks between `request_unbind` and the earliest `finish_unbind`. Long, because an
+		/// attacker with only the Sr25519 key can also request: the delay gives the owner time to
+		/// see the event and cancel with the PQC key.
+		#[pallet::constant]
+		type UnbindDelay: Get<BlockNumberFor<Self>>;
 		type WeightInfo: WeightInfo;
 	}
 
@@ -157,6 +163,11 @@ pub mod pallet {
 	#[pallet::storage]
 	pub type BindingClosed<T: Config> = StorageValue<_, bool, ValueQuery>;
 
+	/// Pending recovery unbinds: the first block at which `finish_unbind` succeeds. The account
+	/// stays hybrid until then.
+	#[pallet::storage]
+	pub type PendingUnbind<T: Config> = StorageMap<_, Blake2_128Concat, T::AccountId, BlockNumberFor<T>>;
+
 	#[pallet::event]
 	#[pallet::generate_deposit(pub(super) fn deposit_event)]
 	pub enum Event<T: Config> {
@@ -164,6 +175,11 @@ pub mod pallet {
 		KeyRotated { who: T::AccountId },
 		KeyUnbound { who: T::AccountId },
 		BindingClosedSet { closed: bool },
+		/// A recovery unbind was requested with the Sr25519 key alone. Wallets must warn the owner:
+		/// unless it is cancelled with the PQC key, the binding ends at `executable_at`.
+		UnbindRequested { who: T::AccountId, executable_at: BlockNumberFor<T> },
+		/// A pending recovery unbind was cancelled, by `cancel_unbind`, a rotation or an unbind.
+		UnbindCancelled { who: T::AccountId },
 	}
 
 	#[pallet::error]
@@ -176,6 +192,12 @@ pub mod pallet {
 		BadProof,
 		/// Governance has closed new bindings.
 		BindingClosed,
+		/// A recovery unbind is already pending for this account.
+		UnbindPending,
+		/// No recovery unbind is pending for this account.
+		NoPendingUnbind,
+		/// The unbind delay has not passed yet.
+		UnbindTooEarly,
 	}
 
 	#[pallet::call]
@@ -224,6 +246,7 @@ pub mod pallet {
 			record.deposit = deposit;
 			record.bound_at = frame_system::Pallet::<T>::block_number();
 			PqcKeys::<T>::insert(&who, record);
+			Self::cancel_pending(&who);
 			Self::deposit_event(Event::KeyRotated { who });
 			Ok(())
 		}
@@ -233,12 +256,8 @@ pub mod pallet {
 		#[pallet::weight(T::WeightInfo::unbind_pqc_key())]
 		pub fn unbind_pqc_key(origin: OriginFor<T>) -> DispatchResult {
 			let who = ensure_signed(origin)?;
-			let record = PqcKeys::<T>::take(&who).ok_or(Error::<T>::NotBound)?;
-			if !record.deposit.is_zero() {
-				T::Currency::release(&HoldReason::PqcKey.into(), &who, record.deposit, Precision::BestEffort)?;
-			}
-			Self::deposit_event(Event::KeyUnbound { who });
-			Ok(())
+			Self::cancel_pending(&who);
+			Self::remove_key(who)
 		}
 
 		/// Open or close new bindings. Root, or the governance account directly: the governance
@@ -255,6 +274,43 @@ pub mod pallet {
 			Self::deposit_event(Event::BindingClosedSet { closed });
 			Ok(())
 		}
+
+		/// Start the recovery for a lost PQC key. Valid with the Sr25519 signature alone: this and
+		/// `finish_unbind` are the only calls a hybrid account may send without a PQC signature,
+		/// and only as top-level calls (see [`CheckPqcSignature`]).
+		#[pallet::call_index(4)]
+		#[pallet::weight(T::WeightInfo::request_unbind())]
+		pub fn request_unbind(origin: OriginFor<T>) -> DispatchResult {
+			let who = ensure_signed(origin)?;
+			ensure!(PqcKeys::<T>::contains_key(&who), Error::<T>::NotBound);
+			ensure!(!PendingUnbind::<T>::contains_key(&who), Error::<T>::UnbindPending);
+			let executable_at = frame_system::Pallet::<T>::block_number().saturating_add(T::UnbindDelay::get());
+			PendingUnbind::<T>::insert(&who, executable_at);
+			Self::deposit_event(Event::UnbindRequested { who, executable_at });
+			Ok(())
+		}
+
+		/// Cancel a pending recovery unbind. Hybrid: proves the PQC key is not lost.
+		#[pallet::call_index(5)]
+		#[pallet::weight(T::WeightInfo::cancel_unbind())]
+		pub fn cancel_unbind(origin: OriginFor<T>) -> DispatchResult {
+			let who = ensure_signed(origin)?;
+			ensure!(PendingUnbind::<T>::contains_key(&who), Error::<T>::NoPendingUnbind);
+			Self::cancel_pending(&who);
+			Ok(())
+		}
+
+		/// Finish a recovery unbind once `UnbindDelay` has passed: removes the key and releases the
+		/// deposit. Valid with the Sr25519 signature alone.
+		#[pallet::call_index(6)]
+		#[pallet::weight(T::WeightInfo::finish_unbind())]
+		pub fn finish_unbind(origin: OriginFor<T>) -> DispatchResult {
+			let who = ensure_signed(origin)?;
+			let executable_at = PendingUnbind::<T>::get(&who).ok_or(Error::<T>::NoPendingUnbind)?;
+			ensure!(frame_system::Pallet::<T>::block_number() >= executable_at, Error::<T>::UnbindTooEarly);
+			PendingUnbind::<T>::remove(&who);
+			Self::remove_key(who)
+		}
 	}
 
 	impl<T: Config> Pallet<T> {
@@ -262,6 +318,22 @@ pub mod pallet {
 		pub fn bind_message(who: &T::AccountId, public: &PqcPublicKey) -> alloc::vec::Vec<u8> {
 			let genesis = frame_system::Pallet::<T>::block_hash(BlockNumberFor::<T>::zero());
 			(genesis, who, public).encode()
+		}
+
+		/// Remove a pending recovery unbind, if any, and say so.
+		fn cancel_pending(who: &T::AccountId) {
+			if PendingUnbind::<T>::take(who).is_some() {
+				Self::deposit_event(Event::UnbindCancelled { who: who.clone() });
+			}
+		}
+
+		fn remove_key(who: T::AccountId) -> DispatchResult {
+			let record = PqcKeys::<T>::take(&who).ok_or(Error::<T>::NotBound)?;
+			if !record.deposit.is_zero() {
+				T::Currency::release(&HoldReason::PqcKey.into(), &who, record.deposit, Precision::BestEffort)?;
+			}
+			Self::deposit_event(Event::KeyUnbound { who });
+			Ok(())
 		}
 
 		fn check_proof(who: &T::AccountId, public: &PqcPublicKey, proof: &PqcSignature) -> bool {

@@ -19,6 +19,9 @@ pub trait WeightInfo {
 	fn rotate_pqc_key() -> Weight;
 	fn unbind_pqc_key() -> Weight;
 	fn set_binding_closed() -> Weight;
+	fn request_unbind() -> Weight;
+	fn cancel_unbind() -> Weight;
+	fn finish_unbind() -> Weight;
 	/// `CheckPqcSignature` on a transaction without a PQC signature.
 	fn check_legacy() -> Weight;
 	/// `CheckPqcSignature` on a hybrid transaction, including ML-DSA-65 verification.
@@ -44,6 +47,19 @@ impl<T: frame_system::Config> WeightInfo for SubstrateWeight<T> {
 	fn set_binding_closed() -> Weight {
 		Weight::from_parts(6_000_000, 0).saturating_add(T::DbWeight::get().writes(1))
 	}
+	/// Reads `PqcKeys` and `PendingUnbind`; writes `PendingUnbind`. Not measured yet: set from
+	/// `set_binding_closed`-like storage work with a 4× margin.
+	fn request_unbind() -> Weight {
+		Weight::from_parts(25_000_000, 5486).saturating_add(T::DbWeight::get().reads_writes(2, 1))
+	}
+	/// Reads and writes `PendingUnbind`. Not measured yet.
+	fn cancel_unbind() -> Weight {
+		Weight::from_parts(20_000_000, 3000).saturating_add(T::DbWeight::get().reads_writes(1, 1))
+	}
+	/// Like `unbind_pqc_key` plus `PendingUnbind`. Not measured yet: `unbind_pqc_key` with a margin.
+	fn finish_unbind() -> Weight {
+		Weight::from_parts(80_000_000, 8486).saturating_add(T::DbWeight::get().reads_writes(3, 3))
+	}
 	/// Reads `PqcKeys`, which is empty for a legacy account.
 	fn check_legacy() -> Weight {
 		Weight::from_parts(4_100_000, 5486).saturating_add(T::DbWeight::get().reads(1))
@@ -59,6 +75,9 @@ impl WeightInfo for () {
 	fn rotate_pqc_key() -> Weight { Weight::zero() }
 	fn unbind_pqc_key() -> Weight { Weight::zero() }
 	fn set_binding_closed() -> Weight { Weight::zero() }
+	fn request_unbind() -> Weight { Weight::zero() }
+	fn cancel_unbind() -> Weight { Weight::zero() }
+	fn finish_unbind() -> Weight { Weight::zero() }
 	fn check_legacy() -> Weight { Weight::zero() }
 	fn check_hybrid() -> Weight { Weight::zero() }
 }

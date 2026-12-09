@@ -94,7 +94,11 @@ where
 			(None, Some(_)) if source == TransactionSource::InBlock =>
 				return Err(InvalidTransaction::BadProof.into()),
 			(None, Some(_)) => valid.requires.push(bound_tag(who)),
-			// The account is hybrid: a classical signature alone is not enough.
+			// The account is hybrid: a classical signature alone is not enough, except for the two
+			// recovery calls for a lost PQC key. Only as the top-level call: wrapped in a batch,
+			// proxy or multisig they need the PQC signature like everything else.
+			(Some(_), None)
+				if matches!(call.is_sub_type(), Some(Call::request_unbind {} | Call::finish_unbind {})) => {},
 			(Some(_), None) => return Err(InvalidTransaction::BadProof.into()),
 			(Some(record), Some(sig)) => {
 				let msg = transaction_message(who, inherited_implication);

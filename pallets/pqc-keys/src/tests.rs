@@ -205,3 +205,102 @@ fn encoding_sizes() {
 	// Option tag + enum variant + compact length (2 bytes for 3,309) + signature.
 	assert_eq!(CheckPqcSignature::<Test>::hybrid(sign(&sk, CONTEXT_TX, b"x")).encode().len(), 1 + 1 + 2 + ML_DSA_65_SIGNATURE);
 }
+
+fn events() -> Vec<Event<Test>> {
+	System::events()
+		.into_iter()
+		.filter_map(|r| if let RuntimeEvent::Pqc(e) = r.event { Some(e) } else { None })
+		.collect()
+}
+
+#[test]
+fn recovery_unbind_waits_for_the_delay_and_releases_the_deposit() {
+	new_test_ext().execute_with(|| {
+		bind(ALICE, 1);
+		let free = Balances::free_balance(ALICE);
+		assert_noop!(Pqc::finish_unbind(RuntimeOrigin::signed(ALICE)), Error::<Test>::NoPendingUnbind);
+		assert_ok!(Pqc::request_unbind(RuntimeOrigin::signed(ALICE)));
+		assert_eq!(pallet::PendingUnbind::<Test>::get(ALICE), Some(1 + UNBIND_DELAY));
+		assert!(events().contains(&Event::UnbindRequested { who: ALICE, executable_at: 1 + UNBIND_DELAY }));
+		assert_noop!(Pqc::request_unbind(RuntimeOrigin::signed(ALICE)), Error::<Test>::UnbindPending);
+		// Still hybrid during the delay.
+		System::set_block_number(UNBIND_DELAY);
+		assert_noop!(Pqc::finish_unbind(RuntimeOrigin::signed(ALICE)), Error::<Test>::UnbindTooEarly);
+		assert!(pallet::PqcKeys::<Test>::contains_key(ALICE));
+		System::set_block_number(1 + UNBIND_DELAY);
+		assert_ok!(Pqc::finish_unbind(RuntimeOrigin::signed(ALICE)));
+		assert!(!pallet::PqcKeys::<Test>::contains_key(ALICE));
+		assert!(!pallet::PendingUnbind::<Test>::contains_key(ALICE));
+		assert_eq!(Balances::balance_on_hold(&HoldReason::PqcKey.into(), &ALICE), 0);
+		assert_eq!(Balances::free_balance(ALICE), free + Pallet::<Test>::deposit_for());
+		assert!(events().contains(&Event::KeyUnbound { who: ALICE }));
+	});
+}
+
+#[test]
+fn recovery_unbind_needs_a_bound_key() {
+	new_test_ext().execute_with(|| {
+		assert_noop!(Pqc::request_unbind(RuntimeOrigin::signed(BOB)), Error::<Test>::NotBound);
+		assert_noop!(Pqc::cancel_unbind(RuntimeOrigin::signed(BOB)), Error::<Test>::NoPendingUnbind);
+	});
+}
+
+#[test]
+fn the_owner_stops_a_recovery_unbind_with_the_pqc_key() {
+	new_test_ext().execute_with(|| {
+		// cancel_unbind
+		bind(ALICE, 1);
+		assert_ok!(Pqc::request_unbind(RuntimeOrigin::signed(ALICE)));
+		assert_ok!(Pqc::cancel_unbind(RuntimeOrigin::signed(ALICE)));
+		assert!(!pallet::PendingUnbind::<Test>::contains_key(ALICE));
+		assert!(events().contains(&Event::UnbindCancelled { who: ALICE }));
+		System::set_block_number(1 + UNBIND_DELAY);
+		assert_noop!(Pqc::finish_unbind(RuntimeOrigin::signed(ALICE)), Error::<Test>::NoPendingUnbind);
+		assert!(pallet::PqcKeys::<Test>::contains_key(ALICE));
+
+		// A rotation also cancels: the attacker cannot finish against the new key.
+		assert_ok!(Pqc::request_unbind(RuntimeOrigin::signed(ALICE)));
+		let (public, sk) = keypair(2);
+		let p = proof(ALICE, &public, &sk);
+		assert_ok!(Pqc::rotate_pqc_key(RuntimeOrigin::signed(ALICE), Box::new(public), p));
+		assert!(!pallet::PendingUnbind::<Test>::contains_key(ALICE));
+
+		// And a normal unbind leaves no pending entry behind.
+		assert_ok!(Pqc::request_unbind(RuntimeOrigin::signed(ALICE)));
+		assert_ok!(Pqc::unbind_pqc_key(RuntimeOrigin::signed(ALICE)));
+		assert!(!pallet::PendingUnbind::<Test>::contains_key(ALICE));
+		bind(ALICE, 3);
+		System::set_block_number(10 * UNBIND_DELAY);
+		assert_noop!(Pqc::finish_unbind(RuntimeOrigin::signed(ALICE)), Error::<Test>::NoPendingUnbind);
+	});
+}
+
+#[test]
+fn only_the_recovery_calls_skip_the_pqc_signature() {
+	new_test_ext().execute_with(|| {
+		let sk = bind(ALICE, 1);
+		let request = RuntimeCall::Pqc(Call::request_unbind {});
+		let finish = RuntimeCall::Pqc(Call::finish_unbind {});
+		let cancel = RuntimeCall::Pqc(Call::cancel_unbind {});
+		let unbind = RuntimeCall::Pqc(Call::unbind_pqc_key {});
+		assert_ok!(check(CheckPqcSignature::legacy(), ALICE, &request));
+		assert_ok!(check(CheckPqcSignature::legacy(), ALICE, &finish));
+		// Cancelling proves the key is not lost, so it must be hybrid; so must everything else.
+		assert_eq!(check(CheckPqcSignature::legacy(), ALICE, &cancel), Err(BAD));
+		assert_eq!(check(CheckPqcSignature::legacy(), ALICE, &unbind), Err(BAD));
+		assert_eq!(check(CheckPqcSignature::legacy(), ALICE, &remark()), Err(BAD));
+		assert_ok!(check(CheckPqcSignature::hybrid(tx_sig(ALICE, &cancel, &sk)), ALICE, &cancel));
+		// A hybrid request is fine too, but a wrong signature is not.
+		assert_ok!(check(CheckPqcSignature::hybrid(tx_sig(ALICE, &request, &sk)), ALICE, &request));
+		let (_, other) = keypair(9);
+		assert_eq!(check(CheckPqcSignature::hybrid(tx_sig(ALICE, &request, &other)), ALICE, &request), Err(BAD));
+		// Also inside a block.
+		let in_block = |call: &RuntimeCall| {
+			CheckPqcSignature::<Test>::legacy()
+				.validate_only(Some(ALICE).into(), call, &DispatchInfo::default(), 0, InBlock, 0)
+				.map(|_| ())
+		};
+		assert_ok!(in_block(&request));
+		assert_eq!(in_block(&remark()), Err(BAD));
+	});
+}

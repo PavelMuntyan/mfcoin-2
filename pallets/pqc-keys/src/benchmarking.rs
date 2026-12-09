@@ -91,6 +91,37 @@ mod benchmarks {
 	}
 
 	#[benchmark]
+	fn request_unbind() {
+		let caller = funded::<T>();
+		bind_for::<T>(&caller, 1);
+		#[extrinsic_call]
+		request_unbind(RawOrigin::Signed(caller.clone()));
+		assert!(PendingUnbind::<T>::contains_key(&caller));
+	}
+
+	#[benchmark]
+	fn cancel_unbind() {
+		let caller = funded::<T>();
+		bind_for::<T>(&caller, 1);
+		Pallet::<T>::request_unbind(RawOrigin::Signed(caller.clone()).into()).expect("request works");
+		#[extrinsic_call]
+		cancel_unbind(RawOrigin::Signed(caller.clone()));
+		assert!(!PendingUnbind::<T>::contains_key(&caller));
+	}
+
+	#[benchmark]
+	fn finish_unbind() {
+		let caller = funded::<T>();
+		bind_for::<T>(&caller, 1);
+		Pallet::<T>::request_unbind(RawOrigin::Signed(caller.clone()).into()).expect("request works");
+		let at = frame_system::Pallet::<T>::block_number().saturating_add(<T::UnbindDelay as frame_support::traits::Get<_>>::get());
+		frame_system::Pallet::<T>::set_block_number(at);
+		#[extrinsic_call]
+		finish_unbind(RawOrigin::Signed(caller.clone()));
+		assert!(!pallet::PqcKeys::<T>::contains_key(&caller));
+	}
+
+	#[benchmark]
 	fn check_legacy() {
 		let caller = funded::<T>();
 		let call: T::RuntimeCall = frame_system::Call::<T>::remark { remark: vec![0; 32] }.into();

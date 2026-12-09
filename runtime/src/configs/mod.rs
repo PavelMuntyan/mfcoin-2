@@ -291,6 +291,12 @@ mod tests {
 	}
 }
 
+/// Recovery delay for a lost PQC key (spec 11.3, section 4): 30 days. Devnet builds use 20 blocks.
+#[cfg(feature = "devnet-fast-governance")]
+pub type PqcUnbindDelay = ConstU32<20>;
+#[cfg(not(feature = "devnet-fast-governance"))]
+pub type PqcUnbindDelay = ConstU32<{ 30 * DAYS }>;
+
 impl pallet_pqc_keys::Config for Runtime {
 	type RuntimeHoldReason = RuntimeHoldReason;
 	type Currency = Balances;
@@ -298,5 +304,6 @@ impl pallet_pqc_keys::Config for Runtime {
 	type DepositBase = ConstU128<{ 10 * EXISTENTIAL_DEPOSIT }>;
 	type DepositPerByte = ConstU128<{ 100 * MICRO_UNIT }>;
 	type GovernanceAccount = pallet_mfc_governance::RuntimeGovernanceAccount<Runtime>;
+	type UnbindDelay = PqcUnbindDelay;
 	type WeightInfo = pallet_pqc_keys::weights::SubstrateWeight<Runtime>;
 }
