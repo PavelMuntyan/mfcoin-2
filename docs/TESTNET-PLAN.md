@@ -41,7 +41,8 @@ Non-goals:
 | Addresses | `tmfcx`, the Testnet HRP built into runtime 117 (`primitives/address`); a new HRP would need a runtime change, and Testnet 115, the only other `tmfcx` chain, is retired. The genesis hash check in the wallet keeps the two apart |
 | PoW | the Main Net algorithm and retargeting, lower initial difficulty; open to public miners |
 | GRANDPA | 4 validators, one per host (section 4) |
-| Governance | multisig of the keys `test117-gov-01` … `test117-gov-04` (section 5), the same pallet and delays as Main Net |
+| Governance | 2-of-3 multisig of `test117-gov-01` … `test117-gov-03`, like Main Net: `tmfcx1qqvn2xfvcdq0u5ykp7s24npq4qhsy6ke62qt79wyt6aahuqpz9jewj4n5h6` (section 5) |
+| Treasury | `test117-gov-04`, the reward Treasury account; it tops up the faucet |
 | Rewards, relayer, Explorer, API | the Main Net software, with the Testnet manifest; Explorer under a separate path |
 | Release manifest | `releases/testnet2.json`, checked by `check-release-manifest.mjs`; preflight on every validator from day one |
 
@@ -53,7 +54,7 @@ Non-goals:
 | Validator T2 | Node 2 (office) | next to Main Net validator 4; Testnet 115 data (33 GB) can be deleted to free space |
 | Validator T3 | Node 3 (Scaleway) | next to Main Net validator 3 |
 | Validator T4 | Node 4 (Vultr New York) | next to Main Net validator 2 |
-| Independent node | an operator outside the team | the gate's independent node; a validator candidate counts their 14 days with it |
+| Independent node | a validator candidate outside the team, as a full node (not a validator) | the gate's independent node; the candidate counts their 14 days with it |
 | Archive node, Explorer indexer, relayer | Avena | where the Testnet 115 Explorer runs today |
 | Boot nodes | Nodes 3 and 4 | |
 
@@ -73,7 +74,8 @@ The loss on Testnet 115 sets the rules:
    - `test117-gov-03`: `tmfcx1qq8y8wmsfx8hfguzn03wf80h5psvnyfptngs8rq5p4gkm9y3v2c8k9uvfs2`
    - `test117-gov-04`: `tmfcx1qpn8rz9de57eaxnv38ygdaa6a6xl2ank5p244kxztpcud2n65utqgyjpxcc`
 2. Each key has two encrypted backups in two different places, and the owner keeps the passwords apart from them.
-3. Before launch, a restore drill: the owner signs a remark from each restored backup on a throwaway chain.
+3. Restore drill, passed on 2026-12-09 on a throwaway dev chain: gov-01 + gov-02 and gov-03 + gov-01 each executed a
+   multisig remark, gov-04 signed a transfer. Repeat it from the 1Password copies before launch.
 4. Execution stays permissionless: a separate executor account with no governance power submits `execute`.
 5. No cleanup job may touch a directory that holds key material; scripts get an explicit allow list.
 
@@ -117,18 +119,14 @@ After the independent review of stages 11.2 to 11.4:
 ## 9. Testnet 115
 
 Retired on 2026-12-09 (owner's decision): its four validators, archive node and relayers on Node 2 were stopped at
-finalized block 206,681 (`0x78ca7bc6…02498`, genesis `0xdb6842ad…39092`). The data stays on disk until the owner
-approves deleting it. The Explorer keeps the indexed history read-only. Candidate validators count their 14 days on
+finalized block 206,681 (`0x78ca7bc6…02498`, genesis `0xdb6842ad…39092`) and their data deleted; the CPU miner on Avena
+was stopped. The Explorer keeps the indexed history read-only. Candidate validators count their 14 days on
 Testnet 2.
 
 ## 10. Decisions
 
-Taken on 2026-12-09: validators on Nodes 1 to 4, HRP `tmfcx`, governance key names, Testnet 115 retired, a Treasury
-faucet.
+Taken on 2026-12-09: validators on Nodes 1 to 4; HRP `tmfcx`; governance 2 of 3 (gov-01 to gov-03) with gov-04 as the
+Treasury; the independent node is a validator candidate's full node; a Treasury faucet; Testnet 115 retired and its
+data deleted.
 
-Open:
-1. Who runs the independent node.
-2. The governance threshold: 3 of 4 signers (the minimum the chain spec builder allows for four), or 2 of 3 like Main
-   Net with the fourth key kept as the Treasury account.
-3. The restore drill date for the four keys.
-4. Deleting the Testnet 115 data on Node 2.
+Next: build the genesis from these keys, then the owner's «да» to launch.
