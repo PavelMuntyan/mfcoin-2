@@ -4,6 +4,10 @@
 //! - Apple M2 Pro laptop: check_hybrid 204 µs, bind 265 µs; Sr25519 baseline 34.6 µs.
 //! - GitHub runner, AMD EPYC 9V74 (4 vCPU): check_hybrid 352 µs, bind 438 µs; Sr25519 38 µs.
 //!   This is workflow `.github/workflows/pqc-weights.yml`, run 48138619546.
+//! - Recovery calls (`request_unbind`, `cancel_unbind`, `finish_unbind`): run 48217104406 landed on
+//!   an Intel Xeon 6975P-C runner, where bind took 333 µs instead of 438 µs. Their weights are the
+//!   Xeon times multiplied by 438.3 / 332.7 = 1.317, to stay on the EPYC scale. Proof sizes add
+//!   `PendingUnbind` (2,527) and `Balances::Holds` (2,542) to the 988-byte base.
 //! Neither is the reference validator machine: rerun there before any Testnet use.
 //!
 //! Sr25519 verification runs as a native host function; ML-DSA-65 runs inside the Wasm runtime,
@@ -47,18 +51,17 @@ impl<T: frame_system::Config> WeightInfo for SubstrateWeight<T> {
 	fn set_binding_closed() -> Weight {
 		Weight::from_parts(6_000_000, 0).saturating_add(T::DbWeight::get().writes(1))
 	}
-	/// Reads `PqcKeys` and `PendingUnbind`; writes `PendingUnbind`. Not measured yet: set from
-	/// `set_binding_closed`-like storage work with a 4× margin.
+	/// Reads `PqcKeys` and `PendingUnbind`; writes `PendingUnbind`. Xeon 16.1 µs, scaled 21.2 µs.
 	fn request_unbind() -> Weight {
-		Weight::from_parts(25_000_000, 5486).saturating_add(T::DbWeight::get().reads_writes(2, 1))
+		Weight::from_parts(21_200_000, 8013).saturating_add(T::DbWeight::get().reads_writes(2, 1))
 	}
-	/// Reads and writes `PendingUnbind`. Not measured yet.
+	/// Reads and writes `PendingUnbind`. Xeon 14.0 µs, scaled 18.5 µs.
 	fn cancel_unbind() -> Weight {
-		Weight::from_parts(20_000_000, 3000).saturating_add(T::DbWeight::get().reads_writes(1, 1))
+		Weight::from_parts(18_500_000, 3515).saturating_add(T::DbWeight::get().reads_writes(1, 1))
 	}
-	/// Like `unbind_pqc_key` plus `PendingUnbind`. Not measured yet: `unbind_pqc_key` with a margin.
+	/// Reads and writes `PendingUnbind`, `PqcKeys` and `Balances::Holds`. Xeon 53.3 µs, scaled 70.2 µs.
 	fn finish_unbind() -> Weight {
-		Weight::from_parts(80_000_000, 8486).saturating_add(T::DbWeight::get().reads_writes(3, 3))
+		Weight::from_parts(70_200_000, 10555).saturating_add(T::DbWeight::get().reads_writes(3, 3))
 	}
 	/// Reads `PqcKeys`, which is empty for a legacy account.
 	fn check_legacy() -> Weight {
