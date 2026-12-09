@@ -144,9 +144,8 @@ https://github.com/PavelMuntyan/mfcoin-2/blob/pqc-lab/docs/PQC-REVIEW-REQUEST.md
 The prototype is about 1,600 lines, the wallet's key code about 830; `fips204` is about 4,300. Nothing is deployed yet. Could you tell us whether this
 fits your team, with a rough estimate of effort, cost and the earliest start date?
 
-Best regards,
-[name]
-MFCoin
+Best regards,  
+The MFCoin team
 
 ## Письмо-запрос (русский)
 
@@ -171,6 +170,5 @@ https://github.com/PavelMuntyan/mfcoin-2/blob/pqc-lab/docs/PQC-REVIEW-REQUEST.md
 Прототип — около 1 600 строк, код ключей в кошельке — около 830, `fips204` — около 4 300. Ничего ещё не развёрнуто. Подскажите, пожалуйста, подходит ли
 это вашей команде, и примерную оценку трудозатрат, стоимости и ближайшую дату начала.
 
-С уважением,
-[имя]
-MFCoin
+С уважением,  
+Команда MFCoin
