@@ -99,13 +99,19 @@ IP address. Testnet coins have no value, so a lost faucet key costs one week's t
 ## 7. First gate: runtime 117 → 122
 
 The same steps Main Net will follow, with the same artifacts:
-1. A governance proposal with the published code hash of runtime 122 and, prepared before it executes, the rollback
-   proposal back to 117.
-2. Execution; the relayer, Explorer and wallet keep working; finality continues.
-3. 24 hours of blocks and finality with the independent node online.
-4. The rollback proposal executes; the chain is back on 117; then forward again to 122.
-5. `releases/mainnet.json` records `testnetGate.status: "passed"` with the Testnet 2 genesis hash, the upgrade block
-   and the rollback date.
+1. A governance proposal with the published code hash of runtime 122 (`0xf31800e2…6d5b`). Scheduled on 2026-12-09:
+   proposal `0xa59eb1c62fa1d262dc2a2a57675b20cde4555a00ba7bc38408d7a12948978aec`, signed by gov-01 and gov-02,
+   `executeAt` 30218, expires 33818. A job on Node 1 (`mfct2-r122-execute`) executes it with an executor key that has no
+   governance power, then runs the post-check.
+2. The rollback target, prepared before the upgrade executes: `frame_system::set_code` accepts only a higher
+   `spec_version`, so "back to 117" is runtime **124**, the on-chain 117 sources (`7cf7e48`) with only `spec_version`
+   raised (123 is taken by the PQC line). Branch `runtime-124-rollback`, CI workflow "Build runtime 124 (rollback to
+   117)", which first reproduces the on-chain 117 hash.
+3. Execution; the relayer, Explorer and wallet keep working; finality continues.
+4. 24 hours of blocks and finality with the independent node online.
+5. The rollback proposal (runtime 124) executes; the chain runs the 117 logic again.
+6. `releases/mainnet.json` records `testnetGate.status: "passed"` with the Testnet 2 genesis hash, the upgrade block
+   and the rollback date. Any later runtime for both networks needs a `spec_version` above 124.
 
 ## 8. Then: hybrid accounts (11.5)
 
