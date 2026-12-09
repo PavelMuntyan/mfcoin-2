@@ -106,7 +106,10 @@ The same steps Main Net will follow, with the same artifacts:
 2. The rollback target, prepared before the upgrade executes: `frame_system::set_code` accepts only a higher
    `spec_version`, so "back to 117" is runtime **124**, the on-chain 117 sources (`7cf7e48`) with only `spec_version`
    raised (123 is taken by the PQC line). Branch `runtime-124-rollback`, CI workflow "Build runtime 124 (rollback to
-   117)", which first reproduces the on-chain 117 hash.
+   117)", which first reproduces the on-chain 117 hash. Built on 2026-12-09 (run 48261852389, branch commit
+   `c866761`): the base build reproduced `0xb7f166eb…78bf`, host imports are identical, and runtime 124 is
+   `0x45a6f4542c98211c8417d0457e5357127c118ac4103464728f6dbb2e00b383aa` (548,557 bytes). It is scheduled with
+   `scripts/runtime122.mjs` in mf-life, `MFCOIN_UPGRADE=rollback` (checks the chain runs 122 first; no migration).
 3. Execution; the relayer, Explorer and wallet keep working; finality continues.
 4. 24 hours of blocks and finality with the independent node online.
 5. The rollback proposal (runtime 124) executes; the chain runs the 117 logic again.
