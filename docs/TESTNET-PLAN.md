@@ -1,7 +1,8 @@
 # Public Testnet 2: plan (draft)
 
-- Status: **approved in outline by the owner on 2026-12-09; nothing is deployed yet.** Testnet 115 was retired the same
-  day (section 9).
+- Status: **launched on 2026-12-09** (owner's «да»): genesis `0xfb9eb1e0…0382a`, manifest
+  [releases/testnet2.json](../releases/testnet2.json), public page https://mf.life/developers/testnet2/. Testnet 115 was
+  retired the same day (section 9).
 - Serves: the public Testnet gate of [RELEASE-PROCESS.md](RELEASE-PROCESS.md) (stage 11.1) and the hybrid-account
   Testnet of the [PQC roadmap](PQC-ROADMAP.md) (stage 11.5).
 
@@ -129,4 +130,6 @@ Taken on 2026-12-09: validators on Nodes 1 to 4; HRP `tmfcx`; governance 2 of 3 
 Treasury; the independent node is a validator candidate's full node; a Treasury faucet; Testnet 115 retired and its
 data deleted.
 
-Next: build the genesis from these keys, then the owner's «да» to launch.
+Launched on 2026-12-09: validators as systemd units `mfcoin-testnet2-validator` (ports 30710, RPC 127.0.0.1:9710,
+`Nice=10`, `MemoryMax=2500M`) on Nodes 1 to 4; CPU miner `mfcoin-testnet2-miner` on Node 2 (2 threads, `Nice=19`,
+rewards to the Treasury). Not yet running: archive node and Explorer, faucet, executor account.

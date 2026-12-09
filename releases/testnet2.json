@@ -1,0 +1,85 @@
+{
+  "schema": 1,
+  "release": "testnet2-genesis-2026-12-09",
+  "network": {
+    "id": "mfcoin2-testnet-2",
+    "name": "MFCoin 2.0 Testnet 2",
+    "genesisHash": "0xfb9eb1e056d815df2090d33f049d1e823430eb7d700cc12eb6949acac470382a"
+  },
+  "source": {
+    "repository": "https://github.com/PavelMuntyan/mfcoin-2",
+    "consensusCommit": "fe62999030d7a2316e1bbd1b63d524fa2955ba4e",
+    "binaryCommit": "fe62999030d7a2316e1bbd1b63d524fa2955ba4e",
+    "toolchain": "1.88.0",
+    "note": "The Main Net release binary; see releases/mainnet.json."
+  },
+  "binary": {
+    "name": "solochain-template-node",
+    "platform": "linux-x86_64",
+    "sha256": "a5f92698f29ac3cb85a39b49421e4521d4ea2186862bf23e1b2d523b6f02c9b4",
+    "versionOutput": "0.1.0-unknown",
+    "reproduced": true,
+    "reproducedBy": "see releases/mainnet.json"
+  },
+  "chainSpec": {
+    "file": "infra/testnet2/chain-spec-raw.json",
+    "sha256": "28bfeb07097fce3a60ff824d5f9b6aacb3336674a58876b69e332a00b9f61953",
+    "consensusSha256": "d70de9b6a847183be6ad9ced9a3007ff43a9b1b42fe101b7ee2259bf27f223af",
+    "consensusFields": [
+      "id",
+      "protocolId",
+      "forkId",
+      "genesis",
+      "codeSubstitutes"
+    ],
+    "genesisBuild": "Plain spec from infra/testnet2/production.testnet2.json (export-chain-spec --chain production), runtimeGenesis.code replaced with the Main Net runtime 117 code read from Main Net storage (Blake2-256 0xb7f166eb\u202678bf), freelandRecords.issuers removed (unknown to runtime 117), then export-chain-spec --raw with the release binary on Node 3."
+  },
+  "runtime": {
+    "specName": "solochain-template-runtime",
+    "specVersion": 117,
+    "transactionVersion": 1,
+    "codeBlake2_256": "0xb7f166eb61484bc13749ce4ee03046eb9be2185b9c8c8eafd45367dd319378bf"
+  },
+  "environment": {
+    "MFCOIN_GRANDPA_JUSTIFICATION_PERIOD": "1"
+  },
+  "governance": {
+    "threshold": 2,
+    "signatories": [
+      "test117-gov-01",
+      "test117-gov-02",
+      "test117-gov-03"
+    ],
+    "account": "5CdkpxuNS9QZ3S4aMGA6MYC9pAjhWqEM4MUniHNHPfZXqPpV",
+    "treasury": "5EP2U6enKg564tWZxMLGMKeCSUkvS1Gi6WrhRRwpSQtePCCh"
+  },
+  "validators": [
+    {
+      "node": "Node 1",
+      "grandpa": "5GoL2dnBhYYGAB1MyjPiZ9dVzMareiu6ri3xxgmahJRdMNxq"
+    },
+    {
+      "node": "Node 2",
+      "grandpa": "5CedBMHks4DiEzzcUE4UyA2DGJ3kEe62cdWCF4jvCAjakMiw"
+    },
+    {
+      "node": "Node 3",
+      "grandpa": "5DSTtbKFQ4E6uvyZE8WbHfrNNoBzaEJk2XZfzZU5bNRwm4pv"
+    },
+    {
+      "node": "Node 4",
+      "grandpa": "5H5jQnNVjivbCoU2uSABUDMyCxs8GCXhZ78oK3qgkDPYX9vH"
+    }
+  ],
+  "testnetGate": {
+    "status": "not-applicable",
+    "reason": "This network is the public Testnet: it is where Main Net runtime changes pass the gate."
+  },
+  "checkpoints": [
+    {
+      "number": 126,
+      "hash": "0x7273aa88c5bb649824976569f0dd286062c5b48b05903be10fb3c0d329f06cf4",
+      "note": "Finalized on all four validators on 2026-12-09, after reward activation at block 100"
+    }
+  ]
+}

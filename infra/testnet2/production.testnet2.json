@@ -1,0 +1,40 @@
+{
+ "network": {
+  "name": "MFCoin 2.0 Testnet 2",
+  "id": "mfcoin2-testnet-2"
+ },
+ "validators": [
+  "5GoL2dnBhYYGAB1MyjPiZ9dVzMareiu6ri3xxgmahJRdMNxq",
+  "5CedBMHks4DiEzzcUE4UyA2DGJ3kEe62cdWCF4jvCAjakMiw",
+  "5DSTtbKFQ4E6uvyZE8WbHfrNNoBzaEJk2XZfzZU5bNRwm4pv",
+  "5H5jQnNVjivbCoU2uSABUDMyCxs8GCXhZ78oK3qgkDPYX9vH"
+ ],
+ "governanceSignatories": [
+  "5CPQeYpe5FNq2LMo7CLYhbHSznAR1LeK4q5co1xaNAE3hFnR",
+  "5CoebasPh2Gijh4j2stK6onpivQNapMAoV38mRYdqzW3evZX",
+  "5DfZcxi3vqeKAHyydfVhKBX9MU85d39zuPqW1XSkqsjpUXSK"
+ ],
+ "governanceThreshold": 2,
+ "endowedAccounts": [
+  [
+   "5EP2U6enKg564tWZxMLGMKeCSUkvS1Gi6WrhRRwpSQtePCCh",
+   100000000000000000
+  ],
+  [
+   "5CoebasPh2Gijh4j2stK6onpivQNapMAoV38mRYdqzW3evZX",
+   100000000000000
+  ],
+  [
+   "5DfZcxi3vqeKAHyydfVhKBX9MU85d39zuPqW1XSkqsjpUXSK",
+   100000000000000
+  ],
+  [
+   "5CPQeYpe5FNq2LMo7CLYhbHSznAR1LeK4q5co1xaNAE3hFnR",
+   100000000000000
+  ]
+ ],
+ "rewards": {
+  "activationBlock": 100,
+  "treasuryAccount": "5EP2U6enKg564tWZxMLGMKeCSUkvS1Gi6WrhRRwpSQtePCCh"
+ }
+}
