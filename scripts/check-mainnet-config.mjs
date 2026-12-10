@@ -7,8 +7,8 @@ const { founderPayouts } = JSON.parse(readFileSync(new URL("../founder-payouts.m
 const source = readFileSync(new URL("../production.mainnet.json", import.meta.url), "utf8");
 const example = JSON.parse(readFileSync(new URL("../production.example.json", import.meta.url), "utf8"));
 
-assert.equal(config.network.name, "MFCoin 2.0 Mainnet");
-assert.equal(config.network.id, "mfcoin2-mainnet");
+assert.equal(config.network.name, "MFCoin 2.0 Mainnet MFC20");
+assert.equal(config.network.id, "mfcoin2-mainnet-mfc20");
 assert.equal(config.validators.length, 4);
 assert.equal(new Set(config.validators).size, config.validators.length);
 assert.equal(founderPayouts.length, 4);
@@ -19,9 +19,8 @@ assert.ok(!config.validators.some((account) => founderPayouts.includes(account))
 assert.equal(config.governanceSignatories.length, 3);
 assert.equal(new Set(config.governanceSignatories).size, config.governanceSignatories.length);
 assert.deepEqual(config.governanceSignatories, [...config.governanceSignatories].sort());
-assert.equal(config.endowedAccounts.length, 1);
-assert.equal(config.endowedAccounts[0][0], config.rewards.treasuryAccount);
-assert.equal(config.endowedAccounts[0][1], 1_000_000_000_000);
+// The MFC20 genesis carries balances migrated from the previous chain, not config endowments.
+assert.deepEqual(config.endowedAccounts, []);
 assert.ok(config.rewards.activationBlock > 0);
 assert.ok(config.validators.every((account) => !example.validators.includes(account)));
 assert.ok(config.governanceSignatories.every((account) => !example.governanceSignatories.includes(account)));
@@ -35,6 +34,5 @@ console.log(JSON.stringify({
   assignedPowPayouts: founderPayouts.slice(0, config.validators.length),
   governanceSignatories: config.governanceSignatories.length,
   endowedAccounts: config.endowedAccounts.length,
-  treasuryBaseUnits: config.endowedAccounts[0][1],
   activationBlock: config.rewards.activationBlock
 }));

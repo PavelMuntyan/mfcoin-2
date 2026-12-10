@@ -64,4 +64,4 @@ Further independent review, including external security professionals and reprod
 - [Regression scripts](https://github.com/PavelMuntyan/mfcoin-2/tree/main/scripts)
 - [Main Net operations runbook](https://github.com/PavelMuntyan/mfcoin-2/blob/main/infra/mainnet/RUNBOOK.md)
 - [Reproducible build verification](REPRODUCIBLE-BUILDS.md)
-- [Main Net candidate configuration](https://github.com/PavelMuntyan/mfcoin-2/blob/main/production.mainnet.json)
+- [Main Net configuration](https://github.com/PavelMuntyan/mfcoin-2/blob/main/production.mainnet.json)

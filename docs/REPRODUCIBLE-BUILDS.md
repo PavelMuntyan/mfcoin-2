@@ -83,23 +83,21 @@ cause is not known.
 
 ## Verify Main Net genesis without starting a node
 
-Export the raw specification with the public candidate configuration:
+The live Main Net (`mfcoin2-mainnet-mfc20`) started from a genesis that carries balances migrated from the previous chain, so it cannot be regenerated from `production.mainnet.json` alone. Verify the published raw specification against that configuration instead:
 
 ```sh
-export MFCOIN_PRODUCTION_CONFIG="$PWD/production.mainnet.json"
-./target/release/solochain-template-node export-chain-spec --raw --chain production > chain-spec-raw.json
+curl -fsS https://mf.life/api/mainnet/chain-spec -o chain-spec-raw.json
+MFC_MAINNET_RAW_SPEC=chain-spec-raw.json node scripts/verify-mainnet-genesis.mjs
 ```
 
-Run `scripts/verify-mainnet-genesis.mjs` with `MFC_MAINNET_RAW_SPEC` pointing to that file. The check requires:
+The check requires:
 
-- network ID `mfcoin2-mainnet` and runtime `specVersion=117`;
+- network ID `mfcoin2-mainnet-mfc20` and runtime `specVersion=117`;
 - the exact four configured GRANDPA authority IDs in order, each with weight 1;
 - the governance account derived from the configured 2-of-3 signatories;
-- the configured rewards treasury and activation block;
+- the configured rewards treasury, with a genesis balance, and the activation block;
 - no sudo key or Aura authorities;
-- total issuance of exactly `1000000000000` base units (1 MFC);
-- exactly one funded account, the configured treasury;
-- zero funded balances for every other account and zero reserved/frozen balances for every account.
+- total issuance equal to the sum of all genesis account balances.
 
 Compare the raw-spec SHA-256 across every production host before launch. After validator 1 starts, pin and compare the resulting genesis hash everywhere else.
 

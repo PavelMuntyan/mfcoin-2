@@ -21,7 +21,7 @@ Before launch, at least two signers must each hold their own document in an inde
 
 1. Confirm the Testnet 115 runtime-117 proposal executed and all post-upgrade checks passed.
 2. Run `scripts/check-mainnet-config.mjs` and export the raw spec on both servers with `MFCOIN_PRODUCTION_CONFIG` pointing to `production.mainnet.json`.
-3. Compare raw-spec SHA-256 hashes. Run `scripts/verify-mainnet-genesis.mjs`; it must report runtime 117, the exact four configured authority IDs, the configured governance 2-of-3 account, exactly one funded account, zero reserved/frozen balances and `1000000000000` base units (1 MFC).
+3. Compare raw-spec SHA-256 hashes. Run `scripts/verify-mainnet-genesis.mjs`; it must report runtime 117, the exact four configured authority IDs, the configured governance 2-of-3 account, the configured treasury and a total issuance equal to the sum of genesis balances. The live `mfcoin2-mainnet-mfc20` genesis carries balances migrated from the previous chain; the original launch genesis held only the 1 MFC treasury endowment.
 4. Record the expected genesis hash after starting validator 1. Every other node and every launch check must use the same hash.
 5. Confirm both servers pass `pm2 status`, have time synchronized, have at least 20 GiB free, and have a fresh backup. Confirm UFW and the local-only RPC rules.
 

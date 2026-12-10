@@ -124,7 +124,7 @@ The info root is deposited as an `MFCF` digest during `on_finalize`. `governance
 - [Vulnerability reporting policy](SECURITY.md)
 - [Reproducible build verification](docs/REPRODUCIBLE-BUILDS.md)
 - [Main Net operations runbook](infra/mainnet/RUNBOOK.md)
-- [Public Main Net candidate configuration](production.mainnet.json)
+- [Public Main Net configuration](production.mainnet.json)
 
 ## Build
 

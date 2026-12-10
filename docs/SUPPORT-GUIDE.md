@@ -59,7 +59,7 @@ These facts change. Before discussing current runtime or launch status, fetch `/
 - Native assets use `pallet_assets`, not a custom smart contract. Creation reserves 100 MFC plus a metadata deposit. IDs auto-increment from 1. Issuer-controlled mint/burn, transfers, approvals and freezing are supported.
 - Freeland records contain fixed-size commitments and hashes, not raw passport photographs, names, birth dates or passport numbers.
 
-The Main Net genesis 1 MFC treasury endowment is separate from modeled block emission. Do not describe it as a general premine distributed to founders.
+The live Main Net genesis (`mfcoin2-mainnet-mfc20`) carries balances migrated from the previous chain, including the 1 MFC treasury endowment and the rewards already mined there. It is not a premine distributed to founders.
 
 Testnet 116 and Testnet 115 currently run in parallel with Main Net, but this is an operational choice, not an always-on guarantee. Testnet 112 is retired, not an active parallel network.
 

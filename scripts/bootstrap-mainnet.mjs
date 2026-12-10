@@ -38,7 +38,7 @@ assert.ok(!addresses.includes(treasury.address), "Treasury cannot be a bootstrap
 const rpcHost = process.env.MFC_MAINNET_RPC_HOST;
 const api = await ApiPromise.create({ provider: new WsProvider(rpcUrl, undefined, rpcHost ? { Host: rpcHost } : {}) });
 assert.equal(api.genesisHash.toHex(), expectedGenesis, "Refusing to fund a different chain");
-assert.equal((await api.rpc.system.chain()).toString(), "MFCoin 2.0 Mainnet");
+assert.equal((await api.rpc.system.chain()).toString(), "MFCoin 2.0 Mainnet MFC20");
 assert.equal(api.runtimeVersion.specVersion.toNumber(), 117);
 
 async function transfer({ destination, amount, label }) {

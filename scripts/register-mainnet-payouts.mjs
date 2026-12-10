@@ -44,7 +44,7 @@ const provider = new WsProvider(rpcUrl, undefined, rpcHost ? { Host: rpcHost } :
 const api = await ApiPromise.create({ provider });
 try {
   assert.equal(api.genesisHash.toHex(), expectedGenesis, "Refusing to register payouts on a different chain");
-  assert.equal((await api.rpc.system.chain()).toString(), "MFCoin 2.0 Mainnet");
+  assert.equal((await api.rpc.system.chain()).toString(), "MFCoin 2.0 Mainnet MFC20");
   const setId = (await api.query.grandpa.currentSetId()).toBigInt();
   assert.ok(setId <= BigInt(Number.MAX_SAFE_INTEGER));
   const entries = (await api.query.mfcRewards.validatorSets(setId)).toJSON();

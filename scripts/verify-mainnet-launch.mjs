@@ -29,7 +29,7 @@ async function connect(endpoint) {
   const provider = new WsProvider(endpoint.url, 2_500, endpoint.host ? { Host: endpoint.host } : {});
   const api = await ApiPromise.create({ provider, noInitWarn: true });
   assert.equal(api.genesisHash.toHex(), expectedGenesis, `${endpoint.label}: wrong genesis`);
-  assert.equal((await api.rpc.system.chain()).toString(), "MFCoin 2.0 Mainnet", `${endpoint.label}: wrong chain`);
+  assert.equal((await api.rpc.system.chain()).toString(), "MFCoin 2.0 Mainnet MFC20", `${endpoint.label}: wrong chain`);
   assert.equal(api.runtimeVersion.specVersion.toNumber(), 117, `${endpoint.label}: wrong runtime`);
   const health = await api.rpc.system.health();
   assert.ok(health.peers.toNumber() >= 1, `${endpoint.label}: no peers`);

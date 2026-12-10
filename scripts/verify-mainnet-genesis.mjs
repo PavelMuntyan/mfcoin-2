@@ -24,8 +24,8 @@ const accountPrefix = storageValue("System", "Account");
 const accountId = (address) => u8aToHex(decodeAddress(address));
 const accountKey = (address) => concat(accountPrefix, blake2AsHex(accountId(address), 128), accountId(address));
 
-assert.equal(spec.name, "MFCoin 2.0 Mainnet");
-assert.equal(spec.id, "mfcoin2-mainnet");
+assert.equal(spec.name, "MFCoin 2.0 Mainnet MFC20");
+assert.equal(spec.id, "mfcoin2-mainnet-mfc20");
 assert.equal(spec.chainType, "Live");
 assert.deepEqual(spec.properties, { ss58Format: 42, tokenDecimals: 12, tokenSymbol: "MFC" });
 assert.equal(top[storageValue("Sudo", "Key")], undefined);
@@ -38,7 +38,6 @@ assert.equal(compact[0] & 3, 1, "Expected a two-byte compact spec version");
 assert.equal(((compact[0] | (compact[1] << 8)) - 1) / 4, 117);
 
 const issuance = decodeU128(top[storageValue("Balances", "TotalIssuance")]);
-assert.equal(issuance, 1_000_000_000_000n);
 const accounts = Object.entries(top).filter(([key]) => key.startsWith(accountPrefix)).map(([key, value]) => {
   const bytes = hexToU8a(value);
   assert.equal(bytes.length, 80, `Invalid AccountInfo at ${key}`);
@@ -49,17 +48,12 @@ const accounts = Object.entries(top).filter(([key]) => key.startsWith(accountPre
     frozen: decodeLe(bytes.slice(48, 64))
   };
 });
-for (const account of accounts) {
-  assert.equal(account.reserved, 0n, `Unexpected reserved balance at ${account.key}`);
-  assert.equal(account.frozen, 0n, `Unexpected frozen balance at ${account.key}`);
-}
-const funded = accounts.filter(({ free }) => free > 0n);
-assert.equal(funded.length, 1);
-assert.equal(funded[0].key, accountKey(config.rewards.treasuryAccount));
-assert.equal(funded[0].free, issuance);
-assert.equal(config.endowedAccounts.length, 1);
-assert.equal(config.endowedAccounts[0][0], config.rewards.treasuryAccount);
-assert.equal(BigInt(config.endowedAccounts[0][1]), issuance);
+// The MFC20 genesis carries balances migrated from the previous chain. Issuance must equal their sum.
+assert.equal(accounts.reduce((sum, { free, reserved }) => sum + free + reserved, 0n), issuance, "Total issuance differs from the sum of account balances");
+const funded = accounts.filter(({ free, reserved }) => free + reserved > 0n);
+const treasury = accounts.find(({ key }) => key === accountKey(config.rewards.treasuryAccount));
+assert.ok(treasury && treasury.free > 0n, "Rewards treasury has no genesis balance");
+assert.deepEqual(config.endowedAccounts, []);
 
 assert.equal(config.validators.length, 4);
 assert.equal(new Set(config.validators).size, config.validators.length);
@@ -92,6 +86,6 @@ console.log(JSON.stringify({
   governanceAccount: u8aToHex(governanceAccount),
   totalIssuance: issuance.toString(),
   fundedAccounts: funded.length,
-  nonZeroReservedOrFrozenAccounts: 0,
+  reservedOrFrozenAccounts: accounts.filter(({ reserved, frozen }) => reserved + frozen > 0n).length,
   treasury: config.rewards.treasuryAccount
 }, null, 2));

@@ -1,7 +1,7 @@
 {
   "network": {
-    "name": "MFCoin 2.0 Mainnet",
-    "id": "mfcoin2-mainnet"
+    "name": "MFCoin 2.0 Mainnet MFC20",
+    "id": "mfcoin2-mainnet-mfc20"
   },
   "rewards": {
     "activationBlock": 100,
@@ -14,14 +14,9 @@
     "5DjdW7iCrrFVSFjVm7o2zg7uvXtfQFdM5iQY7QfdNFJyGBDq"
   ],
   "governanceSignatories": [
-    "5D51cmeGH6Wqw3k7kqmYNGBMhvADWdGJmTia7T5fUbH2H4Yz",
-    "5EqjAzVyu465QYw4QPrZ1kJx6rDSLdjQD2ZA7rcPADqJqaLd",
-    "5H3zEYtiqWMqJjN3nCouZaZ8DjzSVxijJvMLLSy1nbVWm9rg"
+    "5D9osDng8XowACDujJ5hWV2Gpsznzx1ik9ohiihZejktPpWY",
+    "5DP5FJCbpeu98ztqAviVGH39EgiGVkAx9eESmeBY7EanGdhj",
+    "5FkQ6q5UQQjqNXuEtzryWsz1UmD8n5Jn5ib5Dpsozs51pD3W"
   ],
-  "endowedAccounts": [
-    [
-      "5C5ddNuSDBjjuVvs4vgZ72i7uVfyaMQQiyJtkJoELUdJ9QRY",
-      1000000000000
-    ]
-  ]
+  "endowedAccounts": []
 }
