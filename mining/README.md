@@ -93,6 +93,47 @@ pm2 start /opt/mfcoin-gpu-miner/mfcoin-cuda-miner \
 pm2 save
 ```
 
+## Rented GPU with its own node
+
+A rented GPU host can mine without access to any project server: it runs its own full node next to the miner and talks to it over localhost. This is how Testnet 2 resumed on 2026-12-10 after it stalled at block #7497.
+
+1. Copy the release node binary (SHA-256 `a5f92698…`, built from `fe62999`, see `docs/REPRODUCIBLE-BUILDS.md`) and the raw chain spec of the target network to the host, and check both hashes.
+2. Generate a node key once. The node refuses to start without it:
+
+   ```bash
+   ./mfchain-node key generate-node-key --chain chain-spec-raw.json --base-path /opt/t2/data
+   ```
+
+3. Start the node with local hashing disabled and the payout set to a public account. The release binary serves `mfc_powWork` and `mfc_submitPowSeal` without `--enable-pow-rpc`. It accepts the payout account in SS58 form and rejects `tmfcx` addresses. Do not add `--no-grandpa`: with it, litep2p drops every connection.
+
+   ```bash
+   ./mfchain-node --validator \
+     --chain chain-spec-raw.json \
+     --base-path /opt/t2/data \
+     --name my-gpu-miner \
+     --port 30711 \
+     --rpc-port 9711 \
+     --rpc-methods safe \
+     --no-mdns --no-prometheus \
+     --pow-mining-threads 0 \
+     --pow-payout-account PAYOUT_SS58_ADDRESS \
+     --bootnodes BOOTNODE_MULTIADDR
+   ```
+
+   RPC listens on `127.0.0.1` only, so nothing has to be opened on the host. No seed, private key or session key is needed.
+
+4. After the node has synced, build the miner for the GPU (`ARCH=89` for RTX 40xx), run `--validate-only`, then start it against the local node:
+
+   ```bash
+   mining/mfcoin-cuda-miner --rpc http://127.0.0.1:9711
+   ```
+
+Run both processes under a supervisor (systemd, supervisord or PM2) so they restart after a crash.
+
+Before you turn the GPU off, lower its hashrate in steps. Difficulty settles at roughly hashrate × target block time and can fall by at most 20% per 60-block window. If a large miner stops abruptly, the remaining miners may not find the next block.
+
+A rented RTX 4090 (Xeon Gold 6133 host, CUDA 13.0, `sm_89`) sustained **15.07 GH/s** in a 30-second benchmark, and all eight OpenSSL comparisons passed.
+
 ## Office RTX 4090 measurement
 
 The 300.010-second sustained benchmark completed 5,190,467,977,216 hashes at **17.301 GH/s**. All eight OpenSSL comparisons passed. During the run the GPU reached 74 °C, drew approximately 449 W, and sustained 2730–2760 MHz at 95–100% utilization.

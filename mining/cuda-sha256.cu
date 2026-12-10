@@ -179,7 +179,7 @@ HttpEndpoint parseHttpEndpoint(const std::string& url) {
 }
 
 std::string httpPost(const std::string& url, const std::string& body) {
-    constexpr size_t maxResponseSize = 65_536;
+    constexpr size_t maxResponseSize = 65536;
     const auto endpoint = parseHttpEndpoint(url);
     addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
