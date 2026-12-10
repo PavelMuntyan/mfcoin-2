@@ -4,7 +4,7 @@ Public development repository for the new MFCoin blockchain architecture.
 
 ## Status
 
-Main Net and Testnet 115 run runtime 117 with GRANDPA finality, native rewards, governance upgrades and community assets. Main Net supports public SHA-256 PoW mining with separately registered Founder 01–04 payouts for the current four authorities. The public mining guide is available at `https://mf.life/mining/`.
+Main Net and the public Testnet 2 run runtime 117 with GRANDPA finality, native rewards, governance upgrades and community assets. Testnets 112, 115 and 116 are retired. Runtime 122 (branch `runtime-122-compensation`) is tested on Testnet 2 first and reaches Main Net only through the 2-of-3 governance proposal and its 48-hour timelock; until its execution is announced at `https://mf.life/alerts/`, runtime 117 is the active Main Net runtime. Main Net supports public SHA-256 PoW mining with separately registered Founder 01–04 payouts for the current four authorities. The public mining guide is available at `https://mf.life/mining/`.
 
 The current workspace is based on the standalone Polkadot SDK Solochain Template, branch `update-template/stable2512`, upstream commit `1adedaffe70df1dab07e34e6a57c19e732ececb9`.
 
@@ -166,7 +166,7 @@ cargo build --release
 
 A miner needs only a public payout account. The node accepts canonical `mfcx`/`tmfcx`, SS58 and 32-byte `0x` AccountId forms. The wallet's **Copy AccountId (Hex) for mining** action exposes only public account data. Never pass a seed phrase, private key or validator secret to `--pow-payout-account` or `key inspect`.
 
-Build the release binary, download the chain specification and generate the separate node-network key once:
+The Main Net node binary is built from commit `fe62999` on branch `mainnet-gpu-backport`, not from `main`; `docs/REPRODUCIBLE-BUILDS.md` gives the byte-identical recipe (Rust 1.88.0, `SKIP_WASM_BUILD=1`). Check out that commit, build the release binary, download the chain specification and generate the separate node-network key once:
 
 ```sh
 curl -fsS https://mf.life/api/mainnet/chain-spec -o chain-spec-raw.json
