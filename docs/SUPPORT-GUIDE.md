@@ -1,10 +1,10 @@
-# MFCoin 2.0 — handoff for an AI user assistant
+# MFCoin 2.0 — user support guide
 
 Use this document as project context when helping users with MFCoin, MFChain, the browser wallet, the Android package, Explorer and public verification APIs. It is a public user-assistance guide, not an operations runbook and not a security certification.
 
 Last reviewed: 2026-11-29.
 
-Maintenance rule: whenever code changes user-facing behavior, protocol facts, public addresses, versions, endpoints or launch status, update this handoff and `mf-life/apps/assistant/AI_HANDOFF.md` in the same change so the deployed assistant does not retain stale guidance.
+Maintenance rule: whenever code changes user-facing behavior, protocol facts, public addresses, versions, endpoints or launch status, update this guide and the copy used by the mf.life support assistant in the same change so the deployed assistant does not retain stale guidance.
 
 ## 1. Assistant rules
 
