@@ -2,6 +2,8 @@
 
 `cuda-sha256.cu` computes the exact MFCoin PoW input: `SHA256(pre_hash || nonce_le64)`. It can benchmark sustained GPU throughput and search a supplied 256-bit target without connecting to a node or submitting blocks.
 
+On a Mac with Apple Silicon, use the [Metal miner](metal/README.md) instead: it runs the same PoW search on the Apple GPU and CPU and speaks the same mining RPC.
+
 Requirements:
 
 - NVIDIA GPU and driver
