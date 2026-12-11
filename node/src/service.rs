@@ -53,6 +53,13 @@ pub type Service = sc_service::PartialComponents<
 	),
 >;
 
+/// ASERT activation height for this chain (see `crate::pow::asert_activation`).
+fn pow_asert_activation(client: &FullClient, chain_type: ChainType) -> Result<Option<u32>, ServiceError> {
+	use sp_blockchain::HeaderBackend;
+	let is_dev_chain = matches!(chain_type, ChainType::Development | ChainType::Local);
+	crate::pow::asert_activation(client.info().genesis_hash, is_dev_chain).map_err(ServiceError::Other)
+}
+
 pub fn new_partial(config: &Configuration) -> Result<Service, ServiceError> {
 	let telemetry = config
 		.telemetry_endpoints
@@ -73,6 +80,7 @@ pub fn new_partial(config: &Configuration) -> Result<Service, ServiceError> {
 			executor,
 		)?;
 	let client = Arc::new(client);
+	let asert_activation = pow_asert_activation(&client, config.chain_spec.chain_type())?;
 
 	let telemetry = telemetry.map(|(worker, telemetry)| {
 		task_manager
@@ -105,7 +113,7 @@ pub fn new_partial(config: &Configuration) -> Result<Service, ServiceError> {
 	let pow_block_import = sc_consensus_pow::PowBlockImport::new(
 		client.clone(),
 		client.clone(),
-		Sha256Algorithm::new(client.clone()),
+		Sha256Algorithm::new(client.clone(), asert_activation),
 		0,
 		select_chain.clone(),
 		move |_, ()| async move {
@@ -116,7 +124,7 @@ pub fn new_partial(config: &Configuration) -> Result<Service, ServiceError> {
 	let import_queue = sc_consensus_pow::import_queue(
 		Box::new(pow_block_import),
 		Some(Box::new(grandpa_block_import.clone())),
-		Sha256Algorithm::new(client.clone()),
+		Sha256Algorithm::new(client.clone(), asert_activation),
 		&task_manager.spawn_essential_handle(),
 		config.prometheus_registry(),
 	)?;
@@ -215,6 +223,7 @@ pub fn new_full<
 	}
 
 	let chain_type = config.chain_spec.chain_type();
+	let asert_activation = pow_asert_activation(&client, chain_type.clone())?;
 	let role = config.role;
 	let name = config.network.node_name.clone();
 	let enable_grandpa = !config.disable_grandpa;
@@ -279,7 +288,7 @@ pub fn new_full<
 			Box::new(sc_consensus_pow::PowBlockImport::new(
 				client.clone(),
 				client.clone(),
-				Sha256Algorithm::new(client.clone()),
+				Sha256Algorithm::new(client.clone(), asert_activation),
 				0,
 				select_chain.clone(),
 				move |_, ()| async move {
@@ -289,7 +298,7 @@ pub fn new_full<
 			)),
 			client.clone(),
 			select_chain,
-			Sha256Algorithm::new(client.clone()),
+			Sha256Algorithm::new(client.clone(), asert_activation),
 			proposer_factory,
 			sync_service.clone(),
 			sync_service.clone(),
