@@ -125,7 +125,12 @@ pub mod pallet {
 		pub deposit: BalanceOf<T>,
 	}
 
+	/// Version 1 is the first released storage layout. Devnet prototypes before it were
+	/// unversioned (0). FRAME writes this version when a runtime upgrade adds the pallet.
+	const STORAGE_VERSION: StorageVersion = StorageVersion::new(1);
+
 	#[pallet::pallet]
+	#[pallet::storage_version(STORAGE_VERSION)]
 	pub struct Pallet<T>(_);
 
 	#[pallet::composite_enum]
@@ -159,9 +164,39 @@ pub mod pallet {
 	#[pallet::storage]
 	pub type PqcKeys<T: Config> = StorageMap<_, Blake2_128Concat, T::AccountId, PqcKeyRecord<T>>;
 
+	#[pallet::type_value]
+	pub fn DefaultBindingClosed() -> bool {
+		true
+	}
+
 	/// Governance switch: when `true`, no new keys can be bound. Existing bindings keep working.
+	///
+	/// Closed by default, so a runtime upgrade that adds the pallet to a live network only changes
+	/// the transaction format; accounts can become hybrid only after governance calls
+	/// `set_binding_closed(false)` (spec 11.3, section 9). A migration could not do this: FRAME
+	/// sets the storage version of a newly added pallet before any runtime migration runs.
 	#[pallet::storage]
-	pub type BindingClosed<T: Config> = StorageValue<_, bool, ValueQuery>;
+	pub type BindingClosed<T: Config> = StorageValue<_, bool, ValueQuery, DefaultBindingClosed>;
+
+	#[pallet::genesis_config]
+	#[derive(frame_support::DefaultNoBound)]
+	pub struct GenesisConfig<T: Config> {
+		/// Open binding from genesis. Development and test chains only; live networks add the
+		/// pallet by runtime upgrade, where binding starts closed.
+		#[serde(default)]
+		pub binding_open: bool,
+		#[serde(skip)]
+		pub _phantom: core::marker::PhantomData<T>,
+	}
+
+	#[pallet::genesis_build]
+	impl<T: Config> BuildGenesisConfig for GenesisConfig<T> {
+		fn build(&self) {
+			if self.binding_open {
+				BindingClosed::<T>::put(false);
+			}
+		}
+	}
 
 	/// Pending recovery unbinds: the first block at which `finish_unbind` succeeds. The account
 	/// stays hybrid until then.

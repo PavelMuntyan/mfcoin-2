@@ -188,6 +188,17 @@ if (oldRelayerBin) {
 const SEED_EVE = '55'.repeat(32);
 const d = await connect(`ws://127.0.0.1:${NODES.A.rpc}`, signer);
 {
+  // A runtime upgrade that adds the pallet starts with binding closed (spec 11.3, section 9):
+  // the format change comes first, and governance opens binding as a separate step.
+  check('123: binding is closed right after the upgrade', (await api.query.pqcKeys.bindingClosed()).isTrue);
+  const n = await d.nonceOf(eve);
+  await d.send(d.extrinsic(eve, d.bindCall(eve, SEED_EVE), n, null));
+  await waitFor(async () => (await d.nonceOf(eve)) > n, 60, 'the early bind to be processed');
+  check('123: a bind before governance opens binding fails', (await api.query.pqcKeys.pqcKeys(eve.address)).isNone);
+  await governanceCall(api.tx.pqcKeys.setBindingClosed(false), 'open bindings');
+  check('123: governance opens binding', (await api.query.pqcKeys.bindingClosed()).isFalse);
+}
+{
   const n0 = await d.nonceOf(eve);
   const bind = d.extrinsic(eve, d.bindCall(eve, SEED_EVE), n0, null);
   await d.send(bind);

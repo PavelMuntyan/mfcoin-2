@@ -106,6 +106,56 @@ fn bind_needs_funds_and_open_binding() {
 }
 
 #[test]
+fn binding_starts_closed_when_a_runtime_upgrade_adds_the_pallet() {
+	// No pallet genesis: the state a live network has right after the upgrade that adds it.
+	use sp_runtime::BuildStorage;
+	let mut t = frame_system::GenesisConfig::<Test>::default().build_storage().unwrap();
+	pallet_balances::GenesisConfig::<Test> { balances: vec![(ALICE, 1_000_000)], ..Default::default() }
+		.assimilate_storage(&mut t)
+		.unwrap();
+	sp_io::TestExternalities::new(t).execute_with(|| {
+		System::set_block_number(1);
+		use frame_support::traits::{BeforeAllRuntimeMigrations, GetStorageVersion, StorageVersion};
+		// FRAME initialises the version of a newly added pallet before any runtime migration.
+		assert_eq!(Pqc::on_chain_storage_version(), StorageVersion::new(0));
+		<Pqc as BeforeAllRuntimeMigrations>::before_all_runtime_migrations();
+		assert_eq!(Pqc::on_chain_storage_version(), StorageVersion::new(1));
+		assert_eq!(Pqc::in_code_storage_version(), StorageVersion::new(1));
+
+		assert!(BindingClosed::<Test>::get());
+		let (public, sk) = keypair(1);
+		assert_noop!(
+			Pqc::bind_pqc_key(RuntimeOrigin::signed(ALICE), Box::new(public.clone()), proof(ALICE, &public, &sk)),
+			Error::<Test>::BindingClosed
+		);
+		assert_ok!(Pqc::set_binding_closed(RuntimeOrigin::signed(GOVERNANCE), false));
+		assert!(!BindingClosed::<Test>::get());
+		assert_ok!(Pqc::bind_pqc_key(RuntimeOrigin::signed(ALICE), Box::new(public.clone()), proof(ALICE, &public, &sk)));
+	});
+}
+
+#[test]
+fn genesis_can_open_binding_for_development_chains() {
+	use frame_support::traits::{GetStorageVersion, StorageVersion};
+	use sp_runtime::BuildStorage;
+	let build = |binding_open| {
+		RuntimeGenesisConfig {
+			pqc: crate::GenesisConfig { binding_open, ..Default::default() },
+			..Default::default()
+		}
+		.build_storage()
+		.unwrap()
+	};
+	sp_io::TestExternalities::new(build(true)).execute_with(|| {
+		assert!(!BindingClosed::<Test>::get());
+		assert_eq!(Pqc::on_chain_storage_version(), StorageVersion::new(1));
+	});
+	sp_io::TestExternalities::new(build(false)).execute_with(|| {
+		assert!(BindingClosed::<Test>::get());
+	});
+}
+
+#[test]
 fn rotate_and_unbind() {
 	new_test_ext().execute_with(|| {
 		bind(ALICE, 1);
