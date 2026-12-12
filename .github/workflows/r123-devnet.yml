@@ -1,0 +1,93 @@
+name: Runtime 123 devnet upgrade rehearsal
+
+# Runtime 123 upgrade and rollback on a clean runner, on the runtime 122 line Main Net runs.
+#
+# Artifacts, all built with the devnet-only feature `devnet-fast-governance` (SetCode delay of
+# 10 blocks instead of two days):
+# - node and genesis runtime 122: d324d12 (runtime 122 code + the feature);
+# - runtime 124: 66cedc2 (runtime 122 code as spec 124 + the feature);
+# - runtime 123: this commit with d324d12 cherry-picked on top;
+# - the reward relayer deployed on Main Net: branch relayer-follow-upgrades (a795b91, 4ba939...).
+# Then scripts/r123-devnet-upgrade.mjs runs 122 -> 123 -> 124 through governance on two nodes.
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [runtime-123]
+    paths:
+      - .github/workflows/r123-devnet.yml
+      - pallets/**
+      - runtime/**
+      - scripts/r123-devnet-upgrade.mjs
+
+env:
+  BASE_REF: d324d12c319069daf97817ae8e6077dceadca6aa
+  ROLLBACK_REF: 66cedc28241f17a986be324bd169f0343940b18a
+  RELAYER_REF: a795b91
+
+jobs:
+  rehearsal:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/free-disk-space
+      - uses: ./.github/actions/ubuntu-dependencies
+      - name: Check out the runtime 122, rollback and relayer trees
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin pqc-rehearsal-rollback relayer-follow-upgrades
+          git worktree add -q ../base "$BASE_REF"
+          git worktree add -q ../rollback "$ROLLBACK_REF"
+          git worktree add -q ../relayer "$(git rev-parse "origin/relayer-follow-upgrades")"
+          git -c user.name=ci -c user.email=ci@localhost cherry-pick -n "$BASE_REF"
+          git diff --cached --stat
+          echo "base $BASE_REF, rollback $ROLLBACK_REF, relayer $(git -C ../relayer rev-parse HEAD), 123 $(git rev-parse HEAD) + devnet feature" | tee rehearsal-sources.txt
+      - name: Build
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/../target
+        run: |
+          set -euo pipefail
+          out=$GITHUB_WORKSPACE/../bin; mkdir -p "$out"
+          wasm=$CARGO_TARGET_DIR/release/wbuild/solochain-template-runtime/solochain_template_runtime.compact.compressed.wasm
+          (cd ../base && cargo +1.88.0 build --release --locked -p solochain-template-node --features solochain-template-runtime/devnet-fast-governance)
+          cp "$CARGO_TARGET_DIR/release/solochain-template-node" "$out/node-122"
+          (cd ../relayer && SKIP_WASM_BUILD=1 cargo +1.88.0 build --release --locked -p solochain-template-node --example reward_relayer)
+          cp "$CARGO_TARGET_DIR/release/examples/reward_relayer" "$out/relayer"
+          (cd ../rollback && cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance)
+          cp "$wasm" "$out/runtime-124-rollback.wasm"
+          cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance
+          cp "$wasm" "$out/runtime-123.wasm"
+          (cd "$out" && sha256sum * | tee "$GITHUB_WORKSPACE/rehearsal-artifacts.txt")
+        timeout-minutes: 180
+      - name: Run the rehearsal
+        run: |
+          set -euo pipefail
+          cd scripts
+          node --version
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund @polkadot/api@16.4.4 @polkadot/keyring@13.5.5 @polkadot/util@13.5.5 @polkadot/util-crypto@13.5.5 >/dev/null
+          b=$GITHUB_WORKSPACE/../bin
+          node r123-devnet-upgrade.mjs "$b/node-122" "$b/runtime-123.wasm" "$b/runtime-124-rollback.wasm" /tmp/r123-upgrade "$b/relayer" \
+            2>&1 | grep -v "API/INIT" | tee "$GITHUB_WORKSPACE/rehearsal.txt"
+          grep -q '^UPGRADE_OK' "$GITHUB_WORKSPACE/rehearsal.txt"
+        timeout-minutes: 30
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p out
+          cp rehearsal-*.txt rehearsal.txt out/ 2>/dev/null || true
+          cp /tmp/r123-upgrade/*.log out/ 2>/dev/null || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: r123-devnet-rehearsal
+          path: out/

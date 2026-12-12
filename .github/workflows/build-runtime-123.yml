@@ -17,6 +17,8 @@ on:
     paths-ignore:
       - .github/workflows/build-relayer-122.yml
       - .github/workflows/build-runtime-122.yml
+      - .github/workflows/r123-devnet.yml
+      - scripts/r123-devnet-upgrade.mjs
 
 permissions:
   contents: read
