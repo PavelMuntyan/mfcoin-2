@@ -24,7 +24,7 @@ jobs:
   # `rustc -vV`) into crate metadata, which changes symbol hashes and function order, so the
   # module is reproducible per host triple: this job must match the pin exactly.
   rebuild-macos-arm64:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
