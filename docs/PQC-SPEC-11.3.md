@@ -1,11 +1,12 @@
 # Specification 11.3: binding ML-DSA keys and hybrid transactions
 
-- Status: **Draft**, 2026-12-08. For review before the Testnet migration. Nothing here is deployed.
+- Status: **1.0, for independent review**, 2026-12-12. It replaces the draft of 2026-12-08 with the measured
+  weights, the lost-key recovery and the rollout order after runtime 123. Nothing here is deployed.
 - Builds on:
   - [PQC-ROADMAP.md](PQC-ROADMAP.md): account model, binding, hybrid first;
   - [PQC-DECISION-11.2.md](PQC-DECISION-11.2.md): ML-DSA-65 verified by `fips204` 0.5.0.
-- Prototype: branch `pqc-keys-prototype`, `pallets/pqc-keys` on a local development network. Results are in
-  section 11.
+- Prototype: branch `pqc-on-122`, commit `54e21cb`, `pallets/pqc-keys`, tested on local development networks.
+  Results are in section 11. Section 13 lists what must be done before the Testnet stage.
 
 ## 1. Goals and non-goals
 
@@ -65,7 +66,7 @@ deposit = PqcKeyDepositBase + PqcKeyDepositPerByte × encoded record length
 
 - Proposed values reuse the asset-metadata rates already in the runtime: base 10 × ED = 0.01 MFC, and 100 µMFC per
   byte.
-- With these values, the deposit is about 0.21 MFC.
+- With these values, the deposit is 0.2075 MFC, as measured in the prototype.
 - The deposit is released when the key is unbound.
 
 ## 4. Calls
@@ -203,6 +204,9 @@ account's valid Sr25519 signature, because the Sr25519 check comes first and cov
   apply.
 - A hybrid account that keeps a legacy proxy with transfer rights is only as strong as that proxy.
 - Wallets must warn about this. The `bind_pqc_key` documentation must state it.
+- Runtime 123 adds `pallet_utility`. A batch is one extrinsic signed by the account itself, so the outer extrinsic
+  carries the ML-DSA signature and every call inside it is covered. The Sr25519-only exception for `request_unbind`
+  and `finish_unbind` does not apply inside a batch (section 4).
 
 ## 7. Weights and fees
 
@@ -219,6 +223,19 @@ account's valid Sr25519 signature, because the Sr25519 check comes first and cov
 | Hybrid transaction | 3,313 | 0.0331 MFC | 1 read + verification |
 | `bind_pqc_key` | whole extrinsic 5,375 in the prototype: key + proof | 0.054 MFC + 0.2075 MFC held deposit | 1 verification + 2 writes |
 
+Weights in the runtime are the slower of the measured machines (section 11, "Weights"):
+
+| Call or check | Weight, `ref_time` | Storage |
+|---|---|---|
+| `check_hybrid` | 352 µs | 1 read |
+| `check_legacy` | 4 µs | 1 read |
+| `bind_pqc_key` | 438 µs | 4 reads, 2 writes |
+| `rotate_pqc_key` | 381 µs | 2 reads, 1 write |
+| `unbind_pqc_key` | 56 µs | 2 reads, 2 writes |
+| `request_unbind` | 21 µs | 2 reads, 1 write |
+| `cancel_unbind` | 19 µs | 1 read, 1 write |
+| `finish_unbind` | 70 µs | 3 reads, 3 writes |
+
 At these rates, the length fee dominates. A hybrid transfer costs about 0.035 MFC instead of about 0.0015 MFC.
 Discounting PQC bytes is possible but **not proposed**: the 3.3 KB are real bandwidth and archive cost. The fee review before the public Testnet stage, 11.5, decides.
 
@@ -226,7 +243,8 @@ Discounting PQC bytes is possible but **not proposed**: the 3.3 KB are real band
 
 - Block length: 5 MiB, 75% normal → about 3.75 MiB for normal transactions, so about 1,100 hybrid transactions per
   block by length.
-- CPU: verification weight already limits how many fit by weight. The prototype benchmark gives the number.
+- CPU: verification weight limits how many fit by weight, but length binds first: 1,138 hybrid transactions fill a
+  block by length (section 11), while their verification takes about 0.4 s of the block's weight.
 - No separate per-block cap on PQC signatures is proposed. If the benchmarks show that weight underestimates
   verification on slower validators, a `MaxPqcVerificationsPerBlock` limit can be added through `CheckWeight`-style
   accounting.
@@ -247,9 +265,15 @@ ones, which now carry one `0x00` byte. Therefore:
   the 117→122 relayer swap, and gets the same checklist.
 
 Order:
-1. Testnet only, the 14-day rule;
-2. Main Net with bind disabled through a governance flag `BindingOpen = false`;
-3. then open binding.
+1. Testnet 2 (public since 2026-12-09), after every client above is released, for at least 14 days;
+2. Main Net with binding closed from the first block. `BindingClosed` defaults to open, so the upgrade must carry
+   a migration that sets it to `true`;
+3. then governance opens binding with `set_binding_closed(false)`.
+
+Runtime numbers: the devnet rehearsals in section 11 used spec versions 123 and 124 as labels. On the real networks,
+runtime 122 reaches Main Net at block 228,294 (about 2026-12-14), and runtime 123 is a separate upgrade with audit
+fixes, `pallet_utility` and a 1 s minimum block-timestamp period. The PQC pallet ships in a later runtime on top of
+123, with its own spec version and `transaction_version` 2.
 
 The extension exists from step 2, so the format change and the security change are separated.
 
@@ -292,8 +316,8 @@ The extension design covers everything by construction. The roadmap requires tha
 ## 11. Prototype results
 
 The code is on two branches:
-- `pqc-on-122` (current): the prototype ported onto the runtime 122 line that Main Net is moving to, with the
-  governance switch below. The upgrade rehearsal runs here.
+- `pqc-on-122` (current, `54e21cb`): the prototype ported onto the runtime 122 line, with the governance switch
+  below. The upgrade rehearsal runs here.
 - `pqc-keys-prototype`: the first version, on `main` (runtime 120 line). Kept for history.
 
 Contents:
@@ -535,7 +559,8 @@ The SDK preview (`@mfcoin/mfc20/pqc`, mf-life branch `sdk-pqc`) repeats bind, re
 polkadot.js `signAndSend`. The explorer then lists all three in the account's key history as Sr25519-only:
 `PQC_EXPLORER_OK`, 23 of 23.
 
-The weights of the three new calls are provisional until the x86 benchmark run.
+The weights of the three recovery calls were measured on x86 in run 48217104406. That run landed on an Intel Xeon
+6975P-C runner, so the times are scaled by 1.317 to the EPYC runner used for the other calls.
 
 ## 12. Open questions for review
 
@@ -546,3 +571,18 @@ The weights of the three new calls are provisional until the x86 benchmark run.
 4. How should `Some(sig)` on a legacy account be handled? Invalid, as first proposed, drops hybrid transactions across
    a reorg (section 11). The prototype now implements option 2, a pool dependency on the binding with an explicit
    InBlock check. Reviewers should confirm that the future-queue exposure is acceptable.
+5. Should ML-DSA verification move to a native host function before Main Net? It would cut `check_hybrid` from about
+   350 µs to native speed, but it is a node release (11.1) and every node must upgrade before the runtime uses it.
+
+## 13. Before the Testnet stage
+
+These are not open questions but required work, tracked here so that the review sees them:
+1. Rerun all weights on the reference validator machine and use the slower of that and the CI runners.
+2. Declare an explicit storage version for `pallet_pqc_keys` (section 11, finding 6).
+3. Rebase the pallet onto runtime 123 and repeat the upgrade and rollback rehearsal on it.
+4. Release the wallet with the new transaction format and hybrid signing, and update the explorer, the Report app,
+   the reward relayer and every operator script before the runtime is scheduled (section 9).
+5. Settle the fee question (section 12, question 3) in the fee review of 11.5.
+6. Add the Main Net migration that sets `BindingClosed` to `true` (section 9) and a test that binding fails right
+   after the upgrade.
+7. Apply the findings of the independent review and record how each was resolved.
