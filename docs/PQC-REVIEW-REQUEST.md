@@ -1,6 +1,8 @@
 # Review request: hybrid post-quantum accounts for MFCoin
 
-- Status: open, updated 2026-12-09. Nobody has been engaged yet.
+- Status: open, updated 2026-12-12. The specification is at version 1.0 (commit `8fe00e0`). A reviewer has been
+  invited for the protocol part (section 3 B against the specification); the library (A) and operations (C) parts are
+  still open.
 - For: an independent cryptographic and operational reviewer.
 - Nothing in scope is deployed. MFCoin Main Net runs without any of this code.
 
@@ -26,7 +28,7 @@ Repository: https://github.com/PavelMuntyan/mfcoin-2 (public).
 | Lab: ACVP vectors, benchmarks, differential and coverage-guided fuzzing, timing, Valgrind ctgrind harness | `pqc-lab/`, branch `pqc-lab` | `8187917` |
 | Lab results | `docs/PQC-LAB.md` | same |
 | Decision record 11.2 | `docs/PQC-DECISION-11.2.md` | same |
-| Specification 11.3 | `docs/PQC-SPEC-11.3.md` | same |
+| Specification 11.3, version 1.0 | `docs/PQC-SPEC-11.3.md` | `8fe00e0` |
 | Key derivation and backup, draft for 11.4: a separate 24-word phrase, HKDF-SHA-256, FIPS 204 KeyGen, test vectors | `docs/PQC-KEYS-11.4.md`, `scripts/pqc-keys-vectors.mjs`, `pqc-lab/examples/keygen_vectors.rs` | same |
 | Prototype pallet `pqc-keys`, transaction extension `CheckPqcSignature`, runtime wiring, on the runtime 122 line that Main Net is moving to. Includes the lost-key recovery calls (`request_unbind`, `cancel_unbind`, `finish_unbind`) and measured weights | `pallets/pqc-keys/`, `runtime/`, branch `pqc-on-122` | `54e21cb` |
 | Devnet tests: end-to-end, block fill, finality stall, reorg, expiry, runtime upgrade and rollback through governance | `scripts/pqc-devnet-*.mjs`, same branch | same |
