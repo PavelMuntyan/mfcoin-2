@@ -7,7 +7,7 @@ use sp_consensus_grandpa::{
 };
 use sp_core::{Pair, H256};
 use sp_keyring::Ed25519Keyring;
-use sp_runtime::{generic::DigestItem, DispatchResult};
+use sp_runtime::{generic::DigestItem, traits::Header as _, DispatchResult};
 
 #[test]
 fn reward_totals_keep_legacy_scale_layout() {
@@ -649,5 +649,189 @@ fn mainnet_snapshot_migrates_to_the_exact_public_debt() {
 		assert_eq!(Balances::free_balance(account(99)), VALIDATOR_COMPENSATION_CAP as u64);
 		assert_eq!(LegacyValidatorUnissuedTotal::<Test>::get(), 0);
 		assert!(CompensationStopped::<Test>::get());
+	});
+}
+
+const FOUR: [Ed25519Keyring; 4] = [
+	Ed25519Keyring::Alice,
+	Ed25519Keyring::Bob,
+	Ed25519Keyring::Charlie,
+	Ed25519Keyring::Dave,
+];
+
+/// A justification whose commit targets `target` while each signer precommits its own block,
+/// with `ancestries` as the vote ancestry headers.
+fn justification_with_votes(
+	target: u64,
+	round: u64,
+	votes: &[(Ed25519Keyring, H256, u64)],
+	ancestries: Vec<HeaderOf<Test>>,
+) -> Vec<u8> {
+	let precommits = votes
+		.iter()
+		.map(|(key, hash, number)| {
+			let precommit = Precommit::new(*hash, *number);
+			let payload = localized_payload(round, 0, &Message::Precommit(precommit.clone()));
+			SignedPrecommit {
+				precommit,
+				signature: key.pair().sign(&payload).into(),
+				id: authority(*key),
+			}
+		})
+		.collect();
+	let proof: GrandpaJustification<HeaderOf<Test>> = GrandpaJustification {
+		round,
+		commit: Commit { target_hash: target_hash(target), target_number: target, precommits },
+		votes_ancestries: ancestries,
+	};
+	proof.encode()
+}
+
+/// A header on top of canonical block `parent`; `fork` makes sibling headers distinct.
+fn child_header(parent: u64, fork: u8) -> HeaderOf<Test> {
+	HeaderOf::<Test>::new(
+		parent + 1,
+		Default::default(),
+		H256::repeat_byte(fork),
+		target_hash(parent),
+		Default::default(),
+	)
+}
+
+fn register_four(payouts: [u64; 4]) {
+	for (key, payout) in FOUR.iter().zip(payouts) {
+		assert_ok!(register(*key, payout, 0));
+	}
+}
+
+#[test]
+fn shares_are_measured_against_the_whole_validator_set() {
+	new_test_ext_with_authorities(true, &FOUR).execute_with(|| {
+		finalize(1, 42);
+		register_four([50, 51, 52, 53]);
+		finalize(2, 42);
+		finalize(3, 42);
+		let validator = split_subsidy(block_subsidy(0)).1 as u64;
+		let treasury_before = Balances::free_balance(account(99));
+		assert_ok!(release(1, justification(1, 7, &FOUR[..3])));
+		for payout in [50, 51, 52] {
+			assert_eq!(Balances::free_balance(account(payout)), validator / 4);
+		}
+		assert_eq!(Balances::free_balance(account(53)), 0);
+		let release_info = ValidatorReleases::<Test>::get(1).unwrap();
+		assert_eq!(release_info.paid, 3 * (validator / 4));
+		assert_eq!(release_info.treasury_remainder, validator - 3 * (validator / 4));
+		assert_eq!(
+			Balances::free_balance(account(99)) - treasury_before,
+			validator - 3 * (validator / 4)
+		);
+		assert_emission_invariant();
+	});
+}
+
+#[test]
+fn stripping_a_precommit_does_not_raise_any_share() {
+	let paid_to = |signers: &[Ed25519Keyring]| {
+		new_test_ext_with_authorities(true, &FOUR).execute_with(|| {
+			finalize(1, 42);
+			register_four([50, 51, 52, 53]);
+			finalize(2, 42);
+			finalize(3, 42);
+			assert_ok!(release(1, justification(1, 7, signers)));
+			[50, 51, 52, 53].map(|payout| Balances::free_balance(account(payout)))
+		})
+	};
+	let full = paid_to(&FOUR);
+	let stripped = paid_to(&FOUR[..3]);
+	assert_eq!(full[..3], stripped[..3]);
+	assert_eq!(stripped[3], 0);
+	assert!(full[3] > 0);
+}
+
+#[test]
+fn precommits_above_the_commit_target_are_accepted() {
+	new_test_ext_with_authorities(true, &FOUR).execute_with(|| {
+		finalize(1, 42);
+		register_four([50, 51, 52, 53]);
+		for block in 2..=4 {
+			finalize(block, 42);
+		}
+		// One signer precommits the commit target, two precommit its child.
+		let child = child_header(2, 1);
+		let votes = [
+			(Ed25519Keyring::Alice, target_hash(2), 2),
+			(Ed25519Keyring::Bob, child.hash(), 3),
+			(Ed25519Keyring::Charlie, child.hash(), 3),
+		];
+		assert_ok!(release(2, justification_with_votes(2, 7, &votes, vec![child])));
+		assert_eq!(ValidatorReleases::<Test>::get(2).unwrap().signers, 3);
+		assert_emission_invariant();
+	});
+}
+
+#[test]
+fn precommits_split_between_sibling_blocks_are_accepted() {
+	new_test_ext_with_authorities(true, &FOUR).execute_with(|| {
+		finalize(1, 42);
+		register_four([50, 51, 52, 53]);
+		for block in 2..=4 {
+			finalize(block, 42);
+		}
+		let left = child_header(2, 1);
+		let right = child_header(2, 2);
+		let votes = [
+			(Ed25519Keyring::Alice, target_hash(2), 2),
+			(Ed25519Keyring::Bob, left.hash(), 3),
+			(Ed25519Keyring::Charlie, right.hash(), 3),
+		];
+		assert_ok!(release(2, justification_with_votes(2, 7, &votes, vec![left, right])));
+		assert!(ValidatorReleases::<Test>::get(2).is_some());
+	});
+}
+
+#[test]
+fn a_commit_whose_votes_all_sit_above_its_target_is_rejected() {
+	new_test_ext_with_authorities(true, &FOUR).execute_with(|| {
+		finalize(1, 42);
+		register_four([50, 51, 52, 53]);
+		for block in 2..=4 {
+			finalize(block, 42);
+		}
+		// The precommit GHOST would be the child, not the named target.
+		let child = child_header(2, 1);
+		let votes: Vec<_> = FOUR[..3].iter().map(|key| (*key, child.hash(), 3)).collect();
+		assert_noop!(
+			release(2, justification_with_votes(2, 7, &votes, vec![child])),
+			Error::<Test>::InvalidJustification
+		);
+	});
+}
+
+#[test]
+fn repeated_and_unused_ancestry_headers_are_rejected() {
+	new_test_ext_with_authorities(true, &FOUR).execute_with(|| {
+		finalize(1, 42);
+		register_four([50, 51, 52, 53]);
+		for block in 2..=4 {
+			finalize(block, 42);
+		}
+		let child = child_header(2, 1);
+		let votes = [
+			(Ed25519Keyring::Alice, target_hash(2), 2),
+			(Ed25519Keyring::Bob, child.hash(), 3),
+			(Ed25519Keyring::Charlie, child.hash(), 3),
+		];
+		assert_noop!(
+			release(2, justification_with_votes(2, 7, &votes, vec![child.clone(), child.clone()])),
+			Error::<Test>::UnusedAncestryHeaders
+		);
+		assert_noop!(
+			release(
+				2,
+				justification_with_votes(2, 7, &votes, vec![child.clone(), child_header(2, 9)])
+			),
+			Error::<Test>::UnusedAncestryHeaders
+		);
+		assert_ok!(release(2, justification_with_votes(2, 7, &votes, vec![child])));
 	});
 }

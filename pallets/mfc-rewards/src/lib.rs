@@ -441,7 +441,11 @@ pub mod pallet {
 				obligation.set_id,
 				&authorities,
 			)?;
-			let total_weight = signers.iter().try_fold(0u128, |total, (_, weight)| {
+			// Shares are measured against the whole validator set, not against the signers of
+			// this justification. A share therefore never grows when another validator's
+			// precommit is missing or stripped from the evidence; the shares of validators
+			// absent from the commit go to the Treasury (audit C-02).
+			let total_weight = authorities.iter().try_fold(0u128, |total, (_, weight)| {
 				total.checked_add(u128::from(*weight))
 			});
 			let total_weight = total_weight.ok_or(Error::<T>::ArithmeticOverflow)?;

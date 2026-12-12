@@ -62,6 +62,11 @@ where
 	let commit = &justification.commit;
 	let voters = VoterSet::new(authorities.iter().cloned()).ok_or(Error::<T>::InvalidValidatorSet)?;
 	let chain = AncestryChain::<T>::new(&justification.votes_ancestries);
+	// A repeated header collapses into one map entry; without this check it could pad the
+	// evidence past the unused-header test below (audit M-05).
+	if chain.ancestry.len() != justification.votes_ancestries.len() {
+		return Err(Error::<T>::UnusedAncestryHeaders.into());
+	}
 	let mut seen = BTreeSet::new();
 	let mut signers = Vec::new();
 
@@ -101,13 +106,9 @@ where
 		return Err(Error::<T>::InvalidJustification.into());
 	}
 
-	let base = commit
-		.precommits
-		.iter()
-		.map(|signed| &signed.precommit)
-		.min_by_key(|precommit| precommit.target_number)
-		.map(|precommit| precommit.target_hash)
-		.ok_or(Error::<T>::InvalidJustification)?;
+	// Every precommit was checked above to descend from the commit target, so the ancestry
+	// routes are measured from it, as in sc_consensus_grandpa (audit H-01).
+	let base = commit.target_hash;
 	let mut visited = BTreeSet::new();
 	for signed in &commit.precommits {
 		if signed.precommit.target_hash == base {

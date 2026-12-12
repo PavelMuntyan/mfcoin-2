@@ -98,14 +98,18 @@ pub fn account(id: u64) -> AccountId32 {
 }
 
 pub fn new_test_ext(enabled: bool) -> sp_io::TestExternalities {
+	new_test_ext_with_authorities(enabled, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob])
+}
+
+pub fn new_test_ext_with_authorities(
+	enabled: bool,
+	authorities: &[Ed25519Keyring],
+) -> sp_io::TestExternalities {
 	let mut storage = frame_system::GenesisConfig::<Test>::default()
 		.build_storage()
 		.unwrap();
 	pallet_grandpa::GenesisConfig::<Test> {
-		authorities: vec![
-			(Ed25519Keyring::Alice.public().into(), 1),
-			(Ed25519Keyring::Bob.public().into(), 1),
-		],
+		authorities: authorities.iter().map(|key| (key.public().into(), 1)).collect(),
 		_config: Default::default(),
 	}
 	.assimilate_storage(&mut storage)
