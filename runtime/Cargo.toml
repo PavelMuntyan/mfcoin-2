@@ -34,6 +34,7 @@ pallet-mfc-governance.workspace = true
 pallet-multisig.workspace = true
 pallet-timestamp.workspace = true
 pallet-transaction-payment.workspace = true
+pallet-utility.workspace = true
 pallet-transaction-payment-rpc-runtime-api.workspace = true
 scale-info = { features = ["derive", "serde"], workspace = true }
 serde_json = { workspace = true, default-features = false, features = ["alloc"] }
@@ -75,6 +76,7 @@ std = [
 	"pallet-grandpa/std",
 	"pallet-mfc-governance/std",
 	"pallet-multisig/std",
+	"pallet-utility/std",
 	"pallet-timestamp/std",
 	"pallet-transaction-payment-rpc-runtime-api/std",
 	"pallet-transaction-payment/std",
@@ -107,6 +109,7 @@ runtime-benchmarks = [
 	"pallet-grandpa/runtime-benchmarks",
 	"pallet-mfc-rewards/runtime-benchmarks",
 	"pallet-multisig/runtime-benchmarks",
+	"pallet-utility/runtime-benchmarks",
 	"pallet-timestamp/runtime-benchmarks",
 	"pallet-transaction-payment/runtime-benchmarks",
 	"sp-runtime/runtime-benchmarks",
@@ -120,6 +123,7 @@ try-runtime = [
 	"pallet-freeland-records/try-runtime",
 	"pallet-grandpa/try-runtime",
 	"pallet-multisig/try-runtime",
+	"pallet-utility/try-runtime",
 	"pallet-timestamp/try-runtime",
 	"pallet-transaction-payment/try-runtime",
 	"sp-runtime/try-runtime",

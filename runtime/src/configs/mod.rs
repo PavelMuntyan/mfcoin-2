@@ -42,7 +42,7 @@ use sp_version::RuntimeVersion;
 use super::{
 	AccountId, Balance, Balances, Block, BlockNumber, Hash, Nonce, PalletInfo, Runtime,
 	RuntimeCall, RuntimeEvent, RuntimeFreezeReason, RuntimeHoldReason, RuntimeOrigin, RuntimeTask,
-	System, DAYS, EXISTENTIAL_DEPOSIT, MICRO_UNIT, SLOT_DURATION, UNIT, VERSION,
+	OriginCaller, System, DAYS, EXISTENTIAL_DEPOSIT, MICRO_UNIT, UNIT, VERSION,
 };
 
 const NORMAL_DISPATCH_RATIO: Perbill = Perbill::from_percent(75);
@@ -116,7 +116,10 @@ impl pallet_timestamp::Config for Runtime {
 	/// A timestamp: milliseconds since the unix epoch.
 	type Moment = u64;
 	type OnTimestampSet = ();
-	type MinimumPeriod = ConstU64<{ SLOT_DURATION / 2 }>;
+	/// One second: a block may follow its parent after 1 s instead of half the target time,
+	/// so fewer mined blocks are lost to a parent timestamp set ahead of the clock.
+	/// Runtime 123; the target block time stays 6 s and is kept by the PoW difficulty.
+	type MinimumPeriod = ConstU64<1000>;
 	type WeightInfo = ();
 }
 
@@ -229,6 +232,15 @@ impl pallet_multisig::Config for Runtime {
 	type WeightInfo = ();
 }
 
+/// Batches for pool payouts and other multi-transfer accounts (runtime 123). A batch runs
+/// every call with the sender's own origin, so it grants no access a single call lacks.
+impl pallet_utility::Config for Runtime {
+	type RuntimeEvent = RuntimeEvent;
+	type RuntimeCall = RuntimeCall;
+	type PalletsOrigin = OriginCaller;
+	type WeightInfo = pallet_utility::weights::SubstrateWeight<Runtime>;
+}
+
 impl pallet_mfc_governance::Config for Runtime {
 	type SetCodeDelay = ConstU32<{ 2 * DAYS }>;
 	type NoteStalledDelay = ConstU32<20>;
@@ -243,7 +255,7 @@ impl pallet_mfc_governance::Config for Runtime {
 mod tests {
 	use super::*;
 	use crate::UNIT;
-	use sp_runtime::traits::{Convert, One};
+	use sp_runtime::{traits::{Convert, One}, BuildStorage};
 
 	#[test]
 	fn weight_fee_is_one_percent_of_ref_time() {
@@ -283,6 +295,69 @@ mod tests {
 
 			assert!(adjusted > initial);
 			assert!(adjusted <= MaximumMultiplier::get());
+		});
+	}
+
+	fn utility_ext() -> sp_io::TestExternalities {
+		use sp_keyring::Sr25519Keyring::{Alice, Bob, Eve};
+		let storage = crate::RuntimeGenesisConfig {
+			balances: pallet_balances::GenesisConfig {
+				balances: vec![(Alice.to_account_id(), 100 * UNIT), (Eve.to_account_id(), 100 * UNIT)],
+				..Default::default()
+			},
+			mfc_governance: pallet_mfc_governance::GenesisConfig {
+				governance_account: Some(Bob.to_account_id()),
+			},
+			..Default::default()
+		}
+		.build_storage()
+		.unwrap();
+		let mut ext = sp_io::TestExternalities::new(storage);
+		ext.execute_with(|| System::set_block_number(1));
+		ext
+	}
+
+	fn transfer(to: &AccountId, amount: Balance) -> RuntimeCall {
+		RuntimeCall::Balances(pallet_balances::Call::transfer_keep_alive {
+			dest: to.clone().into(),
+			value: amount,
+		})
+	}
+
+	#[test]
+	fn batch_all_pays_several_accounts_from_one_signer() {
+		use sp_keyring::Sr25519Keyring::{Alice, Charlie, Dave};
+		utility_ext().execute_with(|| {
+			let calls = vec![transfer(&Charlie.to_account_id(), UNIT), transfer(&Dave.to_account_id(), 2 * UNIT)];
+			assert!(crate::Utility::batch_all(RuntimeOrigin::signed(Alice.to_account_id()), calls).is_ok());
+			assert_eq!(crate::Balances::free_balance(Charlie.to_account_id()), UNIT);
+			assert_eq!(crate::Balances::free_balance(Dave.to_account_id()), 2 * UNIT);
+		});
+	}
+
+	#[test]
+	fn a_batch_grants_no_governance_or_root_access() {
+		use sp_keyring::Sr25519Keyring::{Alice, Charlie, Eve};
+		utility_ext().execute_with(|| {
+			let alice = RuntimeOrigin::signed(Alice.to_account_id());
+			let schedule = RuntimeCall::MfcGovernance(pallet_mfc_governance::Call::set_governance_account {
+				new: Eve.to_account_id(),
+				execute_at: 100_000,
+			});
+			assert!(crate::Utility::batch_all(
+				alice.clone(),
+				vec![transfer(&Charlie.to_account_id(), UNIT), schedule.clone()]
+			)
+			.is_err());
+			assert_eq!(crate::Balances::free_balance(Charlie.to_account_id()), 0);
+			assert!(crate::Utility::dispatch_as(
+				alice.clone(),
+				alloc::boxed::Box::new(frame_system::RawOrigin::Root.into()),
+				alloc::boxed::Box::new(schedule.clone())
+			)
+			.is_err());
+			assert!(crate::Utility::with_weight(alice, alloc::boxed::Box::new(schedule), Weight::zero()).is_err());
+			assert_eq!(pallet_mfc_governance::Proposals::<Runtime>::iter().count(), 0);
 		});
 	}
 }
