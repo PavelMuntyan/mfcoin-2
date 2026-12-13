@@ -302,8 +302,9 @@ ones, which now carry one `0x00` byte. Therefore:
 
 Order:
 1. Testnet 2 (public since 2026-12-09), after every client above is released, for at least 14 days;
-2. Main Net with binding closed from the first block. `BindingClosed` defaults to open, so the upgrade must carry
-   a migration that sets it to `true`;
+2. Main Net with binding closed from the first block. `BindingClosed` defaults to `true` (a `type_value` default),
+   so no migration is needed: FRAME sets the storage version of a newly added pallet before any runtime migration
+   runs, so a migration could not do it anyway. Storage version 1 is declared;
 3. then governance opens binding with `set_binding_closed(false)`.
 
 Runtime numbers: the devnet rehearsals in section 11 used spec versions 123 and 124 as labels. On the real networks,
@@ -617,7 +618,8 @@ These are not open questions but required work, tracked here so that the review 
 4. Release the wallet with the new transaction format and hybrid signing, and update the explorer, the Report app,
    the reward relayer and every operator script before the runtime is scheduled (section 9).
 5. Settle the fee question (section 12, question 3) in the fee review of 11.5.
-6. Add the Main Net migration that sets `BindingClosed` to `true` (section 9) and a test that binding fails right
+6. Done: `BindingClosed` defaults to `true` (section 9); the unit test
+   `binding_starts_closed_when_a_runtime_upgrade_adds_the_pallet` and the rehearsal check that binding fails right
    after the upgrade.
 7. Apply the findings of the independent review and record how each was resolved.
 8. Wallet (finding H04): check `pendingUnbind` for every account in the wallet, watch-only included, with a banner
@@ -639,7 +641,19 @@ against the code. Status in version 1.1:
 | H04: wallet hides a pending recovery; evacuation advice | Confirmed | Wallet work, section 13 item 8. |
 | H05: delegated rights created before binding | Trust assumption | Documented (section 6); wallet checks in section 13 item 8. |
 | M01: repeated requests force repeated cancellations | Confirmed | 7-day cooldown after a cancellation, and `set_recovery_allowed(false)` (section 4). |
-| M02–M07, L01–L04 | Being verified | Results go into the next revision. |
+| M02: a verifier bug that rejects valid signatures locks hybrid governance signers | Confirmed (operational) | Rule: at most one of the three governance signers becomes hybrid until a long soak on Main Net, and none switches recovery off. |
+| M03: rollback cleanup migration | Partly | (1) Latent: every hold reason of runtimes 125/126 is two bytes, so parsing cannot fail today, but a skipped account must keep its `PqcKeys` entry and be logged. (2) Confirmed and documented: one block, a multi-block migration above a few thousand bindings. (3) Wrong: the index is a parameter, 14 on the 125 line, and `main` has no pallet 13. |
+| M04: wallet client checks | Partly | Required extensions not checked (a lying RPC only causes a failed transaction); silent classical signing when the chain reports legacy while a key is stored; a rotation that times out keeps the old key in the wallet. Wallet fixes. |
+| M05: weights and spec text | Confirmed | `rotate`/`unbind` now also touch `PendingUnbind` and the 1.1 maps; `set_binding_closed` reads `GovernanceAccount`; `pqc-weights.yml` points at the old branch. Rerun with item 1 of section 13. Section 9 text corrected (`BindingClosed` defaults to `true`). |
+| M06: outer-signature malleability breaks history reconciliation | Confirmed, PQC-specific | Only an attacker with the broken Sr25519 key can re-sign, which is the hybrid threat model. The wallet must store the nonce and match by sender, nonce and call before marking a transfer dropped. |
+| M07: key separation and confirmations | Partly | Test-vector entropies are accepted (must be rejected); imported private keys are not compared with PQC phrases (low risk); unbind is one click without confirmation and PQC actions skip the pending-transaction check. Wallet fixes. |
+| L01: era from the best block | Confirmed for orphans; quantisation claim wrong | Use the finalized block, as polkadot.js does for legacy transactions; the period is fixed at 64. |
+| L02: proof replay after unbind; Ed25519 in `MultiSignature` | No impact now | Replaying an old proof needs the account's Sr25519 key, which can bind its own key anyway. The `MultiSignature` note matters for a future PQC-only stage. |
+| L03: operator tools on `PolkadotConfig` | Confirmed | `claim_validator_credit`, `register_validator_payout` and `freeland_devnet` must use the MFC config before the PQC runtime. |
+| L04: key hash in events; monotonic `transaction_version` | Accepted | Add the key hash to `KeyBound`/`KeyRotated`; a rollback runtime takes `transaction_version` 3, not 1. |
+| L05: devnet feature in a release build; weight not linear in length | Partly | Release CI must check `UnbindDelay` and `SetCodeDelay` in the built runtime; a per-byte weight for hashing the implication is added with the weights rerun. |
+
+Additional wallet findings from the verification: a same-phrase rotation can pass the restore gap limit of 20; PQC actions leave no history entry.
 
 Answers to section 12, after the review:
 1. The 30-day recovery stays, now with an opt-out per account. A registered independent PQ recovery key, as the
