@@ -1,12 +1,14 @@
 # Specification 11.3: binding ML-DSA keys and hybrid transactions
 
-- Status: **1.0, for independent review**, 2026-12-12. It replaces the draft of 2026-12-08 with the measured
-  weights, the lost-key recovery and the rollout order after runtime 123. Nothing here is deployed.
+- Status: **1.1**, 2026-12-13. It applies the independent review of version 1.0 (2026-12-12); section 14 lists every
+  finding and how it was resolved. Version 1.0 replaced the draft of 2026-12-08 with the measured weights, the
+  lost-key recovery and the rollout order after runtime 123. Nothing here is deployed.
 - Builds on:
   - [PQC-ROADMAP.md](PQC-ROADMAP.md): account model, binding, hybrid first;
   - [PQC-DECISION-11.2.md](PQC-DECISION-11.2.md): ML-DSA-65 verified by `fips204` 0.5.0.
-- Prototype: branch `pqc-on-122`, commit `54e21cb`, `pallets/pqc-keys`, tested on local development networks.
-  Results are in section 11. Section 13 lists what must be done before the Testnet stage.
+- Prototype: branch `pqc-on-125`, commit `918137f` (version 1.1, on top of runtime 125, spec 126), `pallets/pqc-keys`. Version 1.0
+  was reviewed at `pqc-on-122` `54e21cb`. Results are in section 11. Section 13 lists what must be done before the
+  Testnet stage.
 
 ## 1. Goals and non-goals
 
@@ -45,6 +47,15 @@ pub type PqcKeys<T> = StorageMap<_, Blake2_128Concat, T::AccountId, PqcKeyRecord
 #[pallet::storage]
 pub type PendingUnbind<T> = StorageMap<_, Blake2_128Concat, T::AccountId, BlockNumberFor<T>>;
 
+// 1.1
+#[pallet::storage]
+pub type RecoveryDisabled<T> = StorageMap<_, Blake2_128Concat, T::AccountId, ()>;
+#[pallet::storage]
+pub type NextUnbindRequest<T> = StorageMap<_, Blake2_128Concat, T::AccountId, BlockNumberFor<T>>;
+#[pallet::storage]
+#[pallet::whitelist_storage]
+pub type OuterSigner<T> = StorageValue<_, T::AccountId>;   // set only while a transaction dispatches
+
 pub struct PqcKeyRecord<T> {
     pub public: PqcPublicKey,         // enum, MlDsa65([u8; 1952])
     pub bound_at: BlockNumberFor<T>,
@@ -78,9 +89,10 @@ All calls are in `pallet_pqc_keys`.
 | `bind_pqc_key(public, proof)` | Signed. The account must be `Legacy`, so Sr25519 alone is enough. | Checks the proof of possession, holds the deposit, stores the record. The account becomes `Hybrid` from the next transaction. |
 | `rotate_pqc_key(public, proof)` | Signed. The account is `Hybrid`, so the transaction also carries an ML-DSA signature by the **old** key. | Replaces the key. Checks the proof for the new key. Adjusts the deposit. |
 | `unbind_pqc_key()` | Signed, `Hybrid`, so it carries an ML-DSA signature by the current key. | Removes the record and releases the deposit. The account returns to `Legacy`. |
-| `request_unbind()` | Signed. Sr25519 only is enough, as an exception for a lost PQC key. | Records `now + UnbindDelay` in `PendingUnbind`. |
-| `cancel_unbind()` | Signed, hybrid. | Removes the pending request. |
-| `finish_unbind()` | Signed. Sr25519 only is enough. Allowed only after the delay. | Like `unbind_pqc_key`. |
+| `request_unbind()` | Signed. Sr25519 only is enough, as an exception for a lost PQC key. Valid only when it would succeed; then feeless. | Records `now + UnbindDelay` in `PendingUnbind`. |
+| `cancel_unbind()` | Signed, hybrid. | Removes the pending request and starts the cooldown. |
+| `finish_unbind()` | Signed. Sr25519 only is enough. Valid only once the delay has passed; then feeless. | Like `unbind_pqc_key`. |
+| `set_recovery_allowed(allowed)` (1.1) | Signed, hybrid. | `false` switches the recovery path off for the account and cancels a pending request; `true` switches it back on. |
 
 `request_unbind` is the recovery path for a lost PQC key. A classical-only attacker can also use it. The delay is
 therefore long: `UnbindDelay` = 30 days, 432,000 blocks. Every request emits an event, so wallets and the Report app
@@ -89,15 +101,30 @@ can warn the owner, who cancels with a hybrid transaction. This is the one place
 
 During a pending unbind, the account stays `Hybrid`.
 
-Rules, as implemented on `pqc-on-122`:
+Rules, as implemented on `pqc-on-125` (version 1.1):
 - The Sr25519-only exception applies to `request_unbind` and `finish_unbind` **as the top-level call only**. Wrapped in
   `multisig`, a proxy or any other call, they need the ML-DSA signature like everything else. The extension checks
   the outer call, so a wrapper cannot smuggle another call past it.
 - `cancel_unbind` is hybrid. So are `rotate_pqc_key` and `unbind_pqc_key`, and both also remove a pending request. A
   rotation after an attacker's request would otherwise let the attacker finish against the new key.
-- `request_unbind` needs a bound key and no pending request (`NotBound`, `UnbindPending`).
-- `finish_unbind` before the delay passes the extension, but its dispatch fails with `UnbindTooEarly`: the sender
-  pays the fee and nothing changes.
+- `request_unbind` needs a bound key, recovery switched on, no pending request and no running cooldown
+  (`NotBound`, `RecoveryDisabled`, `UnbindPending`, `UnbindCooldown`).
+- Without a PQC signature, the extension accepts `request_unbind` and `finish_unbind` only when the dispatch would
+  succeed (`Pallet::request_allowed`, `Pallet::finish_due`); otherwise they are invalid (`BadProof`). When they are
+  valid they are also feeless, through `pallet_skip_feeless_payment` around `ChargeTransactionPayment`. So the
+  Sr25519 key alone gets exactly one valid transaction per recovery step, which costs the account nothing: it cannot
+  spend the balance on fees or tips, and it cannot front-run the owner's top-ups (review finding C01). A hybrid
+  `request_unbind` or `finish_unbind` follows the same feeless rule.
+- After a cancellation (by `cancel_unbind`, a rotation or `set_recovery_allowed(false)`), the next request waits
+  `UnbindCooldown` = 7 days (devnet: 10 blocks). An attacker can therefore make the owner cancel at most once a week
+  (finding M01).
+- `set_recovery_allowed(false)` is for cold storage, exchanges and governance signers. With it, a lost PQC key
+  cannot be recovered at all: the account stays hybrid. Unbinding clears the flag and the cooldown.
+- Every call of the pallet except `set_binding_closed` must come from the account that signed the transaction:
+  `CheckPqcSignature` records the signer in `OuterSigner` during dispatch, and the call compares it with its origin
+  (`MustBeDirectSigner`). A multisig, a proxy or a `Utility::as_derivative` account is a different account and is
+  refused, so it cannot bind a key that would never be checked, and a proxy cannot unbind or rotate the real
+  account's key (finding H03). A direct `Utility::batch` keeps the signer's origin and works.
 - Events: `UnbindRequested { who, executable_at }`, `UnbindCancelled { who }`, and `KeyUnbound { who }` when the
   unbind finishes.
 - No deposit for `PendingUnbind`: only a bound account can request, so there is at most one entry per deposit.
@@ -179,18 +206,18 @@ In `validate`, which runs in the transaction pool and again in the block:
 1. Unsigned transactions and inherents: the extension does nothing.
 2. Signed origin `who`:
    - No `PqcKeys[who]` and `None`: valid, legacy.
-   - No `PqcKeys[who]` and `None`, call `bind_pqc_key`: valid, and the transaction *provides* the pool tag
-     `("pqc-bound", who)`.
-   - No `PqcKeys[who]` and `Some(_)`:
-     - in the pool: valid without verification, and the transaction *requires* the tag `("pqc-bound", who)`. It waits
-       in the future queue until the binding is in a block, and is then revalidated with the key. This keeps it alive
-       when a wallet sends it right after its bind, and when a reorg retracts the binding (section 11);
-     - in a block (`TransactionSource::InBlock`): **invalid** (`BadProof`). Pool tags have no effect inside a block,
-       so the check is explicit. No block can contain an unverified hybrid transaction.
-   - `PqcKeys[who]` and `None`: **invalid** (`BadProof`), except for the calls `request_unbind` and `finish_unbind`.
+   - No `PqcKeys[who]` and `Some(_)`: **invalid** (`BadProof`), in the pool and in a block alike. Version 1.0 kept such
+     a transaction in the pool's future queue behind a `("pqc-bound", who)` tag; the review showed that one account
+     could then fill the future queue and push unverified signatures into the ready queue for free (finding H01).
+     The tag is gone. A wallet switches to hybrid transactions only after its binding is final, and after a reorg
+     that retracts the binding it resubmits the binding first.
+   - `PqcKeys[who]` and `None`: **invalid** (`BadProof`), except for top-level `request_unbind` and `finish_unbind`
+     when they would succeed (section 4).
    - `PqcKeys[who]` and `Some(sig)`: the scheme of `sig` must match the record. The signature must verify. Otherwise
      the transaction is **invalid** (`BadProof`).
-3. Verification failure is never a panic or a dispatch error. Invalid transactions do not enter a block and pay no
+3. For every signed transaction, `prepare` writes the signer to `OuterSigner` and `post_dispatch` removes it; the
+   pallet's `on_finalize` removes it as well. The extension weight includes both writes.
+4. Verification failure is never a panic or a dispatch error. Invalid transactions do not enter a block and pay no
    fee. That matches how an invalid Sr25519 signature is treated today.
 
 Denial of service: verification runs before fees are withdrawn. It is reachable only by someone who can produce the
@@ -199,11 +226,16 @@ account's valid Sr25519 signature, because the Sr25519 check comes first and cov
 
 ### Proxies, multisig and utility batches
 
-- A hybrid account protects only transactions **it signs**.
+- A hybrid account protects only transactions **it signs**. The calls of `pallet_pqc_keys` itself accept only the
+  transaction's own signer (section 4), so these paths cannot bind, rotate or unbind a key.
 - `pallet_proxy` and `pallet_multisig` calls are signed by the proxy or by a signatory, and those accounts' own states
   apply.
 - A hybrid account that keeps a legacy proxy with transfer rights is only as strong as that proxy.
 - Wallets must warn about this. The `bind_pqc_key` documentation must state it.
+- Delegated rights created **before** binding also stay classical (finding H05). Before or right after binding, the
+  owner should check and, where needed, revoke them: `pallet_assets` approvals (`approve_transfer`), the `admin`,
+  `issuer` and `freezer` roles of assets the account owns, and pending `pallet_multisig` operations it approved
+  (`cancel_as_multi`). The wallet shows these when it offers binding (section 13).
 - Runtime 123 adds `pallet_utility`. A batch is one extrinsic signed by the account itself, so the outer extrinsic
   carries the ML-DSA signature and every call inside it is covered. The Sr25519-only exception for `request_unbind`
   and `finish_unbind` does not apply inside a batch (section 4).
@@ -235,6 +267,10 @@ Weights in the runtime are the slower of the measured machines (section 11, "Wei
 | `request_unbind` | 21 µs | 2 reads, 1 write |
 | `cancel_unbind` | 19 µs | 1 read, 1 write |
 | `finish_unbind` | 70 µs | 3 reads, 3 writes |
+| `set_recovery_allowed` (1.1) | 70 µs, not measured yet | 2 reads, 2 writes |
+
+Version 1.1 adds two writes (`OuterSigner` set and cleared) to `check_hybrid` and `check_legacy`, and makes the two
+recovery calls feeless when valid (section 4).
 
 At these rates, the length fee dominates. A hybrid transfer costs about 0.035 MFC instead of about 0.0015 MFC.
 Discounting PQC bytes is possible but **not proposed**: the 3.3 KB are real bandwidth and archive cost. The fee review before the public Testnet stage, 11.5, decides.
@@ -310,7 +346,7 @@ The extension design covers everything by construction. The roadmap requires tha
   - Holds that do not parse as 2-byte reason + `u128` are left alone and counted.
   - Unit tests cover these cases: another pallet's hold on the same account is kept; unparsable holds are left alone;
     a second run does nothing.
-- **Lost PQC key:** `request_unbind`, then wait 30 days.
+- **Lost PQC key:** `request_unbind`, then wait 30 days. Not possible when the owner has switched recovery off.
 - **Lost Sr25519 key:** as today, the account is lost. Hybrid does not add recovery.
 
 ## 11. Prototype results
@@ -568,9 +604,7 @@ The weights of the three recovery calls were measured on x86 in run 48217104406.
 2. Should the binding transaction also commit to the current Sr25519 public key, in case account IDs and keys
    diverge in a later PQC-only stage?
 3. Fee: no discount on PQC bytes, as proposed, or a reduced rate for the first year?
-4. How should `Some(sig)` on a legacy account be handled? Invalid, as first proposed, drops hybrid transactions across
-   a reorg (section 11). The prototype now implements option 2, a pool dependency on the binding with an explicit
-   InBlock check. Reviewers should confirm that the future-queue exposure is acceptable.
+4. How should `Some(sig)` on a legacy account be handled? Resolved in 1.1: invalid everywhere (finding H01).
 5. Should ML-DSA verification move to a native host function before Main Net? It would cut `check_hybrid` from about
    350 µs to native speed, but it is a node release (11.1) and every node must upgrade before the runtime uses it.
 
@@ -586,3 +620,31 @@ These are not open questions but required work, tracked here so that the review 
 6. Add the Main Net migration that sets `BindingClosed` to `true` (section 9) and a test that binding fails right
    after the upgrade.
 7. Apply the findings of the independent review and record how each was resolved.
+8. Wallet (finding H04): check `pendingUnbind` for every account in the wallet, watch-only included, with a banner
+   that cannot be hidden; show a status error with a retry instead of hiding the PQC panel; and tell the owner to
+   bind the new account and wait for finality before moving funds to it.
+9. Measure `set_recovery_allowed` and the new extension weight with the other weights (item 1).
+
+## 14. Review of version 1.0 and changes in 1.1
+
+The independent review of 2026-12-12 rated version 1.0 not ready for the Testnet. The team verified each finding
+against the code. Status in version 1.1:
+
+| Finding | Verified | Resolution in 1.1 |
+|---|---|---|
+| C01: Sr25519-only recovery calls spend the balance on tips; front-running of top-ups | Confirmed | The two calls are valid without a PQC signature only when they would succeed, and feeless then (section 4). A runtime test sends both with a 90 MFC tip: the balance does not change, and every other classical transaction is invalid. |
+| H01: free filling of the future queue through the `("pqc-bound", who)` tag | Confirmed | Tag removed; `Some` without a bound key is invalid everywhere (section 6). |
+| H02: verification before the cheap checks | Partly | Not changed yet. Moving `CheckNonZeroSender` and `CheckWeight` before `CheckPqcSignature` keeps the signed bytes, but every client's extension order must be checked first. Decided with the weights rerun. |
+| H03: outer signer and inner origin differ (multisig, proxy, `as_derivative`) | Confirmed | `OuterSigner` check in every user call (section 4). A runtime test refuses `bind_pqc_key` through `as_derivative`. |
+| H04: wallet hides a pending recovery; evacuation advice | Confirmed | Wallet work, section 13 item 8. |
+| H05: delegated rights created before binding | Trust assumption | Documented (section 6); wallet checks in section 13 item 8. |
+| M01: repeated requests force repeated cancellations | Confirmed | 7-day cooldown after a cancellation, and `set_recovery_allowed(false)` (section 4). |
+| M02–M07, L01–L04 | Being verified | Results go into the next revision. |
+
+Answers to section 12, after the review:
+1. The 30-day recovery stays, now with an opt-out per account. A registered independent PQ recovery key, as the
+   review recommends, is a candidate for a later stage.
+2. No: with direct Sr25519 accounts, the account ID already is the public key.
+3. Full rate, as proposed; the fee review 11.5 decides.
+4. Invalid everywhere (H01).
+5. Not required now; decided after the reference-machine measurements.
