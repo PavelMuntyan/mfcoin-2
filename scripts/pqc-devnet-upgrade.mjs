@@ -28,6 +28,9 @@ import { blake2AsHex, cryptoWaitReady, xxhashAsHex } from '@polkadot/util-crypto
 import { connect } from './pqc-devnet-lib.mjs';
 
 const [bin, wasm123Path, wasm124Path, signer, work, relayerBin, oldRelayerBin] = process.argv.slice(2);
+// Spec versions of the three runtimes. The labels in the output keep the original names: "122" is
+// the base, "123" the PQC runtime, "124" the rollback. On the runtime 125 line: 125, 126, 127.
+const [BASE_SPEC, PQC_SPEC, ROLLBACK_SPEC] = (process.env.PQC_SPECS ?? '122,123,124').split(',').map(Number);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 rmSync(work, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
@@ -137,7 +140,7 @@ async function checkRelayer(label, block) {
 console.log(`network up: spec ${await spec(api)}, best #${await best()}, finalized #${await finalized()}`);
 
 // 1. Runtime 122.
-check('chain starts on runtime 122', (await spec(api)) === 122);
+check('chain starts on runtime 122', (await spec(api)) === BASE_SPEC, `spec ${await spec(api)}`);
 {
   const r = await submit(api, api.tx.balances.transferKeepAlive(ferdie.address, 10n ** 12n), dave);
   check('122: legacy transfer', r.ok, r.error ?? `#${r.height}`);
@@ -149,8 +152,8 @@ const presigned = await api.tx.system.remark('signed on 122').signAsync(ferdie, 
 
 // 2. Upgrade to 123.
 const upgradedAt = await upgrade(wasm123Path, '122 -> 123');
-await waitFor(async () => (await spec(api)) === 123 && (await spec(apiB)) === 123, 60, 'both nodes on 123');
-check('both nodes run 123 after the upgrade', (await spec(api)) === 123 && (await spec(apiB)) === 123);
+await waitFor(async () => (await spec(api)) === PQC_SPEC && (await spec(apiB)) === PQC_SPEC, 60, 'both nodes on 123');
+check('both nodes run 123 after the upgrade', (await spec(api)) === PQC_SPEC && (await spec(apiB)) === PQC_SPEC);
 await waitFor(async () => (await finalized()) > upgradedAt + 2, 120, 'finality after the upgrade');
 check('finality continues after the upgrade', (await finalized()) > upgradedAt + 2, `finalized #${await finalized()}, B best #${await best(apiB)}`);
 await checkRelayer('123', upgradedAt);
@@ -235,29 +238,48 @@ const d = await connect(`ws://127.0.0.1:${NODES.A.rpc}`, signer);
   let n = await d.nonceOf(ferdie);
   check('123 recovery: Ferdie binds a key', (await legacy(d.extrinsic(ferdie, d.bindCall(ferdie, SEED_F), n++, null))) === true && (await bound()));
 
+  const account = async () => (await api.query.system.account(ferdie.address)).data;
+  const free0 = (await account()).free.toBigInt();
   const r1 = await legacy(d.extrinsic(ferdie, call('requestUnbind'), n++, null));
   const at = await pending();
   check('123 recovery: request_unbind with Sr25519 alone is included', r1 === true && at !== null, `executable at #${at}`);
+  // Spec 1.1 (C01): the valid recovery call is feeless, and nothing else classical is valid.
+  const free1 = (await account()).free.toBigInt();
+  check('123 recovery: the request cost the account nothing', free1 === free0, `free ${free0} -> ${free1}`);
+  const again = await d.send(d.extrinsic(ferdie, call('requestUnbind'), n, null));
+  check('123 recovery: a second request while one is pending is rejected', !again.ok, again.error?.slice(0, 60));
   const remark = await d.send(d.extrinsic(ferdie, d.remark('legacy while pending'), n, null));
   check('123 recovery: other Sr25519-only transactions are still rejected', !remark.ok, remark.error?.slice(0, 60));
   const wrapped = d.api.tx.multisig.asMultiThreshold1([dave.address], d.api.tx.pqcKeys.requestUnbind()).method.toU8a();
   const w = await d.send(d.extrinsic(ferdie, wrapped, n, null));
   check('123 recovery: a wrapped request (multisig) needs the PQC signature', !w.ok, w.error?.slice(0, 60));
-  const early = await legacy(d.extrinsic(ferdie, call('finishUnbind'), n++, null));
-  check('123 recovery: finish_unbind before the delay leaves the key bound', early === true && (await bound()) && (await pending()) === at, `best #${await best()} < #${at}`);
+  const early = await d.send(d.extrinsic(ferdie, call('finishUnbind'), n, null));
+  check('123 recovery: finish_unbind before the delay is rejected and leaves the key bound',
+    !early.ok && (await bound()) && (await pending()) === at, early.error?.slice(0, 60));
 
   const c = await d.send(d.hybrid(ferdie, SEED_F, call('cancelUnbind'), n++));
   await waitFor(async () => (await pending()) === null, 60, 'the cancel');
+  const cancelledAt = await best();
   check('123 recovery: the owner cancels with the PQC key', c.ok && (await pending()) === null && (await bound()));
+  const cooldown = await d.send(d.extrinsic(ferdie, call('requestUnbind'), n, null));
+  check('123 recovery: a new request right after the cancel is rejected (cooldown)', !cooldown.ok, cooldown.error?.slice(0, 60));
+  // Devnet cooldown: 10 blocks after the cancel.
+  await waitFor(async () => (await best()) >= cancelledAt + 11, 120, 'the cooldown');
 
-  const reserved = (await api.query.system.account(ferdie.address)).data.reserved.toBigInt();
-  await legacy(d.extrinsic(ferdie, call('requestUnbind'), n++, null));
+  const before = await account();
+  const r2 = await legacy(d.extrinsic(ferdie, call('requestUnbind'), n++, null));
   const at2 = await pending();
+  check('123 recovery: after the cooldown a new request is included', r2 === true && at2 !== null, `executable at #${at2}`);
   await waitFor(async () => (await best()) >= at2, 300, 'the unbind delay');
   const fin = await legacy(d.extrinsic(ferdie, call('finishUnbind'), n++, null));
-  const after = (await api.query.system.account(ferdie.address)).data.reserved.toBigInt();
+  const after = await account();
+  const reserved = before.reserved.toBigInt();
   check('123 recovery: after the delay finish_unbind removes the key and releases the deposit',
-    fin === true && !(await bound()) && (await pending()) === null && after < reserved, `reserved ${reserved} -> ${after}`);
+    fin === true && !(await bound()) && (await pending()) === null && after.reserved.toBigInt() < reserved,
+    `reserved ${reserved} -> ${after.reserved}`);
+  check('123 recovery: request and finish were free: the balance grew by exactly the deposit',
+    after.free.toBigInt() - before.free.toBigInt() === reserved - after.reserved.toBigInt(),
+    `free ${before.free} -> ${after.free}`);
   const back = await legacy(d.extrinsic(ferdie, d.remark('legacy again'), n++, null));
   check('123 recovery: Ferdie is legacy again', back === true);
 }
@@ -267,8 +289,8 @@ await d.api.disconnect();
 
 // 4. Rollback to 124 = runtime 122's code.
 const rolledAt = await upgrade(wasm124Path, '123 -> 124 rollback');
-await waitFor(async () => (await spec(api)) === 124 && (await spec(apiB)) === 124, 60, 'both nodes on 124');
-check('both nodes run 124 after the rollback', (await spec(api)) === 124 && (await spec(apiB)) === 124);
+await waitFor(async () => (await spec(api)) === ROLLBACK_SPEC && (await spec(apiB)) === ROLLBACK_SPEC, 60, 'both nodes on 124');
+check('both nodes run 124 after the rollback', (await spec(api)) === ROLLBACK_SPEC && (await spec(apiB)) === ROLLBACK_SPEC);
 await waitFor(async () => (await finalized()) > rolledAt + 2, 120, 'finality after the rollback');
 check('finality continues after the rollback', (await finalized()) > rolledAt + 2, `finalized #${await finalized()}`);
 await checkRelayer('124', rolledAt);

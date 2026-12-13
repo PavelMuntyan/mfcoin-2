@@ -129,13 +129,14 @@ call = remark('bob');
   const r = await rpc('author_submitExtrinsic', [u8aToHex(xt)]).then(() => true, () => false);
   await new Promise((res) => setTimeout(res, 12000));
   const included = (await nonceOf(bob)) > n;
-  const pass = r && !included;
-  console.log(`${pass ? 'PASS' : 'FAIL'} legacy account sends a PQC signature: kept in the pool ${r}, included ${included}`);
+  // Spec 1.1 (H01): rejected at submission, not kept in the pool.
+  const pass = !r && !included;
+  console.log(`${pass ? 'PASS' : 'FAIL'} legacy account sends a PQC signature: accepted by the pool ${r}, included ${included}`);
   all &= pass;
 }
 
-// Charlie binds and sends his first hybrid transaction immediately, without waiting: the hybrid
-// transaction requires the binding's pool tag and follows it into the chain.
+// Charlie sends a hybrid transaction before his binding: rejected (spec 1.1, H01). After the
+// binding is in a block, the same kind of transaction is accepted and included.
 {
   const charlie = keyring.addFromUri('//Charlie');
   const n0 = await nonceOf(charlie);
@@ -146,13 +147,19 @@ call = remark('bob');
   const ccall = remark('charlie right after binding');
   const first = extrinsic(charlie, cbind, n0, null);
   const second = extrinsic(charlie, ccall, n0 + 1, mldsa('mfcoin/tx/v1', pqcMessage(charlie.publicKey, ccall, n0 + 1)).sig);
-  // Hybrid first, bind second: the pool must still order them.
-  await rpc('author_submitExtrinsic', [u8aToHex(second)]);
+  const early = await rpc('author_submitExtrinsic', [u8aToHex(second)]).then(() => true, () => false);
   await rpc('author_submitExtrinsic', [u8aToHex(first)]);
+  let bound = false;
+  for (let i = 0; i < 60 && !bound; i++) { await new Promise((res) => setTimeout(res, 1000)); bound = (await nonceOf(charlie)) >= n0 + 1; }
+  // A different call, so different bytes: the pool bans the hash of a rejected transaction for a while.
+  const ccall2 = remark('charlie after binding');
+  const again = extrinsic(charlie, ccall2, n0 + 1, mldsa('mfcoin/tx/v1', pqcMessage(charlie.publicKey, ccall2, n0 + 1)).sig);
+  const late = bound && (await rpc('author_submitExtrinsic', [u8aToHex(again)]).then(() => true, () => false));
   let done = false;
-  for (let i = 0; i < 60 && !done; i++) { await new Promise((res) => setTimeout(res, 1000)); done = (await nonceOf(charlie)) >= n0 + 2; }
-  console.log(`${done ? 'PASS' : 'FAIL'} hybrid tx submitted before its binding is included after it`);
-  all &= done;
+  for (let i = 0; i < 60 && late && !done; i++) { await new Promise((res) => setTimeout(res, 1000)); done = (await nonceOf(charlie)) >= n0 + 2; }
+  const pass = !early && bound && done;
+  console.log(`${pass ? 'PASS' : 'FAIL'} hybrid tx before the binding rejected ${!early}; after the binding included ${done}`);
+  all &= pass;
 }
 
 // Fee comparison from the runtime.

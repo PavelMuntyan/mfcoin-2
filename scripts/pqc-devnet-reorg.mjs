@@ -102,8 +102,10 @@ const f0 = await finalized(a);
 // 2. Reorg that removes a binding. Removing a reserved peer does not close an open connection,
 // so the partition is made by stopping nodes: B stops; A alone builds fork A with Eve's binding
 // and hybrid transaction; A stops; B restarts alone and mines a longer fork B (three threads); A
-// restarts and must reorg onto fork B. The test then checks that Eve's two extrinsics from the
-// retracted blocks come back on the new chain without any action from the wallet.
+// restarts and must reorg onto fork B. The test then checks that the binding from the retracted
+// blocks comes back on the new chain by itself. Spec 1.1 (finding H01): the hybrid transaction does
+// not, because a hybrid transaction without a bound key is invalid in the pool too; the wallet signs
+// it again once the binding is back, and that one is included.
 await stop('C'); await stop('D');
 await stop('B');
 const forkBase = await num(a);
@@ -138,8 +140,8 @@ const reorged = await waitFor(async () => {
 check('A reorgs onto the longer fork B and drops the fork-A blocks', reorged, `A best #${await num(a2)}`);
 {
   // The restarted node still has the fork-A blocks in its database. On the reorg, the pool takes
-  // the extrinsics of the retracted blocks back and re-includes them, in nonce order: first the
-  // bind, then the hybrid transaction, which is only valid once the binding exists again.
+  // the extrinsics of the retracted blocks back: the bind is valid and re-included; the hybrid
+  // transaction is invalid while Eve has no key on the new chain, so the pool drops it.
   const find = async (xt) => {
     const hex = u8aToHex(xt);
     for (let n = forkBase; n <= (await num(a2)); n++) {
@@ -149,15 +151,20 @@ check('A reorgs onto the longer fork B and drops the fork-A blocks', reorged, `A
     return null;
   };
   let bindAgain = null;
-  let hybridAgain = null;
-  await waitFor(async () => {
-    bindAgain = await find(bindXt);
-    hybridAgain = await find(eveHybrid);
-    return bindAgain && hybridAgain;
-  }, 120, 'the retracted extrinsics to be re-included');
+  await waitFor(async () => (bindAgain = await find(bindXt)), 120, 'the retracted bind to be re-included');
   check('the retracted bind is re-included on the new chain', !!bindAgain, `#${bindAgain}`);
-  check('the retracted hybrid tx is re-included after it', !!hybridAgain && hybridAgain >= bindAgain, `#${hybridAgain}`);
   check('Eve is bound on the new chain', (await a2.api.query.pqcKeys.pqcKeys(eve.address)).isSome);
+  const oldHybrid = await find(eveHybrid);
+  console.log(`retracted hybrid tx on the new chain: ${oldHybrid ? `#${oldHybrid}` : 'no (dropped by the pool, expected in 1.1)'}`);
+  if (!oldHybrid) {
+    // What the wallet does: sign the transaction again (new bytes, so not banned) and resend.
+    const again = a2.hybrid(eve, SEED_EVE, a2.remark('eve again after the reorg'), await a2.nonceOf(eve));
+    const r = await a2.send(again);
+    const inc = await a2.waitIncluded(again, 120);
+    check('a re-signed hybrid tx is included after the rebind', r.ok && !!inc && inc.number >= bindAgain, inc ? `#${inc.number}` : r.error);
+  } else {
+    check('the retracted hybrid tx is re-included only after the bind', oldHybrid >= bindAgain, `#${oldHybrid}`);
+  }
 }
 await a2.api.disconnect();
 const a3 = await connect(`ws://127.0.0.1:${NODES.A.rpc}`, signer);

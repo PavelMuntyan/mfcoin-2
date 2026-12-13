@@ -26,6 +26,7 @@ pub trait WeightInfo {
 	fn request_unbind() -> Weight;
 	fn cancel_unbind() -> Weight;
 	fn finish_unbind() -> Weight;
+	fn set_recovery_allowed() -> Weight;
 	/// `CheckPqcSignature` on a transaction without a PQC signature.
 	fn check_legacy() -> Weight;
 	/// `CheckPqcSignature` on a hybrid transaction, including ML-DSA-65 verification.
@@ -63,6 +64,11 @@ impl<T: frame_system::Config> WeightInfo for SubstrateWeight<T> {
 	fn finish_unbind() -> Weight {
 		Weight::from_parts(70_200_000, 10555).saturating_add(T::DbWeight::get().reads_writes(3, 3))
 	}
+	/// Reads `PqcKeys`; writes `RecoveryDisabled` and `PendingUnbind`. Not measured yet: set to
+	/// the `finish_unbind` time, which does more work.
+	fn set_recovery_allowed() -> Weight {
+		Weight::from_parts(70_200_000, 8013).saturating_add(T::DbWeight::get().reads_writes(2, 2))
+	}
 	/// Reads `PqcKeys`, which is empty for a legacy account.
 	fn check_legacy() -> Weight {
 		Weight::from_parts(4_100_000, 5486).saturating_add(T::DbWeight::get().reads(1))
@@ -81,6 +87,7 @@ impl WeightInfo for () {
 	fn request_unbind() -> Weight { Weight::zero() }
 	fn cancel_unbind() -> Weight { Weight::zero() }
 	fn finish_unbind() -> Weight { Weight::zero() }
+	fn set_recovery_allowed() -> Weight { Weight::zero() }
 	fn check_legacy() -> Weight { Weight::zero() }
 	fn check_hybrid() -> Weight { Weight::zero() }
 }

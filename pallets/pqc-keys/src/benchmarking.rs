@@ -35,6 +35,8 @@ where
 		.saturating_add(Pallet::<T>::deposit_for())
 		.saturating_mul(10u32.into());
 	T::Currency::set_balance(&caller, amount);
+	// The calls run as if the caller had signed the transaction (see `OuterSigner`).
+	OuterSigner::<T>::put(caller.clone());
 	caller
 }
 
@@ -119,6 +121,17 @@ mod benchmarks {
 		#[extrinsic_call]
 		finish_unbind(RawOrigin::Signed(caller.clone()));
 		assert!(!pallet::PqcKeys::<T>::contains_key(&caller));
+	}
+
+	#[benchmark]
+	fn set_recovery_allowed() {
+		let caller = funded::<T>();
+		bind_for::<T>(&caller, 1);
+		Pallet::<T>::request_unbind(RawOrigin::Signed(caller.clone()).into()).expect("request works");
+		#[extrinsic_call]
+		set_recovery_allowed(RawOrigin::Signed(caller.clone()), false);
+		assert!(RecoveryDisabled::<T>::contains_key(&caller));
+		assert!(!PendingUnbind::<T>::contains_key(&caller));
 	}
 
 	#[benchmark]

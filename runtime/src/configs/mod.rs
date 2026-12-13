@@ -364,6 +364,94 @@ mod tests {
 			assert_eq!(pallet_mfc_governance::Proposals::<Runtime>::iter().count(), 0);
 		});
 	}
+
+	/// The full transaction extension of this runtime, legacy (no PQC signature), with `tip`.
+	fn legacy_tx(nonce: u32, tip: Balance) -> crate::TxExtension {
+		(
+			frame_system::AuthorizeCall::<Runtime>::new(),
+			pallet_pqc_keys::CheckPqcSignature::<Runtime>::legacy(),
+			frame_system::CheckNonZeroSender::<Runtime>::new(),
+			frame_system::CheckSpecVersion::<Runtime>::new(),
+			frame_system::CheckTxVersion::<Runtime>::new(),
+			frame_system::CheckGenesis::<Runtime>::new(),
+			frame_system::CheckEra::<Runtime>::from(sp_runtime::generic::Era::Immortal),
+			frame_system::CheckNonce::<Runtime>::from(nonce),
+			frame_system::CheckWeight::<Runtime>::new(),
+			pallet_transaction_payment::ChargeTransactionPayment::<Runtime>::from(tip).into(),
+			frame_metadata_hash_extension::CheckMetadataHash::<Runtime>::new(false),
+			frame_system::WeightReclaim::<Runtime>::new(),
+		)
+	}
+
+	/// Mark `who` as hybrid without generating an ML-DSA key: these tests never verify one.
+	fn make_hybrid(who: &AccountId) {
+		let public = pallet_pqc_keys::PqcPublicKey::ml_dsa_65(&[7u8; pallet_pqc_keys::ML_DSA_65_PUBLIC_KEY]).unwrap();
+		pallet_pqc_keys::PqcKeys::<Runtime>::insert(
+			who,
+			pallet_pqc_keys::PqcKeyRecord { public, bound_at: 1, deposit: 0 },
+		);
+	}
+
+	/// PQC finding C01: someone with only the Sr25519 key of a hybrid account sends the recovery
+	/// calls with a huge tip. The request goes through without costing the account anything, and
+	/// no other classical transaction from the account is valid, so the tip is never charged.
+	#[test]
+	fn classical_recovery_calls_cannot_spend_the_balance() {
+		use sp_keyring::Sr25519Keyring::Alice;
+		use sp_runtime::traits::DispatchTransaction;
+		utility_ext().execute_with(|| {
+			let alice = Alice.to_account_id();
+			make_hybrid(&alice);
+			let free = crate::Balances::free_balance(&alice);
+			let run = |call: RuntimeCall, nonce: u32| {
+				let info = frame_support::dispatch::GetDispatchInfo::get_dispatch_info(&call);
+				legacy_tx(nonce, 90 * UNIT).dispatch_transaction(RuntimeOrigin::signed(alice.clone()), call, &info, 100, 0)
+			};
+			let request = RuntimeCall::PqcKeys(pallet_pqc_keys::Call::request_unbind {});
+			let finish = RuntimeCall::PqcKeys(pallet_pqc_keys::Call::finish_unbind {});
+			assert!(run(request.clone(), 0).expect("valid").is_ok());
+			assert!(pallet_pqc_keys::PendingUnbind::<Runtime>::contains_key(&alice));
+			assert_eq!(crate::Balances::free_balance(&alice), free, "the request cost nothing");
+			// A second request, an early finish and a transfer: all invalid, nothing charged.
+			assert!(run(request, 1).is_err());
+			assert!(run(finish.clone(), 1).is_err());
+			assert!(run(transfer(&Alice.to_account_id(), UNIT), 1).is_err());
+			assert_eq!(crate::Balances::free_balance(&alice), free);
+			// Once due, the finish is free as well.
+			System::set_block_number(1 + <PqcUnbindDelay as frame_support::traits::Get<u32>>::get());
+			assert!(run(finish, 1).expect("valid").is_ok());
+			assert!(!pallet_pqc_keys::PqcKeys::<Runtime>::contains_key(&alice));
+			assert_eq!(crate::Balances::free_balance(&alice), free);
+		});
+	}
+
+	/// PQC finding H03: a derivative account (also a multisig or proxy) is not the signer, so it
+	/// cannot bind a key it would never be checked against.
+	#[test]
+	fn a_derivative_account_cannot_bind_a_pqc_key() {
+		use sp_keyring::Sr25519Keyring::Alice;
+		use sp_runtime::traits::DispatchTransaction;
+		utility_ext().execute_with(|| {
+			let alice = Alice.to_account_id();
+			let derivative = pallet_utility::derivative_account_id(alice.clone(), 0);
+			let _ = crate::Balances::force_set_balance(RuntimeOrigin::root(), derivative.clone().into(), 10 * UNIT);
+			pallet_pqc_keys::BindingClosed::<Runtime>::put(false);
+			// The proof does not matter: the signer check comes first.
+			let public = pallet_pqc_keys::PqcPublicKey::ml_dsa_65(&[7u8; pallet_pqc_keys::ML_DSA_65_PUBLIC_KEY]).unwrap();
+			let proof = pallet_pqc_keys::PqcSignature::ml_dsa_65(&[7u8; pallet_pqc_keys::ML_DSA_65_SIGNATURE]).unwrap();
+			let bind = RuntimeCall::PqcKeys(pallet_pqc_keys::Call::bind_pqc_key {
+				public: alloc::boxed::Box::new(public),
+				proof: alloc::boxed::Box::new(proof),
+			});
+			let call = RuntimeCall::Utility(pallet_utility::Call::as_derivative { index: 0, call: alloc::boxed::Box::new(bind) });
+			let info = frame_support::dispatch::GetDispatchInfo::get_dispatch_info(&call);
+			let result = legacy_tx(0, 0).dispatch_transaction(RuntimeOrigin::signed(alice), call, &info, 100, 0).expect("valid");
+			let err = result.expect_err("refused").error;
+			assert_eq!(err, pallet_pqc_keys::Error::<Runtime>::MustBeDirectSigner.into());
+			assert!(!pallet_pqc_keys::PqcKeys::<Runtime>::contains_key(&derivative));
+			assert!(pallet_pqc_keys::OuterSigner::<Runtime>::get().is_none());
+		});
+	}
 }
 
 /// Recovery delay for a lost PQC key (spec 11.3, section 4): 30 days. Devnet builds use 20 blocks.
@@ -371,6 +459,15 @@ mod tests {
 pub type PqcUnbindDelay = ConstU32<20>;
 #[cfg(not(feature = "devnet-fast-governance"))]
 pub type PqcUnbindDelay = ConstU32<{ 30 * DAYS }>;
+/// Wait after a cancelled recovery request before the next one (spec 1.1): 7 days. Devnet: 10.
+#[cfg(feature = "devnet-fast-governance")]
+pub type PqcUnbindCooldown = ConstU32<10>;
+#[cfg(not(feature = "devnet-fast-governance"))]
+pub type PqcUnbindCooldown = ConstU32<{ 7 * DAYS }>;
+
+impl pallet_skip_feeless_payment::Config for Runtime {
+	type RuntimeEvent = RuntimeEvent;
+}
 
 impl pallet_pqc_keys::Config for Runtime {
 	type RuntimeHoldReason = RuntimeHoldReason;
@@ -380,5 +477,6 @@ impl pallet_pqc_keys::Config for Runtime {
 	type DepositPerByte = ConstU128<{ 100 * MICRO_UNIT }>;
 	type GovernanceAccount = pallet_mfc_governance::RuntimeGovernanceAccount<Runtime>;
 	type UnbindDelay = PqcUnbindDelay;
+	type UnbindCooldown = PqcUnbindCooldown;
 	type WeightInfo = pallet_pqc_keys::weights::SubstrateWeight<Runtime>;
 }

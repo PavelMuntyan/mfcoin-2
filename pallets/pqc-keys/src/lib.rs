@@ -6,7 +6,15 @@
 //!
 //! Recovery for a lost PQC key: `request_unbind` (Sr25519 alone), then `finish_unbind` after
 //! `UnbindDelay` blocks. The owner, who still holds the PQC key, stops a request with a hybrid
-//! `cancel_unbind`, `rotate_pqc_key` or `unbind_pqc_key`.
+//! `cancel_unbind`, `rotate_pqc_key` or `unbind_pqc_key`, and can switch recovery off for the
+//! account with `set_recovery_allowed(false)` (spec 1.1).
+//!
+//! Spec 1.1 (review 2026-12-12):
+//! - The two Sr25519-only recovery calls are feeless and valid only when they would succeed, so a
+//!   holder of the classical key alone cannot spend the account's balance on fees or tips (C01).
+//! - After a cancelled request the next one waits `UnbindCooldown` blocks (M01).
+//! - Every call of this pallet except `set_binding_closed` must come from the transaction's own
+//!   signer, not through a multisig, proxy or derivative account (H03).
 
 #![cfg_attr(not(feature = "std"), no_std)]
 
@@ -157,6 +165,9 @@ pub mod pallet {
 		/// see the event and cancel with the PQC key.
 		#[pallet::constant]
 		type UnbindDelay: Get<BlockNumberFor<Self>>;
+		/// Blocks after a cancelled recovery request before the next `request_unbind` is valid.
+		#[pallet::constant]
+		type UnbindCooldown: Get<BlockNumberFor<Self>>;
 		type WeightInfo: WeightInfo;
 	}
 
@@ -203,6 +214,33 @@ pub mod pallet {
 	#[pallet::storage]
 	pub type PendingUnbind<T: Config> = StorageMap<_, Blake2_128Concat, T::AccountId, BlockNumberFor<T>>;
 
+	/// Accounts whose owner has switched off recovery by the Sr25519 key: for them
+	/// `request_unbind` is never valid. Cleared when the key is unbound.
+	#[pallet::storage]
+	pub type RecoveryDisabled<T: Config> = StorageMap<_, Blake2_128Concat, T::AccountId, ()>;
+
+	/// The first block at which `request_unbind` is valid again after a cancelled request.
+	#[pallet::storage]
+	pub type NextUnbindRequest<T: Config> = StorageMap<_, Blake2_128Concat, T::AccountId, BlockNumberFor<T>>;
+
+	/// The signer of the transaction being dispatched. Set by [`CheckPqcSignature`] in `prepare`
+	/// and removed in `post_dispatch`, so it is empty between transactions; `on_finalize` removes
+	/// it as well. The calls of this pallet compare it with their origin: a multisig, proxy or
+	/// `as_derivative` origin is a different account and is refused.
+	#[pallet::storage]
+	#[pallet::whitelist_storage]
+	pub type OuterSigner<T: Config> = StorageValue<_, T::AccountId>;
+
+	#[pallet::hooks]
+	impl<T: Config> Hooks<BlockNumberFor<T>> for Pallet<T> {
+		fn on_initialize(_: BlockNumberFor<T>) -> Weight {
+			T::DbWeight::get().writes(1)
+		}
+		fn on_finalize(_: BlockNumberFor<T>) {
+			OuterSigner::<T>::kill();
+		}
+	}
+
 	#[pallet::event]
 	#[pallet::generate_deposit(pub(super) fn deposit_event)]
 	pub enum Event<T: Config> {
@@ -215,6 +253,8 @@ pub mod pallet {
 		UnbindRequested { who: T::AccountId, executable_at: BlockNumberFor<T> },
 		/// A pending recovery unbind was cancelled, by `cancel_unbind`, a rotation or an unbind.
 		UnbindCancelled { who: T::AccountId },
+		/// The owner switched recovery by the Sr25519 key on or off.
+		RecoveryAllowedSet { who: T::AccountId, allowed: bool },
 	}
 
 	#[pallet::error]
@@ -233,6 +273,13 @@ pub mod pallet {
 		NoPendingUnbind,
 		/// The unbind delay has not passed yet.
 		UnbindTooEarly,
+		/// The call must be signed by the account itself, not dispatched for it by a multisig,
+		/// proxy or derivative account.
+		MustBeDirectSigner,
+		/// The owner has switched off recovery for this account.
+		RecoveryDisabled,
+		/// A recovery request was cancelled recently; the next one is not valid yet.
+		UnbindCooldown,
 	}
 
 	#[pallet::call]
@@ -246,7 +293,7 @@ pub mod pallet {
 			public: Box<PqcPublicKey>,
 			proof: Box<PqcSignature>,
 		) -> DispatchResult {
-			let who = ensure_signed(origin)?;
+			let who = Self::ensure_direct(origin)?;
 			ensure!(!BindingClosed::<T>::get(), Error::<T>::BindingClosed);
 			ensure!(!PqcKeys::<T>::contains_key(&who), Error::<T>::AlreadyBound);
 			ensure!(Self::check_proof(&who, &public, &proof), Error::<T>::BadProof);
@@ -267,7 +314,7 @@ pub mod pallet {
 			public: Box<PqcPublicKey>,
 			proof: Box<PqcSignature>,
 		) -> DispatchResult {
-			let who = ensure_signed(origin)?;
+			let who = Self::ensure_direct(origin)?;
 			let mut record = PqcKeys::<T>::get(&who).ok_or(Error::<T>::NotBound)?;
 			ensure!(Self::check_proof(&who, &public, &proof), Error::<T>::BadProof);
 			let deposit = Self::deposit_for();
@@ -290,7 +337,7 @@ pub mod pallet {
 		#[pallet::call_index(2)]
 		#[pallet::weight(T::WeightInfo::unbind_pqc_key())]
 		pub fn unbind_pqc_key(origin: OriginFor<T>) -> DispatchResult {
-			let who = ensure_signed(origin)?;
+			let who = Self::ensure_direct(origin)?;
 			Self::cancel_pending(&who);
 			Self::remove_key(who)
 		}
@@ -313,12 +360,21 @@ pub mod pallet {
 		/// Start the recovery for a lost PQC key. Valid with the Sr25519 signature alone: this and
 		/// `finish_unbind` are the only calls a hybrid account may send without a PQC signature,
 		/// and only as top-level calls (see [`CheckPqcSignature`]).
+		///
+		/// Feeless when it would succeed, and invalid without a PQC signature otherwise (see
+		/// [`Pallet::request_allowed`]).
 		#[pallet::call_index(4)]
 		#[pallet::weight(T::WeightInfo::request_unbind())]
+		#[pallet::feeless_if(|origin: &OriginFor<T>| -> bool {
+			ensure_signed(origin.clone()).is_ok_and(|who| Pallet::<T>::request_allowed(&who))
+		})]
 		pub fn request_unbind(origin: OriginFor<T>) -> DispatchResult {
-			let who = ensure_signed(origin)?;
+			let who = Self::ensure_direct(origin)?;
 			ensure!(PqcKeys::<T>::contains_key(&who), Error::<T>::NotBound);
+			ensure!(!RecoveryDisabled::<T>::contains_key(&who), Error::<T>::RecoveryDisabled);
 			ensure!(!PendingUnbind::<T>::contains_key(&who), Error::<T>::UnbindPending);
+			let now = frame_system::Pallet::<T>::block_number();
+			ensure!(NextUnbindRequest::<T>::get(&who).is_none_or(|at| now >= at), Error::<T>::UnbindCooldown);
 			let executable_at = frame_system::Pallet::<T>::block_number().saturating_add(T::UnbindDelay::get());
 			PendingUnbind::<T>::insert(&who, executable_at);
 			Self::deposit_event(Event::UnbindRequested { who, executable_at });
@@ -329,22 +385,46 @@ pub mod pallet {
 		#[pallet::call_index(5)]
 		#[pallet::weight(T::WeightInfo::cancel_unbind())]
 		pub fn cancel_unbind(origin: OriginFor<T>) -> DispatchResult {
-			let who = ensure_signed(origin)?;
+			let who = Self::ensure_direct(origin)?;
 			ensure!(PendingUnbind::<T>::contains_key(&who), Error::<T>::NoPendingUnbind);
 			Self::cancel_pending(&who);
 			Ok(())
 		}
 
 		/// Finish a recovery unbind once `UnbindDelay` has passed: removes the key and releases the
-		/// deposit. Valid with the Sr25519 signature alone.
+		/// deposit. Valid with the Sr25519 signature alone, and feeless, once it is due.
 		#[pallet::call_index(6)]
 		#[pallet::weight(T::WeightInfo::finish_unbind())]
+		#[pallet::feeless_if(|origin: &OriginFor<T>| -> bool {
+			ensure_signed(origin.clone()).is_ok_and(|who| Pallet::<T>::finish_due(&who))
+		})]
 		pub fn finish_unbind(origin: OriginFor<T>) -> DispatchResult {
-			let who = ensure_signed(origin)?;
+			let who = Self::ensure_direct(origin)?;
 			let executable_at = PendingUnbind::<T>::get(&who).ok_or(Error::<T>::NoPendingUnbind)?;
 			ensure!(frame_system::Pallet::<T>::block_number() >= executable_at, Error::<T>::UnbindTooEarly);
 			PendingUnbind::<T>::remove(&who);
 			Self::remove_key(who)
+		}
+
+		/// Switch recovery by the Sr25519 key on or off for the signer. Hybrid, like every call
+		/// except the two recovery calls. Switching it off also cancels a pending request. Meant
+		/// for cold storage, exchanges and governance signers: without recovery a lost PQC key
+		/// cannot be replaced.
+		#[pallet::call_index(7)]
+		#[pallet::weight(T::WeightInfo::set_recovery_allowed())]
+		pub fn set_recovery_allowed(origin: OriginFor<T>, allowed: bool) -> DispatchResult {
+			let who = Self::ensure_direct(origin)?;
+			ensure!(PqcKeys::<T>::contains_key(&who), Error::<T>::NotBound);
+			if allowed {
+				RecoveryDisabled::<T>::remove(&who);
+			} else {
+				RecoveryDisabled::<T>::insert(&who, ());
+				if PendingUnbind::<T>::take(&who).is_some() {
+					Self::deposit_event(Event::UnbindCancelled { who: who.clone() });
+				}
+			}
+			Self::deposit_event(Event::RecoveryAllowedSet { who, allowed });
+			Ok(())
 		}
 	}
 
@@ -355,15 +435,42 @@ pub mod pallet {
 			(genesis, who, public).encode()
 		}
 
-		/// Remove a pending recovery unbind, if any, and say so.
+		/// The signer of a signed origin, if it also signed the transaction (H03).
+		fn ensure_direct(origin: OriginFor<T>) -> Result<T::AccountId, DispatchError> {
+			let who = ensure_signed(origin)?;
+			ensure!(OuterSigner::<T>::get().as_ref() == Some(&who), Error::<T>::MustBeDirectSigner);
+			Ok(who)
+		}
+
+		/// Whether `request_unbind` from `who` would succeed now. The transaction extension and the
+		/// fee waiver both use it: a request that would fail is not valid without a PQC signature.
+		pub fn request_allowed(who: &T::AccountId) -> bool {
+			let now = frame_system::Pallet::<T>::block_number();
+			PqcKeys::<T>::contains_key(who) &&
+				!RecoveryDisabled::<T>::contains_key(who) &&
+				!PendingUnbind::<T>::contains_key(who) &&
+				NextUnbindRequest::<T>::get(who).is_none_or(|at| now >= at)
+		}
+
+		/// Whether `finish_unbind` from `who` would succeed now.
+		pub fn finish_due(who: &T::AccountId) -> bool {
+			PendingUnbind::<T>::get(who).is_some_and(|at| frame_system::Pallet::<T>::block_number() >= at)
+		}
+
+		/// Remove a pending recovery unbind, if any, say so, and start the cooldown before the
+		/// next request.
 		fn cancel_pending(who: &T::AccountId) {
 			if PendingUnbind::<T>::take(who).is_some() {
+				let next = frame_system::Pallet::<T>::block_number().saturating_add(T::UnbindCooldown::get());
+				NextUnbindRequest::<T>::insert(who, next);
 				Self::deposit_event(Event::UnbindCancelled { who: who.clone() });
 			}
 		}
 
 		fn remove_key(who: T::AccountId) -> DispatchResult {
 			let record = PqcKeys::<T>::take(&who).ok_or(Error::<T>::NotBound)?;
+			RecoveryDisabled::<T>::remove(&who);
+			NextUnbindRequest::<T>::remove(&who);
 			if !record.deposit.is_zero() {
 				T::Currency::release(&HoldReason::PqcKey.into(), &who, record.deposit, Precision::BestEffort)?;
 			}

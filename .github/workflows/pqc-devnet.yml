@@ -4,11 +4,12 @@ name: PQC devnet upgrade rehearsal
 #
 # Artifacts, all built with the devnet-only feature `devnet-fast-governance` (SetCode delay of
 # 10 blocks instead of two days):
-# - node and genesis runtime 122: branch pqc-rehearsal-rollback~2 (runtime 122 code + the feature);
-# - runtime 124: branch pqc-rehearsal-rollback (runtime 122 code as spec 124 + cleanup migration);
-# - runtime 123 (PQC), the relayer with CheckPqcSignature support and the ML-DSA signer: this branch;
+# - node and genesis runtime 125: branch pqc-rehearsal-rollback-125~2 (runtime 125 code + the feature);
+# - runtime 127: branch pqc-rehearsal-rollback-125 (runtime 125 code as spec 127 + cleanup migration);
+# - runtime 126 (PQC spec 1.1), the relayer with CheckPqcSignature support and the ML-DSA signer: this branch;
 # - the deployed relayer source (control): the same commit as the node.
-# Then scripts/pqc-devnet-upgrade.mjs runs 122 -> 123 -> 124 through governance on two nodes.
+# Then scripts/pqc-devnet-upgrade.mjs runs 125 -> 126 -> 127 through governance on two nodes. The
+# script's output keeps the labels of the first rehearsal: 122 = base, 123 = PQC, 124 = rollback.
 
 permissions:
   contents: read
@@ -16,7 +17,7 @@ permissions:
 on:
   workflow_dispatch:
   push:
-    branches: [pqc-on-122]
+    branches: [pqc-on-125]
     paths:
       - .github/workflows/pqc-devnet.yml
       - pallets/pqc-keys/**
@@ -25,7 +26,8 @@ on:
       - scripts/pqc-devnet-*.mjs
 
 env:
-  ROLLBACK_REF: pqc-rehearsal-rollback
+  ROLLBACK_REF: pqc-rehearsal-rollback-125
+  PQC_SPECS: 125,126,127
 
 jobs:
   rehearsal:
@@ -40,7 +42,7 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/free-disk-space
       - uses: ./.github/actions/ubuntu-dependencies
-      - name: Check out the runtime 122 and rollback trees
+      - name: Check out the base and rollback trees
         run: |
           set -euo pipefail
           git fetch --no-tags origin "$ROLLBACK_REF"

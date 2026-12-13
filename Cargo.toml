@@ -120,6 +120,7 @@ pallet-multisig = { version = "45.0.0", default-features = false }
 pallet-staking = { version = "45.0.0", default-features = false }
 pallet-timestamp = { version = "44.0.0", default-features = false }
 pallet-utility = { version = "45.0.0", default-features = false }
+pallet-skip-feeless-payment = { version = "20.0.0", default-features = false }
 pallet-transaction-payment-rpc-runtime-api = { version = "45.0.0", default-features = false }
 scale-info = { version = "2.11.6", default-features = false }
 serde = { version = "1", default-features = false, features = ["derive"] }

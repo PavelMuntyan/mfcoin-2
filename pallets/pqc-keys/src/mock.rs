@@ -61,6 +61,7 @@ impl pallet_pqc_keys::Config for Test {
 	type DepositPerByte = ConstU64<1>;
 	type GovernanceAccount = Governance;
 	type UnbindDelay = ConstU64<UNBIND_DELAY>;
+	type UnbindCooldown = ConstU64<UNBIND_COOLDOWN>;
 	type WeightInfo = ();
 }
 
@@ -70,6 +71,7 @@ frame_support::parameter_types! {
 
 pub const GOVERNANCE: u64 = 9;
 pub const UNBIND_DELAY: u64 = 100;
+pub const UNBIND_COOLDOWN: u64 = 10;
 pub const ALICE: u64 = 1;
 pub const BOB: u64 = 2;
 pub const POOR: u64 = 3;
