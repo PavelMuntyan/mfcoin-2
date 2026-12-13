@@ -242,6 +242,10 @@ impl pallet_utility::Config for Runtime {
 }
 
 impl pallet_mfc_governance::Config for Runtime {
+	// Devnet rehearsals only: a 10-block delay instead of two days. Never enable for a release.
+	#[cfg(feature = "devnet-fast-governance")]
+	type SetCodeDelay = ConstU32<10>;
+	#[cfg(not(feature = "devnet-fast-governance"))]
 	type SetCodeDelay = ConstU32<{ 2 * DAYS }>;
 	type NoteStalledDelay = ConstU32<20>;
 	type RotateGrandpaDelay = ConstU32<{ 2 * DAYS }>;
