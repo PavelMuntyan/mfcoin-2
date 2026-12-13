@@ -242,6 +242,10 @@ impl pallet_utility::Config for Runtime {
 }
 
 impl pallet_mfc_governance::Config for Runtime {
+	// Devnet rehearsals only: a 10-block delay instead of two days. Never enable for a release.
+	#[cfg(feature = "devnet-fast-governance")]
+	type SetCodeDelay = ConstU32<10>;
+	#[cfg(not(feature = "devnet-fast-governance"))]
 	type SetCodeDelay = ConstU32<{ 2 * DAYS }>;
 	type NoteStalledDelay = ConstU32<20>;
 	type RotateGrandpaDelay = ConstU32<{ 2 * DAYS }>;
@@ -360,4 +364,21 @@ mod tests {
 			assert_eq!(pallet_mfc_governance::Proposals::<Runtime>::iter().count(), 0);
 		});
 	}
+}
+
+/// Recovery delay for a lost PQC key (spec 11.3, section 4): 30 days. Devnet builds use 20 blocks.
+#[cfg(feature = "devnet-fast-governance")]
+pub type PqcUnbindDelay = ConstU32<20>;
+#[cfg(not(feature = "devnet-fast-governance"))]
+pub type PqcUnbindDelay = ConstU32<{ 30 * DAYS }>;
+
+impl pallet_pqc_keys::Config for Runtime {
+	type RuntimeHoldReason = RuntimeHoldReason;
+	type Currency = Balances;
+	// Same rates as asset metadata: 0.01 MFC + 100 µMFC per stored byte, about 0.21 MFC in total.
+	type DepositBase = ConstU128<{ 10 * EXISTENTIAL_DEPOSIT }>;
+	type DepositPerByte = ConstU128<{ 100 * MICRO_UNIT }>;
+	type GovernanceAccount = pallet_mfc_governance::RuntimeGovernanceAccount<Runtime>;
+	type UnbindDelay = PqcUnbindDelay;
+	type WeightInfo = pallet_pqc_keys::weights::SubstrateWeight<Runtime>;
 }
