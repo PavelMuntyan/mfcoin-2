@@ -1,7 +1,7 @@
-// Runtime 123 upgrade and rollback rehearsal on the runtime 122 line Main Net runs.
+// Runtime 125 (the release planned as "runtime 123") upgrade and rollback rehearsal on the runtime 122 line Main Net runs.
 // Two nodes on `--dev`: A mines and votes, B only follows.
 //
-//   node r123-devnet-upgrade.mjs NODE_122 RUNTIME_123 RUNTIME_124_ROLLBACK WORKDIR [RELAYER]
+//   node r123-devnet-upgrade.mjs NODE_122 RUNTIME_125 RUNTIME_126_ROLLBACK WORKDIR [RELAYER]
 //
 // RELAYER is the reward relayer deployed on Main Net (it follows runtime upgrades without a
 // restart); it runs through the whole scenario and must finalize releases on every runtime.
@@ -9,12 +9,12 @@
 // 10 blocks instead of two days). Everything else is the code that would ship.
 //
 // 1. Runtime 122: a transfer; Utility does not exist yet.
-// 2. Governance (2 of 3: Alice, Bob, Charlie) schedules set_code(123); Dave executes it.
-// 3. Runtime 123: both nodes switch, finality and reward releases continue; MinimumPeriod is 1 s;
+// 2. Governance (2 of 3: Alice, Bob, Charlie) schedules set_code(125); Dave executes it.
+// 3. Runtime 125: both nodes switch, finality and reward releases continue; MinimumPeriod is 1 s;
 //    a batch pays two accounts; a batch cannot reach governance or Root; the release record keeps
 //    the whole-set accounting (single validator here, so it is paid in full).
-// 4. Governance schedules set_code(124), which is runtime 122's code; Dave executes it.
-// 5. Runtime 124: Utility is gone again, transfers and reward releases continue.
+// 4. Governance schedules set_code(126), which is runtime 122's code; Dave executes it.
+// 5. Runtime 126: Utility is gone again, transfers and reward releases continue.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, openSync, readFileSync, existsSync } from 'node:fs';
 import { ApiPromise, WsProvider } from '@polkadot/api';
@@ -22,7 +22,7 @@ import { Keyring } from '@polkadot/keyring';
 import { u8aToHex } from '@polkadot/util';
 import { blake2AsHex, cryptoWaitReady } from '@polkadot/util-crypto';
 
-const [bin, wasm123Path, wasm124Path, work, relayerBin] = process.argv.slice(2);
+const [bin, wasmNewPath, wasmRollbackPath, work, relayerBin] = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 rmSync(work, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
@@ -142,38 +142,38 @@ check('chain starts on runtime 122', (await spec(api)) === 122);
   await checkRelayer('122', 0);
 }
 
-// 2. Upgrade to 123.
-const upgradedAt = await upgrade(wasm123Path, '122 -> 123');
-await waitFor(async () => (await spec(api)) === 123 && (await spec(apiB)) === 123, 60, 'both nodes on 123');
-check('both nodes run 123 after the upgrade', (await spec(api)) === 123 && (await spec(apiB)) === 123);
+// 2. Upgrade to 125.
+const upgradedAt = await upgrade(wasmNewPath, '122 -> 125');
+await waitFor(async () => (await spec(api)) === 125 && (await spec(apiB)) === 125, 60, 'both nodes on 125');
+check('both nodes run 125 after the upgrade', (await spec(api)) === 125 && (await spec(apiB)) === 125);
 await waitFor(async () => (await finalized()) > upgradedAt + 2, 120, 'finality after the upgrade');
 check('finality continues after the upgrade', (await finalized()) > upgradedAt + 2, `finalized #${await finalized()}, B best #${await best(apiB)}`);
-await checkRelayer('123', upgradedAt);
+await checkRelayer('125', upgradedAt);
 
-// 3. Runtime 123. polkadot.js reloads metadata on the upgrade.
+// 3. Runtime 125. polkadot.js reloads metadata on the upgrade.
 await waitFor(async () => api.tx.utility !== undefined, 30, 'Utility in the metadata');
 {
-  check('123: MinimumPeriod is 1 s', api.consts.timestamp.minimumPeriod.toNumber() === 1000, api.consts.timestamp.minimumPeriod.toString());
+  check('125: MinimumPeriod is 1 s', api.consts.timestamp.minimumPeriod.toNumber() === 1000, api.consts.timestamp.minimumPeriod.toString());
   const [e0, f0] = [await free(eve), await free(ferdie)];
   const batch = api.tx.utility.batchAll([
     api.tx.balances.transferKeepAlive(eve.address, 2n * 10n ** 12n),
     api.tx.balances.transferKeepAlive(ferdie.address, 3n * 10n ** 12n),
   ]);
   const r = await submit(api, batch, dave);
-  check('123: batch_all pays two accounts in one transaction', r.ok && (await free(eve)) - e0 === 2n * 10n ** 12n && (await free(ferdie)) - f0 === 3n * 10n ** 12n, r.error ?? `#${r.height}`);
+  check('125: batch_all pays two accounts in one transaction', r.ok && (await free(eve)) - e0 === 2n * 10n ** 12n && (await free(ferdie)) - f0 === 3n * 10n ** 12n, r.error ?? `#${r.height}`);
 }
 {
   const schedule = api.tx.mfcGovernance.setGovernanceAccount(dave.address, (await best()) + 1000);
   const f0 = await free(ferdie);
   const r = await submit(api, api.tx.utility.batchAll([api.tx.balances.transferKeepAlive(ferdie.address, 10n ** 12n), schedule]), dave);
   const failed = r.events?.find(({ event }) => api.events.system.ExtrinsicFailed.is(event));
-  check('123: a batch with a governance call from a non-governance account fails as a whole',
+  check('125: a batch with a governance call from a non-governance account fails as a whole',
     !r.ok && (await free(ferdie)) === f0, failed ? moduleError(api, failed.event.data[0]) : r.error);
   const p = await api.query.mfcGovernance.proposals.entries();
   const asRoot = await submit(api, api.tx.utility.dispatchAs({ system: 'Root' }, schedule), dave);
   const rootFailed = asRoot.events?.find(({ event }) => api.events.system.ExtrinsicFailed.is(event));
-  check('123: dispatch_as Root from a signed account fails', !asRoot.ok, rootFailed ? moduleError(api, rootFailed.event.data[0]) : asRoot.error);
-  check('123: no governance proposal was created', (await api.query.mfcGovernance.proposals.entries()).length === p.length);
+  check('125: dispatch_as Root from a signed account fails', !asRoot.ok, rootFailed ? moduleError(api, rootFailed.event.data[0]) : asRoot.error);
+  check('125: no governance proposal was created', (await api.query.mfcGovernance.proposals.entries()).length === p.length);
 }
 {
   // Block timestamps may now follow their parent after 1 s; record what the devnet produced.
@@ -184,35 +184,35 @@ await waitFor(async () => api.tx.utility !== undefined, 30, 'Utility in the meta
     stamps.push((await api.query.timestamp.now.at(hash)).toNumber());
   }
   const gaps = stamps.slice(1).map((t, i) => t - stamps[i]);
-  info('123: block time gaps after the upgrade (ms)', `min ${Math.min(...gaps)}, max ${Math.max(...gaps)}, under 3000: ${gaps.filter((g) => g < 3000).length} of ${gaps.length}`);
-  check('123: no block follows its parent by less than 1 s', gaps.every((g) => g >= 1000));
+  info('125: block time gaps after the upgrade (ms)', `min ${Math.min(...gaps)}, max ${Math.max(...gaps)}, under 3000: ${gaps.filter((g) => g < 3000).length} of ${gaps.length}`);
+  check('125: no block follows its parent by less than 1 s', gaps.every((g) => g >= 1000));
 }
 if (relayerBin) {
-  await waitFor(async () => releasedAfter(upgradedAt + 5), 180, 'a release of a block built on 123');
+  await waitFor(async () => releasedAfter(upgradedAt + 5), 180, 'a release of a block built on 125');
   const row = await lastRelease(upgradedAt);
   const authorities = (await api.query.grandpa.authorities()).length;
   if (row) {
     const [target, rel] = row;
-    info(`123: release of #${target}`, `signers ${rel.signers}, paid ${rel.paid}, credited ${rel.credited}, treasury ${rel.treasuryRemainder}`);
-    check('123: a full-set release leaves no validator share for the Treasury', rel.signers.toNumber() < authorities || rel.treasuryRemainder.toBigInt() < 10n, `${rel.signers}/${authorities} signers`);
-  } else check('123: a release of a block built on 123 exists', false);
+    info(`125: release of #${target}`, `signers ${rel.signers}, paid ${rel.paid}, credited ${rel.credited}, treasury ${rel.treasuryRemainder}`);
+    check('125: a full-set release leaves no validator share for the Treasury', rel.signers.toNumber() < authorities || rel.treasuryRemainder.toBigInt() < 10n, `${rel.signers}/${authorities} signers`);
+  } else check('125: a release of a block built on 125 exists', false);
 }
 
-// 4. Rollback to 124 = runtime 122's code.
-const rolledAt = await upgrade(wasm124Path, '123 -> 124 rollback');
-await waitFor(async () => (await spec(api)) === 124 && (await spec(apiB)) === 124, 60, 'both nodes on 124');
-check('both nodes run 124 after the rollback', (await spec(api)) === 124 && (await spec(apiB)) === 124);
+// 4. Rollback to 126 = runtime 122's code.
+const rolledAt = await upgrade(wasmRollbackPath, '125 -> 126 rollback');
+await waitFor(async () => (await spec(api)) === 126 && (await spec(apiB)) === 126, 60, 'both nodes on 126');
+check('both nodes run 126 after the rollback', (await spec(api)) === 126 && (await spec(apiB)) === 126);
 await waitFor(async () => (await finalized()) > rolledAt + 2, 120, 'finality after the rollback');
 check('finality continues after the rollback', (await finalized()) > rolledAt + 2, `finalized #${await finalized()}`);
-await checkRelayer('124', rolledAt);
+await checkRelayer('126', rolledAt);
 
-// 5. Runtime 124.
+// 5. Runtime 126.
 await waitFor(async () => api.tx.utility === undefined, 30, 'Utility to leave the metadata');
 {
-  check('124: Utility is gone again', api.tx.utility === undefined);
-  check('124: MinimumPeriod is 3 s again', api.consts.timestamp.minimumPeriod.toNumber() === 3000);
+  check('126: Utility is gone again', api.tx.utility === undefined);
+  check('126: MinimumPeriod is 3 s again', api.consts.timestamp.minimumPeriod.toNumber() === 3000);
   const r = await submit(api, api.tx.balances.transferKeepAlive(ferdie.address, 10n ** 12n), dave);
-  check('124: transfer', r.ok, r.error ?? `#${r.height}`);
+  check('126: transfer', r.ok, r.error ?? `#${r.height}`);
 }
 if (relayerBin) {
   const log = readFileSync(relayerLog, 'utf8');

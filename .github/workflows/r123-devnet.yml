@@ -1,14 +1,15 @@
-name: Runtime 123 devnet upgrade rehearsal
+name: Runtime 125 devnet upgrade rehearsal
 
-# Runtime 123 upgrade and rollback on a clean runner, on the runtime 122 line Main Net runs.
+# Runtime 125 (the release planned as runtime 123; spec 125 so it also follows Testnet 2's
+# rollback runtime 124) upgrade and rollback on a clean runner, on the runtime 122 line Main Net runs.
 #
 # Artifacts, all built with the devnet-only feature `devnet-fast-governance` (SetCode delay of
 # 10 blocks instead of two days):
 # - node and genesis runtime 122: d324d12 (runtime 122 code + the feature);
-# - runtime 124: 66cedc2 (runtime 122 code as spec 124 + the feature);
-# - runtime 123: this commit with d324d12 cherry-picked on top;
+# - rollback runtime 126: 66cedc2 (runtime 122 code + the feature) with spec 126;
+# - runtime 125: this commit with d324d12 cherry-picked on top;
 # - the reward relayer deployed on Main Net: branch relayer-follow-upgrades (a795b91, 4ba939...).
-# Then scripts/r123-devnet-upgrade.mjs runs 122 -> 123 -> 124 through governance on two nodes.
+# Then scripts/r123-devnet-upgrade.mjs runs 122 -> 125 -> 126 through governance on two nodes.
 
 permissions:
   contents: read
@@ -47,10 +48,12 @@ jobs:
           git fetch --no-tags origin pqc-rehearsal-rollback relayer-follow-upgrades
           git worktree add -q ../base "$BASE_REF"
           git worktree add -q ../rollback "$ROLLBACK_REF"
+          sed -i 's/spec_version: 124,/spec_version: 126,/' ../rollback/runtime/src/lib.rs
+          grep -q "spec_version: 126," ../rollback/runtime/src/lib.rs
           git worktree add -q ../relayer "$(git rev-parse "origin/relayer-follow-upgrades")"
           git -c user.name=ci -c user.email=ci@localhost cherry-pick -n "$BASE_REF"
           git diff --cached --stat
-          echo "base $BASE_REF, rollback $ROLLBACK_REF, relayer $(git -C ../relayer rev-parse HEAD), 123 $(git rev-parse HEAD) + devnet feature" | tee rehearsal-sources.txt
+          echo "base $BASE_REF, rollback $ROLLBACK_REF, relayer $(git -C ../relayer rev-parse HEAD), 125 $(git rev-parse HEAD) + devnet feature" | tee rehearsal-sources.txt
       - name: Build
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/../target
@@ -63,9 +66,9 @@ jobs:
           (cd ../relayer && SKIP_WASM_BUILD=1 cargo +1.88.0 build --release --locked -p solochain-template-node --example reward_relayer)
           cp "$CARGO_TARGET_DIR/release/examples/reward_relayer" "$out/relayer"
           (cd ../rollback && cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance)
-          cp "$wasm" "$out/runtime-124-rollback.wasm"
+          cp "$wasm" "$out/runtime-126-rollback.wasm"
           cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance
-          cp "$wasm" "$out/runtime-123.wasm"
+          cp "$wasm" "$out/runtime-125.wasm"
           (cd "$out" && sha256sum * | tee "$GITHUB_WORKSPACE/rehearsal-artifacts.txt")
         timeout-minutes: 180
       - name: Run the rehearsal
@@ -76,7 +79,7 @@ jobs:
           npm init -y >/dev/null
           npm install --no-audit --no-fund @polkadot/api@16.4.4 @polkadot/keyring@13.5.5 @polkadot/util@13.5.5 @polkadot/util-crypto@13.5.5 >/dev/null
           b=$GITHUB_WORKSPACE/../bin
-          node r123-devnet-upgrade.mjs "$b/node-122" "$b/runtime-123.wasm" "$b/runtime-124-rollback.wasm" /tmp/r123-upgrade "$b/relayer" \
+          node r123-devnet-upgrade.mjs "$b/node-122" "$b/runtime-125.wasm" "$b/runtime-126-rollback.wasm" /tmp/r123-upgrade "$b/relayer" \
             2>&1 | grep -v "API/INIT" | tee "$GITHUB_WORKSPACE/rehearsal.txt"
           grep -q '^UPGRADE_OK' "$GITHUB_WORKSPACE/rehearsal.txt"
         timeout-minutes: 30

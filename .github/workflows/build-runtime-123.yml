@@ -1,13 +1,14 @@
-name: Build runtime 123
+name: Build runtime 125 (planned as 123)
 
-# Runtime 123 = runtime 122 plus the audit fixes C-02/M-05/H-01 in pallet-mfc-rewards,
+# Runtime 125 (planned as "runtime 123"; spec 125 because Testnet 2 rolls back to spec 124 first,
+# and set_code needs a higher spec) = runtime 122 plus the audit fixes C-02/M-05/H-01 in pallet-mfc-rewards,
 # pallet Utility (index 13) and pallet_timestamp MinimumPeriod 1 s.
 # Runtime 122 (Blake2-256 0xf31800e2..., 550,181 bytes) is the candidate of mfcoin-2 run
 # 48116852470 built from b64b68c; cb37525 changes only a workflow, so "base-122" must reproduce
 # that hash before the candidate is trusted. The WASM embeds absolute source paths, so every
 # build uses /home/runner/work/mf-life/mf-life, as for runtimes 117 and 122.
 # The host-function check proves the deployed node binary (a5f9..., which executes 117 and 122)
-# exports every function runtime 123 imports.
+# exports every function runtime 125 imports.
 
 on:
   workflow_dispatch:
@@ -138,10 +139,10 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           path: artifacts
-      - name: Runtime 123 imports no host function missing from runtime 122
+      - name: Runtime 125 imports no host function missing from runtime 122
         run: |
           set -euo pipefail
           cat artifacts/runtime-candidate/blake2
           new=$(comm -13 artifacts/runtime-base-122/host-imports.txt artifacts/runtime-candidate/host-imports.txt)
           if [[ -n "$new" ]]; then echo "new host imports:" >&2; echo "$new" >&2; exit 1; fi
-          echo "OK: every host function runtime 123 imports is already used by runtime 122"
+          echo "OK: every host function runtime 125 imports is already used by runtime 122"
