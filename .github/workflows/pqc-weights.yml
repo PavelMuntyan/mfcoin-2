@@ -10,7 +10,7 @@ permissions:
 on:
   workflow_dispatch:
   push:
-    branches: [pqc-keys-prototype]
+    branches: [pqc-on-125]
 
 jobs:
   weights:

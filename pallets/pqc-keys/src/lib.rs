@@ -244,8 +244,9 @@ pub mod pallet {
 	#[pallet::event]
 	#[pallet::generate_deposit(pub(super) fn deposit_event)]
 	pub enum Event<T: Config> {
-		KeyBound { who: T::AccountId, deposit: BalanceOf<T> },
-		KeyRotated { who: T::AccountId },
+		/// `public_key_hash` is `blake2_256` of the SCALE-encoded `PqcPublicKey` (finding L04).
+		KeyBound { who: T::AccountId, deposit: BalanceOf<T>, public_key_hash: [u8; 32] },
+		KeyRotated { who: T::AccountId, public_key_hash: [u8; 32] },
 		KeyUnbound { who: T::AccountId },
 		BindingClosedSet { closed: bool },
 		/// A recovery unbind was requested with the Sr25519 key alone. Wallets must warn the owner:
@@ -300,8 +301,9 @@ pub mod pallet {
 			let deposit = Self::deposit_for();
 			T::Currency::hold(&HoldReason::PqcKey.into(), &who, deposit)?;
 			let bound_at = frame_system::Pallet::<T>::block_number();
+			let public_key_hash = public.using_encoded(sp_io::hashing::blake2_256);
 			PqcKeys::<T>::insert(&who, PqcKeyRecord { public: *public, bound_at, deposit });
-			Self::deposit_event(Event::KeyBound { who, deposit });
+			Self::deposit_event(Event::KeyBound { who, deposit, public_key_hash });
 			Ok(())
 		}
 
@@ -324,12 +326,13 @@ pub mod pallet {
 			} else if deposit < record.deposit {
 				T::Currency::release(&reason, &who, record.deposit.saturating_sub(deposit), Precision::BestEffort)?;
 			}
+			let public_key_hash = public.using_encoded(sp_io::hashing::blake2_256);
 			record.public = *public;
 			record.deposit = deposit;
 			record.bound_at = frame_system::Pallet::<T>::block_number();
 			PqcKeys::<T>::insert(&who, record);
 			Self::cancel_pending(&who);
-			Self::deposit_event(Event::KeyRotated { who });
+			Self::deposit_event(Event::KeyRotated { who, public_key_hash });
 			Ok(())
 		}
 

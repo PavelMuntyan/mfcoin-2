@@ -40,29 +40,34 @@ impl<T: frame_system::Config> WeightInfo for SubstrateWeight<T> {
 	fn bind_pqc_key() -> Weight {
 		Weight::from_parts(438_300_000, 5486).saturating_add(T::DbWeight::get().reads_writes(4, 2))
 	}
-	/// Reads `PqcKeys` and `System::BlockHash`; writes `PqcKeys`. EPYC 381 µs, M2 221 µs.
+	/// Reads `PqcKeys`, `System::BlockHash`, `Balances::Holds` and `PendingUnbind`; writes `PqcKeys`,
+	/// `Balances::Holds`, `PendingUnbind` and `NextUnbindRequest`. EPYC 381 µs, M2 221 µs, measured
+	/// before spec 1.1 (finding M05): storage counted from the code until the rerun.
 	fn rotate_pqc_key() -> Weight {
-		Weight::from_parts(380_800_000, 5486).saturating_add(T::DbWeight::get().reads_writes(2, 1))
+		Weight::from_parts(380_800_000, 10555).saturating_add(T::DbWeight::get().reads_writes(4, 4))
 	}
-	/// Reads and writes `PqcKeys` and `Balances::Holds`. EPYC 56 µs, M2 41 µs.
+	/// Reads `PqcKeys`, `Balances::Holds` and `PendingUnbind`; writes them and removes
+	/// `NextUnbindRequest` and `RecoveryDisabled`. EPYC 56 µs, M2 41 µs, measured before spec 1.1.
 	fn unbind_pqc_key() -> Weight {
-		Weight::from_parts(56_400_000, 5486).saturating_add(T::DbWeight::get().reads_writes(2, 2))
+		Weight::from_parts(56_400_000, 10555).saturating_add(T::DbWeight::get().reads_writes(3, 6))
 	}
-	/// Writes `BindingClosed`.
+	/// Reads `GovernanceAccount` (signed origin), writes `BindingClosed`.
 	fn set_binding_closed() -> Weight {
-		Weight::from_parts(6_000_000, 0).saturating_add(T::DbWeight::get().writes(1))
+		Weight::from_parts(6_000_000, 1500).saturating_add(T::DbWeight::get().reads_writes(1, 1))
 	}
-	/// Reads `PqcKeys` and `PendingUnbind`; writes `PendingUnbind`. Xeon 16.1 µs, scaled 21.2 µs.
+	/// Reads `PqcKeys`, `RecoveryDisabled`, `PendingUnbind` and `NextUnbindRequest`; writes
+	/// `PendingUnbind`. Xeon 16.1 µs, scaled 21.2 µs, measured before spec 1.1.
 	fn request_unbind() -> Weight {
-		Weight::from_parts(21_200_000, 8013).saturating_add(T::DbWeight::get().reads_writes(2, 1))
+		Weight::from_parts(21_200_000, 8013).saturating_add(T::DbWeight::get().reads_writes(4, 1))
 	}
-	/// Reads and writes `PendingUnbind`. Xeon 14.0 µs, scaled 18.5 µs.
+	/// Reads and writes `PendingUnbind`; writes `NextUnbindRequest`. Xeon 14.0 µs, scaled 18.5 µs.
 	fn cancel_unbind() -> Weight {
-		Weight::from_parts(18_500_000, 3515).saturating_add(T::DbWeight::get().reads_writes(1, 1))
+		Weight::from_parts(18_500_000, 3515).saturating_add(T::DbWeight::get().reads_writes(1, 2))
 	}
-	/// Reads and writes `PendingUnbind`, `PqcKeys` and `Balances::Holds`. Xeon 53.3 µs, scaled 70.2 µs.
+	/// Reads and writes `PendingUnbind`, `PqcKeys` and `Balances::Holds`; removes
+	/// `NextUnbindRequest` and `RecoveryDisabled`. Xeon 53.3 µs, scaled 70.2 µs.
 	fn finish_unbind() -> Weight {
-		Weight::from_parts(70_200_000, 10555).saturating_add(T::DbWeight::get().reads_writes(3, 3))
+		Weight::from_parts(70_200_000, 10555).saturating_add(T::DbWeight::get().reads_writes(3, 5))
 	}
 	/// Reads `PqcKeys`; writes `RecoveryDisabled` and `PendingUnbind`. Not measured yet: set to
 	/// the `finish_unbind` time, which does more work.

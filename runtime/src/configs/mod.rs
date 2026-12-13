@@ -365,6 +365,18 @@ mod tests {
 		});
 	}
 
+	/// Finding L05: a build without the devnet feature has the real delays. Release builds never
+	/// enable `devnet-fast-governance`; this test fails if the constants drift.
+	#[test]
+	#[cfg(not(feature = "devnet-fast-governance"))]
+	fn release_delays_are_the_documented_ones() {
+		use frame_support::traits::Get;
+		assert_eq!(<PqcUnbindDelay as Get<u32>>::get(), 30 * DAYS);
+		assert_eq!(<PqcUnbindCooldown as Get<u32>>::get(), 7 * DAYS);
+		assert_eq!(<<Runtime as pallet_mfc_governance::Config>::SetCodeDelay as Get<u32>>::get(), 2 * DAYS);
+		assert_eq!(30 * DAYS, 432_000);
+	}
+
 	/// The full transaction extension of this runtime, legacy (no PQC signature), with `tip`.
 	fn legacy_tx(nonce: u32, tip: Balance) -> crate::TxExtension {
 		(

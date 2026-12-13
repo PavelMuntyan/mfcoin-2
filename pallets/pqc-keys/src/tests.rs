@@ -500,3 +500,21 @@ fn calls_must_come_from_the_transaction_signer() {
 		assert!(pallet::OuterSigner::<Test>::get().is_none());
 	});
 }
+
+/// L04: the bind and rotate events carry the hash of the new key, so monitors can tell which
+/// key an account holds without reading storage.
+#[test]
+fn key_events_carry_the_key_hash() {
+	use codec::Encode;
+	new_test_ext().execute_with(|| {
+		let (public, _) = keypair(1);
+		bind(ALICE, 1);
+		let hash = sp_io::hashing::blake2_256(&public.encode());
+		assert!(events().iter().any(|e| matches!(e, Event::KeyBound { who: ALICE, public_key_hash, .. } if *public_key_hash == hash)));
+		let (next, sk) = keypair(2);
+		let p = proof(ALICE, &next, &sk);
+		assert_ok!(Pqc::rotate_pqc_key(signed(ALICE), Box::new(next.clone()), p));
+		let hash = sp_io::hashing::blake2_256(&next.encode());
+		assert!(events().contains(&Event::KeyRotated { who: ALICE, public_key_hash: hash }));
+	});
+}

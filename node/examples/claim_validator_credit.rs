@@ -1,8 +1,11 @@
+#[path = "common/mfc_config.rs"]
+mod mfc_config;
+use mfc_config::MfcConfig;
 use jsonrpsee::{core::client::ClientT, http_client::HttpClientBuilder, rpc_params};
 use sp_consensus_grandpa::AuthorityId;
 use sp_core::{ed25519, Pair, H256};
 use std::str::FromStr;
-use subxt::{dynamic::Value, OnlineClient, PolkadotConfig};
+use subxt::{dynamic::Value, OnlineClient};
 use subxt_signer::{sr25519, SecretUri};
 
 #[tokio::main]
@@ -19,7 +22,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	let relayer = sr25519::Keypair::from_uri(&SecretUri::from_str(&relayer_seed)?)?;
 	let authority: AuthorityId = authority_pair.public().into();
 	let authority_hash = H256::from_slice(authority.as_ref());
-	let api = OnlineClient::<PolkadotConfig>::from_insecure_url(&url).await?;
+	let api = OnlineClient::<MfcConfig>::from_insecure_url(&url).await?;
 	let http = HttpClientBuilder::default().build(url.replace("ws://", "http://"))?;
 	let credit = http
 		.request::<Option<String>, _>(
