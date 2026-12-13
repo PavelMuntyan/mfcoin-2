@@ -10324,6 +10324,7 @@ dependencies = [
 name = "solochain-template-runtime"
 version = "0.1.0"
 dependencies = [
+ "fips204",
  "frame-benchmarking",
  "frame-executive",
  "frame-metadata-hash-extension",

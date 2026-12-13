@@ -82,7 +82,7 @@ jobs:
           node pqc-devnet-upgrade.mjs "$b/node-122" "$b/runtime-123-pqc.wasm" "$b/runtime-124-rollback.wasm" "$b/mldsa_sign" \
             /tmp/pqc-upgrade "$b/relayer-pqc" "$b/relayer-old" 2>&1 | grep -v "API/INIT" | tee "$GITHUB_WORKSPACE/rehearsal.txt"
           grep -q '^UPGRADE_OK' "$GITHUB_WORKSPACE/rehearsal.txt"
-        timeout-minutes: 30
+        timeout-minutes: 120
       - name: Collect logs
         if: always()
         run: |

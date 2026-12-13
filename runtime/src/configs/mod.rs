@@ -425,6 +425,51 @@ mod tests {
 		});
 	}
 
+	/// A hybrid transaction signed the way clients do it (scripts/pqc-devnet-lib.mjs): the ML-DSA
+	/// message is built from raw bytes, not from the runtime's types. The owner cancels a pending
+	/// recovery request with it.
+	#[test]
+	fn a_hybrid_cancel_signed_like_the_clients_is_accepted_and_dispatched() {
+		use codec::Encode;
+		use fips204::{ml_dsa_65, traits::{KeyGen, SerDes, Signer}};
+		use sp_keyring::Sr25519Keyring::Alice;
+		use sp_runtime::traits::DispatchTransaction;
+		utility_ext().execute_with(|| {
+			let alice = Alice.to_account_id();
+			let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&[5; 32]);
+			let public = pallet_pqc_keys::PqcPublicKey::ml_dsa_65(&pk.into_bytes()).unwrap();
+			pallet_pqc_keys::PqcKeys::<Runtime>::insert(&alice, pallet_pqc_keys::PqcKeyRecord { public, bound_at: 1, deposit: 0 });
+			pallet_pqc_keys::PendingUnbind::<Runtime>::insert(&alice, 1000);
+			let call = RuntimeCall::PqcKeys(pallet_pqc_keys::Call::cancel_unbind {});
+			let nonce = 0u32;
+			let version = crate::VERSION;
+			let genesis = frame_system::Pallet::<Runtime>::block_hash(0);
+			// account, extension version 0, call, later explicit (era, nonce, tip, metadata mode),
+			// later implicit (spec, tx version, genesis, era block hash, metadata hash).
+			let mut msg = alice.encode();
+			msg.push(0);
+			msg.extend(call.encode());
+			msg.push(0); // immortal era
+			msg.extend(codec::Compact(nonce).encode());
+			msg.extend(codec::Compact(0u128).encode());
+			msg.push(0);
+			msg.extend(version.spec_version.encode());
+			msg.extend(version.transaction_version.encode());
+			msg.extend(genesis.encode());
+			msg.extend(genesis.encode());
+			msg.push(0);
+			let digest = sp_io::hashing::blake2_256(&msg);
+			let sig = sk.try_sign_with_seed(&[9; 32], &digest, pallet_pqc_keys::CONTEXT_TX).unwrap();
+			let mut tx = legacy_tx(nonce, 0);
+			tx.1 = pallet_pqc_keys::CheckPqcSignature::<Runtime>::hybrid(pallet_pqc_keys::PqcSignature::ml_dsa_65(&sig).unwrap());
+			let info = frame_support::dispatch::GetDispatchInfo::get_dispatch_info(&call);
+			let r = tx.dispatch_transaction(RuntimeOrigin::signed(alice.clone()), call, &info, 3500, 0);
+			let r = r.expect("valid");
+			assert!(r.is_ok(), "{r:?}");
+			assert!(!pallet_pqc_keys::PendingUnbind::<Runtime>::contains_key(&alice));
+		});
+	}
+
 	/// PQC finding H03: a derivative account (also a multisig or proxy) is not the signer, so it
 	/// cannot bind a key it would never be checked against.
 	#[test]

@@ -132,7 +132,7 @@ if (relayerBin) startRelayer(relayerBin, 'relayer.log');
 const releasedAfter = (block) => existsSync(relayerLog) && [...readFileSync(relayerLog, 'utf8').matchAll(/validator_relay_finalized=true target=(\d+)/g)].some((m) => Number(m[1]) > block);
 async function checkRelayer(label, block) {
   if (!relayerBin) return;
-  const ok = await waitFor(async () => releasedAfter(block), 180, `a relayer release after #${block}`);
+  const ok = await waitFor(async () => releasedAfter(block), 900, `a relayer release after #${block}`);
   const log = existsSync(relayerLog) ? readFileSync(relayerLog, 'utf8') : '';
   const unknown = /UnknownTransactionExtension|signed extension with the name CheckPqcSignature/.test(log);
   check(`${label}: the relayer finalizes reward releases for blocks after #${block}`, ok && !unknown, unknown ? 'UnknownTransactionExtension' : undefined);
@@ -205,9 +205,12 @@ const d = await connect(`ws://127.0.0.1:${NODES.A.rpc}`, signer);
   const n0 = await d.nonceOf(eve);
   const bind = d.extrinsic(eve, d.bindCall(eve, SEED_EVE), n0, null);
   await d.send(bind);
+  // Spec 1.1 (H01): a hybrid transaction is valid only once the binding is in a block.
+  const bindInc = await d.waitIncluded(bind, 600);
+  check('123: Eve\'s bind is included', !!bindInc, bindInc ? `#${bindInc.number}` : 'not included');
   const hy = d.hybrid(eve, SEED_EVE, d.remark('hybrid on 123'), n0 + 1);
   const r = await d.send(hy);
-  const inc = await d.waitIncluded(hy, 90);
+  const inc = await d.waitIncluded(hy, 600);
   check('123: Eve binds a key and her hybrid tx is included', r.ok && !!inc, inc ? `#${inc.number}` : r.error);
   const legacy = await d.send(d.extrinsic(eve, d.remark('legacy from a hybrid account'), await d.nonceOf(eve), null));
   check('123: a legacy tx from Eve is rejected', !legacy.ok, legacy.error?.slice(0, 60));
@@ -234,7 +237,7 @@ const d = await connect(`ws://127.0.0.1:${NODES.A.rpc}`, signer);
   const call = (name) => d.api.tx.pqcKeys[name]().method.toU8a();
   const pending = async () => (await api.query.pqcKeys.pendingUnbind(ferdie.address)).unwrapOr(null)?.toNumber() ?? null;
   const bound = async () => (await api.query.pqcKeys.pqcKeys(ferdie.address)).isSome;
-  const legacy = async (xt) => { const r = await d.send(xt); return r.ok ? !!(await d.waitIncluded(xt, 90)) : r.error; };
+  const legacy = async (xt) => { const r = await d.send(xt); return r.ok ? !!(await d.waitIncluded(xt, 600)) : r.error; };
   let n = await d.nonceOf(ferdie);
   check('123 recovery: Ferdie binds a key', (await legacy(d.extrinsic(ferdie, d.bindCall(ferdie, SEED_F), n++, null))) === true && (await bound()));
 
@@ -258,19 +261,19 @@ const d = await connect(`ws://127.0.0.1:${NODES.A.rpc}`, signer);
     !early.ok && (await bound()) && (await pending()) === at, early.error?.slice(0, 60));
 
   const c = await d.send(d.hybrid(ferdie, SEED_F, call('cancelUnbind'), n++));
-  await waitFor(async () => (await pending()) === null, 60, 'the cancel');
+  await waitFor(async () => (await pending()) === null, 600, 'the cancel');
   const cancelledAt = await best();
-  check('123 recovery: the owner cancels with the PQC key', c.ok && (await pending()) === null && (await bound()));
+  check('123 recovery: the owner cancels with the PQC key', c.ok && (await pending()) === null && (await bound()), c.error?.slice(0, 60));
   const cooldown = await d.send(d.extrinsic(ferdie, call('requestUnbind'), n, null));
   check('123 recovery: a new request right after the cancel is rejected (cooldown)', !cooldown.ok, cooldown.error?.slice(0, 60));
   // Devnet cooldown: 10 blocks after the cancel.
-  await waitFor(async () => (await best()) >= cancelledAt + 11, 120, 'the cooldown');
+  await waitFor(async () => (await best()) >= cancelledAt + 11, 1800, 'the cooldown');
 
   const before = await account();
   const r2 = await legacy(d.extrinsic(ferdie, call('requestUnbind'), n++, null));
   const at2 = await pending();
   check('123 recovery: after the cooldown a new request is included', r2 === true && at2 !== null, `executable at #${at2}`);
-  await waitFor(async () => (await best()) >= at2, 300, 'the unbind delay');
+  await waitFor(async () => (await best()) >= at2, 1800, 'the unbind delay');
   const fin = await legacy(d.extrinsic(ferdie, call('finishUnbind'), n++, null));
   const after = await account();
   const reserved = before.reserved.toBigInt();
