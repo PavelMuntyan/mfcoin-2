@@ -7,6 +7,7 @@ pub mod apis;
 #[cfg(feature = "runtime-benchmarks")]
 mod benchmarks;
 pub mod configs;
+pub mod pqc_cleanup;
 
 extern crate alloc;
 use alloc::vec::Vec;
@@ -71,7 +72,8 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
 	spec_version: 127,
 	impl_version: 1,
 	apis: apis::RUNTIME_API_VERSIONS,
-	transaction_version: 1,
+	// Review finding L04: never go back to an earlier transaction version; the PQC runtime used 2.
+	transaction_version: 3,
 	system_version: 1,
 };
 
