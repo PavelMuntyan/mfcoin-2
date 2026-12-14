@@ -1,0 +1,38 @@
+name: PQC benchmark binary (Ubuntu 22.04)
+
+# Builds the node with runtime benchmarks on Ubuntu 22.04 (glibc 2.35), so the PQC weights can be
+# measured on the reference validator machine (Node 1, Ubuntu 22.04) without compiling there.
+# The binary is a measurement tool only; it never runs a network.
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+
+jobs:
+  binary:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-22.04] # the shared dependency action keys on matrix.os
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: ./.github/actions/free-disk-space
+      - uses: ./.github/actions/ubuntu-dependencies
+      - name: Build the node with runtime benchmarks
+        run: cargo +1.88.0 build --release --locked -p solochain-template-node --features runtime-benchmarks
+        timeout-minutes: 120
+      - name: Package
+        run: |
+          mkdir -p out
+          cp target/release/solochain-template-node out/solochain-template-node-bench
+          (cd out && sha256sum solochain-template-node-bench | tee solochain-template-node-bench.sha256)
+          echo "commit $GITHUB_SHA" | tee out/commit.txt
+          ldd --version | head -1 | tee -a out/commit.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pqc-bench-binary-ubuntu-22.04
+          path: out/
+          retention-days: 7
