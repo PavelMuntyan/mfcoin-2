@@ -71,9 +71,9 @@ where
 		// Plus writing and clearing `OuterSigner`.
 		let outer = T::DbWeight::get().writes(2);
 		if self.0.is_some() {
-			// `check_hybrid` measures both halves: this extension and `VerifyPqcSignature`,
-			// including the `PendingPqcVerification` write and take.
-			T::WeightInfo::check_hybrid().saturating_add(outer)
+			// `check_hybrid` measures both halves: this extension and `VerifyPqcSignature`. The
+			// whitelisted `PendingPqcVerification` put and take are added like `OuterSigner`.
+			T::WeightInfo::check_hybrid().saturating_add(outer).saturating_add(T::DbWeight::get().writes(2))
 		} else {
 			T::WeightInfo::check_legacy().saturating_add(outer)
 		}
