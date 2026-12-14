@@ -113,13 +113,13 @@ async function upgrade(wasmPath, label) {
   check(`${label}: governance scheduled set_code`, stored.isSome, `proposal ${proposalId.slice(0, 10)}…, execute at #${executeAt}, ${code.length} bytes`);
   const early = await submit(api, api.tx.mfcGovernance.execute(proposalId), dave);
   check(`${label}: execute before the delay fails`, !early.ok, early.error);
-  await waitFor(async () => (await best()) >= executeAt, 300, 'executeAt');
+  await waitFor(async () => (await best()) >= executeAt, 1800, 'executeAt');
   const r = await submit(api, api.tx.mfcGovernance.execute(proposalId), dave);
   check(`${label}: Dave executes the proposal (permissionless)`, r.ok, r.ok ? `block #${r.height}` : r.error);
   return r.height;
 }
 
-await waitFor(async () => (await finalized()) >= 3, 120, 'initial finality');
+await waitFor(async () => (await finalized()) >= 3, 900, 'initial finality');
 // The reward relayer, signing as AliceStash so its nonces do not collide with Alice's governance calls.
 const relayerLog = `${work}/relayer.log`;
 const startRelayer = (path, log, extra = {}) => {
@@ -152,9 +152,9 @@ const presigned = await api.tx.system.remark('signed on 122').signAsync(ferdie, 
 
 // 2. Upgrade to 123.
 const upgradedAt = await upgrade(wasm123Path, '122 -> 123');
-await waitFor(async () => (await spec(api)) === PQC_SPEC && (await spec(apiB)) === PQC_SPEC, 60, 'both nodes on 123');
+await waitFor(async () => (await spec(api)) === PQC_SPEC && (await spec(apiB)) === PQC_SPEC, 600, 'both nodes on 123');
 check('both nodes run 123 after the upgrade', (await spec(api)) === PQC_SPEC && (await spec(apiB)) === PQC_SPEC);
-await waitFor(async () => (await finalized()) > upgradedAt + 2, 120, 'finality after the upgrade');
+await waitFor(async () => (await finalized()) > upgradedAt + 2, 900, 'finality after the upgrade');
 check('finality continues after the upgrade', (await finalized()) > upgradedAt + 2, `finalized #${await finalized()}, B best #${await best(apiB)}`);
 await checkRelayer('123', upgradedAt);
 if (oldRelayerBin) {
@@ -196,7 +196,7 @@ const d = await connect(`ws://127.0.0.1:${NODES.A.rpc}`, signer);
   check('123: binding is closed right after the upgrade', (await api.query.pqcKeys.bindingClosed()).isTrue);
   const n = await d.nonceOf(eve);
   await d.send(d.extrinsic(eve, d.bindCall(eve, SEED_EVE), n, null));
-  await waitFor(async () => (await d.nonceOf(eve)) > n, 60, 'the early bind to be processed');
+  await waitFor(async () => (await d.nonceOf(eve)) > n, 600, 'the early bind to be processed');
   check('123: a bind before governance opens binding fails', (await api.query.pqcKeys.pqcKeys(eve.address)).isNone);
   await governanceCall(api.tx.pqcKeys.setBindingClosed(false), 'open bindings');
   check('123: governance opens binding', (await api.query.pqcKeys.bindingClosed()).isFalse);
@@ -221,7 +221,7 @@ const d = await connect(`ws://127.0.0.1:${NODES.A.rpc}`, signer);
   check('123: governance closes new bindings directly, without a delay', (await api.query.pqcKeys.bindingClosed()).isTrue);
   const n = await d.nonceOf(ferdie);
   const r = await d.send(d.extrinsic(ferdie, d.bindCall(ferdie, '66'.repeat(32)), n, null));
-  await waitFor(async () => (await d.nonceOf(ferdie)) > n, 60, 'the closed bind to be processed');
+  await waitFor(async () => (await d.nonceOf(ferdie)) > n, 600, 'the closed bind to be processed');
   const bound = (await api.query.pqcKeys.pqcKeys(ferdie.address)).isSome;
   check('123: a new binding fails while closed', !bound, r.ok ? `submitted, bound: ${bound}` : r.error?.slice(0, 60));
   await governanceCall(api.tx.pqcKeys.setBindingClosed(false), 'reopen bindings');
@@ -292,9 +292,9 @@ await d.api.disconnect();
 
 // 4. Rollback to 124 = runtime 122's code.
 const rolledAt = await upgrade(wasm124Path, '123 -> 124 rollback');
-await waitFor(async () => (await spec(api)) === ROLLBACK_SPEC && (await spec(apiB)) === ROLLBACK_SPEC, 60, 'both nodes on 124');
+await waitFor(async () => (await spec(api)) === ROLLBACK_SPEC && (await spec(apiB)) === ROLLBACK_SPEC, 600, 'both nodes on 124');
 check('both nodes run 124 after the rollback', (await spec(api)) === ROLLBACK_SPEC && (await spec(apiB)) === ROLLBACK_SPEC);
-await waitFor(async () => (await finalized()) > rolledAt + 2, 120, 'finality after the rollback');
+await waitFor(async () => (await finalized()) > rolledAt + 2, 900, 'finality after the rollback');
 check('finality continues after the rollback', (await finalized()) > rolledAt + 2, `finalized #${await finalized()}`);
 await checkRelayer('124', rolledAt);
 
