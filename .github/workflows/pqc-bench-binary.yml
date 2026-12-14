@@ -9,6 +9,9 @@ permissions:
 
 on:
   workflow_dispatch:
+  push:
+    branches: [pqc-on-125]
+    paths: [.github/workflows/pqc-bench-binary.yml]
 
 jobs:
   binary:
