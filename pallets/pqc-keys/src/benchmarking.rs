@@ -174,5 +174,36 @@ mod benchmarks {
 		}
 	}
 
+	/// Review gap N1: the first half of a hybrid check (`CheckPqcSignature::validate`: encode the call,
+	/// BLAKE2 the message, write the pending record) runs before the cheap checks. `l` is the call
+	/// length, up to 3.75 MiB (the normal-class share of a 5 MiB block). Compare its slope with
+	/// `blake2_baseline`, the hash every signed transaction already gets before any extension runs.
+	#[benchmark]
+	fn check_pqc_record(l: Linear<0, 3_932_160>) {
+		let caller = funded::<T>();
+		let _ = bind_for::<T>(&caller, 1);
+		let call: T::RuntimeCall = frame_system::Call::<T>::remark { remark: vec![0; l as usize] }.into();
+		let garbage = crate::PqcSignature::ml_dsa_65(&[3u8; crate::ML_DSA_65_SIGNATURE]).expect("length");
+		let ext = CheckPqcSignature::<T>::hybrid(garbage);
+		let info = DispatchInfo::default();
+		#[block]
+		{
+			ext.validate_only(RawOrigin::Signed(caller).into(), &call, &info, 0, TransactionSource::External, 0)
+				.expect("recorded, verified later");
+		}
+		assert!(crate::PendingPqcVerification::<T>::exists());
+	}
+
+	/// Baseline for `check_pqc_record`: BLAKE2-256 of `l` bytes, as for the signed payload of a
+	/// transaction longer than 256 bytes.
+	#[benchmark]
+	fn blake2_baseline(l: Linear<0, 3_932_160>) {
+		let data = vec![0u8; l as usize];
+		#[block]
+		{
+			core::hint::black_box(sp_io::hashing::blake2_256(core::hint::black_box(&data)));
+		}
+	}
+
 	impl_benchmark_test_suite!(PqcKeysPallet, crate::mock::new_test_ext(), crate::mock::Test);
 }

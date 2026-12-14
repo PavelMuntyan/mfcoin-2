@@ -633,8 +633,8 @@ mod tests {
 	/// block builder rolls that back, so the next transactions of the block, legacy or hybrid, are
 	/// applied normally. Without the rollback the leftover record fails closed: the next legacy
 	/// transaction is refused, never accepted unverified. Two independent checks refuse it
-	/// (`CheckPqcSignature::prepare` and the signer comparison in `VerifyPqcSignature`); the test
-	/// fails only when both are removed (mutation-checked 2026-12-14).
+	/// (`CheckPqcSignature::prepare` and the signer comparison in `VerifyPqcSignature`). Mutation
+	/// check 2026-12-14: without the `prepare` refusal it still passes; without both it fails.
 	#[test]
 	fn n2_a_failed_hybrid_transaction_leaves_nothing_for_the_rest_of_the_block() {
 		use fips204::{ml_dsa_65, traits::{KeyGen, SerDes, Signer}};
