@@ -1,12 +1,12 @@
 # Specification 11.3: binding ML-DSA keys and hybrid transactions
 
-- Status: **1.1**, 2026-12-13. It applies the independent review of version 1.0 (2026-12-12); section 14 lists every
+- Status: **1.1**, 2026-12-13, updated 2026-12-14 (H02, weights, L06 and the wallet fixes). It applies the independent review of version 1.0 (2026-12-12); section 14 lists every
   finding and how it was resolved. Version 1.0 replaced the draft of 2026-12-08 with the measured weights, the
   lost-key recovery and the rollout order after runtime 123. Nothing here is deployed.
 - Builds on:
   - [PQC-ROADMAP.md](PQC-ROADMAP.md): account model, binding, hybrid first;
   - [PQC-DECISION-11.2.md](PQC-DECISION-11.2.md): ML-DSA-65 verified by `fips204` 0.5.0.
-- Prototype: branch `pqc-on-125`, commit `918137f` (version 1.1, on top of runtime 125, spec 126), `pallets/pqc-keys`. Version 1.0
+- Prototype: branch `pqc-on-125`, commit `1f99feb` (version 1.1, on top of runtime 125, spec 126), `pallets/pqc-keys`. Version 1.0
   was reviewed at `pqc-on-122` `54e21cb`. Results are in section 11. Section 13 lists what must be done before the
   Testnet stage.
 
@@ -184,6 +184,19 @@ Its position in `TxExtension` is directly after `AuthorizeCall`, before `CheckNo
   - the metadata hash.
 - So the PQC signature covers exactly what the roadmap requires: genesis, nonce, mortality and call data.
 
+The verification itself runs later (finding H02). `CheckPqcSignature` only computes the message and records the
+check in a transient storage value, `PendingPqcVerification`. A second extension, `VerifyPqcSignature<T, S>`, wraps
+the fee payment (`SkipCheckIfFeeless<ChargeTransactionPayment>`) and verifies the recorded check after the wrapped
+extension has validated. The wrapper has the identifier, encoding, implicit data and metadata of the wrapped
+extension, so clients see the same extension list and sign the same bytes as before, and `transaction_version` does
+not change:
+
+```
+AuthorizeCall, CheckPqcSignature, CheckNonZeroSender, CheckSpecVersion, CheckTxVersion, CheckGenesis,
+CheckEra, CheckNonce, CheckWeight, VerifyPqcSignature<SkipCheckIfFeeless<ChargeTransactionPayment>>,
+CheckMetadataHash, WeightReclaim
+```
+
 ### What is signed
 
 ```
@@ -213,16 +226,26 @@ In `validate`, which runs in the transaction pool and again in the block:
      that retracts the binding it resubmits the binding first.
    - `PqcKeys[who]` and `None`: **invalid** (`BadProof`), except for top-level `request_unbind` and `finish_unbind`
      when they would succeed (section 4).
-   - `PqcKeys[who]` and `Some(sig)`: the scheme of `sig` must match the record. The signature must verify. Otherwise
-     the transaction is **invalid** (`BadProof`).
+   - `PqcKeys[who]` and `Some(sig)`: `CheckPqcSignature` records the account, its key, the message and `sig` in
+     `PendingPqcVerification`. After the versions, genesis, era, nonce, weight and fee checks have passed,
+     `VerifyPqcSignature` takes the record; the signer must be the same account, the scheme of `sig` must match the
+     key and the signature must verify. Otherwise the transaction is **invalid** (`BadProof`). A transaction that
+     an earlier check refuses is refused with that check's error and costs no ML-DSA verification.
+   - `prepare` refuses (`BadProof`) a transaction whose check is still pending, so a runtime that placed
+     `CheckPqcSignature` without `VerifyPqcSignature` applies no hybrid transaction at all. `on_finalize` clears the
+     value as well.
 3. For every signed transaction, `prepare` writes the signer to `OuterSigner` and `post_dispatch` removes it; the
    pallet's `on_finalize` removes it as well. The extension weight includes both writes.
 4. Verification failure is never a panic or a dispatch error. Invalid transactions do not enter a block and pay no
    fee. That matches how an invalid Sr25519 signature is treated today.
 
-Denial of service: verification runs before fees are withdrawn. It is reachable only by someone who can produce the
-account's valid Sr25519 signature, because the Sr25519 check comes first and covers the PQC bytes. Its cost, about
-150 µs per transaction, is bounded by the pool's per-account limits, like any other signed transaction.
+Denial of service (finding H02): the verification is reachable only by someone who can produce the account's valid
+Sr25519 signature, because the Sr25519 check comes first and covers the PQC bytes, and only for a transaction that
+already passed every cheap check, including the check that the account can pay the fee. A stale nonce, a wrong era or
+genesis, an over-weight call or an account without funds is refused before the verification. Version 1.0 verified
+first and relied on the pool's per-account limits; the review showed that invalid transactions then cost a
+verification for free. What remains is the cost of transactions that are valid and pay their fee, which the fee for
+`check_hybrid` covers (section 7).
 
 ### Proxies, multisig and utility batches
 
@@ -235,7 +258,9 @@ account's valid Sr25519 signature, because the Sr25519 check comes first and cov
 - Delegated rights created **before** binding also stay classical (finding H05). Before or right after binding, the
   owner should check and, where needed, revoke them: `pallet_assets` approvals (`approve_transfer`), the `admin`,
   `issuer` and `freezer` roles of assets the account owns, and pending `pallet_multisig` operations it approved
-  (`cancel_as_multi`). The wallet shows these when it offers binding (section 13).
+  (`cancel_as_multi`). When the wallet offers binding it explains this and lists the proxies, asset roles and asset
+  approvals it finds; pending multisig operations are covered by the notice only, because chain storage does not
+  index them by signer.
 - Runtime 123 adds `pallet_utility`. A batch is one extrinsic signed by the account itself, so the outer extrinsic
   carries the ML-DSA signature and every call inside it is covered. The Sr25519-only exception for `request_unbind`
   and `finish_unbind` does not apply inside a batch (section 4).
@@ -255,22 +280,26 @@ account's valid Sr25519 signature, because the Sr25519 check comes first and cov
 | Hybrid transaction | 3,313 | 0.0331 MFC | 1 read + verification |
 | `bind_pqc_key` | whole extrinsic 5,375 in the prototype: key + proof | 0.054 MFC + 0.2075 MFC held deposit | 1 verification + 2 writes |
 
-Weights in the runtime are the slower of the measured machines (section 11, "Weights"):
+Weights in the runtime are the slowest of the measured machines (section 11, "Weights"): CI runners with AMD EPYC
+7763, 9V45 and 9V74 processors and the earlier Apple M2 Pro run. Worst cases measured on the 9V74 are scaled to the
+7763 by the ratio of their `bind_pqc_key` times (1.206). Storage counts are the larger of the benchmark and a count
+from the code:
 
 | Call or check | Weight, `ref_time` | Storage |
 |---|---|---|
-| `check_hybrid` | 352 µs | 1 read |
-| `check_legacy` | 4 µs | 1 read |
-| `bind_pqc_key` | 438 µs | 4 reads, 2 writes |
-| `rotate_pqc_key` | 381 µs | 2 reads, 1 write |
-| `unbind_pqc_key` | 56 µs | 2 reads, 2 writes |
-| `request_unbind` | 21 µs | 2 reads, 1 write |
-| `cancel_unbind` | 19 µs | 1 read, 1 write |
-| `finish_unbind` | 70 µs | 3 reads, 3 writes |
-| `set_recovery_allowed` (1.1) | 70 µs, not measured yet | 2 reads, 2 writes |
+| `check_hybrid` (both halves, H02) | 390 µs | 1 read, plus 4 writes of transient values |
+| `check_legacy` | 5 µs | 1 read, plus 2 writes of a transient value |
+| `bind_pqc_key` | 499 µs | 4 reads, 2 writes |
+| `rotate_pqc_key` (with a pending request) | 441 µs | 4 reads, 4 writes |
+| `unbind_pqc_key` (with a pending request) | 87 µs | 3 reads, 6 writes |
+| `set_binding_closed` (governance account) | 11 µs | 1 read, 1 write |
+| `request_unbind` | 30 µs | 4 reads, 1 write |
+| `cancel_unbind` | 24 µs | 1 read, 2 writes |
+| `finish_unbind` | 83 µs | 3 reads, 5 writes |
+| `set_recovery_allowed` | 29 µs | 2 reads, 2 writes |
 
-Version 1.1 adds two writes (`OuterSigner` set and cleared) to `check_hybrid` and `check_legacy`, and makes the two
-recovery calls feeless when valid (section 4).
+The transient values are `OuterSigner` (set and cleared for every signed transaction) and, for a hybrid transaction,
+`PendingPqcVerification`. The two recovery calls are feeless when valid (section 4).
 
 At these rates, the length fee dominates. A hybrid transfer costs about 0.035 MFC instead of about 0.0015 MFC.
 Discounting PQC bytes is possible but **not proposed**: the 3.3 KB are real bandwidth and archive cost. The fee review before the public Testnet stage, 11.5, decides.
@@ -607,7 +636,7 @@ The weights of the three recovery calls were measured on x86 in run 48217104406.
 3. Fee: no discount on PQC bytes, as proposed, or a reduced rate for the first year?
 4. How should `Some(sig)` on a legacy account be handled? Resolved in 1.1: invalid everywhere (finding H01).
 5. Should ML-DSA verification move to a native host function before Main Net? It would cut `check_hybrid` from about
-   350 µs to native speed, but it is a node release (11.1) and every node must upgrade before the runtime uses it.
+   390 µs to native speed, but it is a node release (11.1) and every node must upgrade before the runtime uses it.
 
 ## 13. Before the Testnet stage
 
@@ -622,10 +651,13 @@ These are not open questions but required work, tracked here so that the review 
    `binding_starts_closed_when_a_runtime_upgrade_adds_the_pallet` and the rehearsal check that binding fails right
    after the upgrade.
 7. Apply the findings of the independent review and record how each was resolved.
-8. Wallet (finding H04): check `pendingUnbind` for every account in the wallet, watch-only included, with a banner
-   that cannot be hidden; show a status error with a retry instead of hiding the PQC panel; and tell the owner to
-   bind the new account and wait for finality before moving funds to it.
-9. Measure `set_recovery_allowed` and the new extension weight with the other weights (item 1).
+8. Done in the wallet preview (findings H04, H05, M04, M06, M07, L01; section 14). Still required: an in-browser
+   test of the background alert and the password prompts before the wallet release.
+9. Done: `set_recovery_allowed` and the split extension (`check_hybrid` measures both halves) are benchmarked with
+   the other weights.
+10. The Testnet release build reads `UnbindDelay`, `UnbindCooldown` and `SetCodeDelay` from the built runtime's
+    metadata and refuses an artifact with devnet values (finding L05).
+11. Before a Main Net rollback, count the bindings: the cleanup migration runs in one block (finding M03).
 
 ## 14. Review of version 1.0 and changes in 1.1
 
@@ -636,24 +668,25 @@ against the code. Status in version 1.1:
 |---|---|---|
 | C01: Sr25519-only recovery calls spend the balance on tips; front-running of top-ups | Confirmed | The two calls are valid without a PQC signature only when they would succeed, and feeless then (section 4). A runtime test sends both with a 90 MFC tip: the balance does not change, and every other classical transaction is invalid. |
 | H01: free filling of the future queue through the `("pqc-bound", who)` tag | Confirmed | Tag removed; `Some` without a bound key is invalid everywhere (section 6). |
-| H02: verification before the cheap checks | Partly | Not changed yet. Moving `CheckNonZeroSender` and `CheckWeight` before `CheckPqcSignature` keeps the signed bytes, but every client's extension order must be checked first. Decided with the weights rerun. |
+| H02: verification before the cheap checks | Confirmed | `CheckPqcSignature` keeps its position, so the signature still covers every later extension, but only records the check; `VerifyPqcSignature`, a wrapper around the fee payment with the same identifier and encoding, verifies after the versions, genesis, era, nonce, weight and fee checks (section 6). Clients and `transaction_version` are unchanged. A runtime test sends a forged hybrid transaction with a stale nonce and from an account that cannot pay: both are refused by those checks, not by `BadProof`; moving the verification back in front makes the test fail. |
 | H03: outer signer and inner origin differ (multisig, proxy, `as_derivative`) | Confirmed | `OuterSigner` check in every user call (section 4). A runtime test refuses `bind_pqc_key` through `as_derivative`. |
-| H04: wallet hides a pending recovery; evacuation advice | Confirmed | Wallet work, section 13 item 8. |
-| H05: delegated rights created before binding | Trust assumption | Documented (section 6); wallet checks in section 13 item 8. |
+| H04: wallet hides a pending recovery; evacuation advice | Confirmed | Wallet (`pqc-wallet`): every account, watch-only included, is checked for a pending request, with a banner that cannot be hidden and badges in the account list; a background alarm repeats the check every 30 minutes while the wallet is closed and locked (public data only), sets a red badge on the extension icon and shows one system notification per request. A failed check shows an error with Retry instead of hiding the panel. The advice now says to bind a key on the new account and wait for finality before moving funds. Android has no background alarm and shows the in-app banner only. |
+| H05: delegated rights created before binding | Trust assumption | Documented (section 6). When the wallet offers binding it explains which rights stay classical and lists what it finds on chain: proxies, asset owner/admin/issuer/freezer roles and asset approvals (assets are scanned while the chain has at most 100). Pending multisig operations the account approved cannot be found by signer in chain storage; the notice covers them. |
 | M01: repeated requests force repeated cancellations | Confirmed | 7-day cooldown after a cancellation, and `set_recovery_allowed(false)` (section 4). |
 | M02: a verifier bug that rejects valid signatures locks hybrid governance signers | Confirmed (operational) | Rule: at most one of the three governance signers becomes hybrid until a long soak on Main Net, and none switches recovery off. |
-| M03: rollback cleanup migration | Partly | (1) Latent: every hold reason of runtimes 125/126 is two bytes, so parsing cannot fail today, but a skipped account must keep its `PqcKeys` entry and be logged. (2) Confirmed and documented: one block, a multi-block migration above a few thousand bindings. (3) Wrong: the index is a parameter, 14 on the 125 line, and `main` has no pallet 13. |
-| M04: wallet client checks | Partly | Required extensions not checked (a lying RPC only causes a failed transaction); silent classical signing when the chain reports legacy while a key is stored; a rotation that times out keeps the old key in the wallet. Wallet fixes. |
-| M05: weights and spec text | Confirmed | `rotate`/`unbind` now also touch `PendingUnbind` and the 1.1 maps; `set_binding_closed` reads `GovernanceAccount`; `pqc-weights.yml` points at the old branch. Rerun with item 1 of section 13. Section 9 text corrected (`BindingClosed` defaults to `true`). |
-| M06: outer-signature malleability breaks history reconciliation | Confirmed, PQC-specific | Only an attacker with the broken Sr25519 key can re-sign, which is the hybrid threat model. The wallet must store the nonce and match by sender, nonce and call before marking a transfer dropped. |
-| M07: key separation and confirmations | Partly | Test-vector entropies are accepted (must be rejected); imported private keys are not compared with PQC phrases (low risk); unbind is one click without confirmation and PQC actions skip the pending-transaction check. Wallet fixes. |
-| L01: era from the best block | Confirmed for orphans; quantisation claim wrong | Use the finalized block, as polkadot.js does for legacy transactions; the period is fixed at 64. |
+| M03: rollback cleanup migration | Partly | (1) Latent: every hold reason of runtimes 125/126 is two bytes, so parsing cannot fail today, but a skipped account must keep its `PqcKeys` entry and be logged. (2) Confirmed and documented: one block, a multi-block migration above a few thousand bindings. (3) Partly wrong: the index is a parameter of the migration, 14 on the runtime 122 → 125 line the pallet is built on, where Utility is 13. Version 1.1 said that `main` has no pallet 13; that was wrong: `main` (spec 120, a line that is not the base of 125) has `MfcAssetsMeta` at 13. The index must be read from the metadata of the PQC runtime being rolled back. |
+| M04: wallet client checks | Partly | Fixed in the wallet: the extensions that must follow `CheckPqcSignature` are required in the metadata; a stored key the chain had bound blocks classical-only signing until the owner confirms the downgrade; a rotation is recorded before it is sent and promoted once the chain shows the new key. |
+| M05: weights and spec text | Confirmed | Storage reads and writes recounted for the 1.1 maps; `rotate_pqc_key` and `unbind_pqc_key` are benchmarked with a pending recovery request, `set_binding_closed` as the signed governance account; `pqc-weights.yml` runs on `pqc-on-125`, together with the runtime tests. Times: the slower of the measured CI machines (section 7); the reference-machine rerun is section 13 item 1. Section 9 text corrected (`BindingClosed` defaults to `true`). |
+| M06: outer-signature malleability breaks history reconciliation | Confirmed, PQC-specific | Only an attacker with the broken Sr25519 key can re-sign, which is the hybrid threat model. Fixed in the wallet: history stores the nonce and call hash and matches by hash, then by sender and nonce; an expired entry whose nonce was used is `unknown`, not `dropped`. |
+| M07: key separation and confirmations | Partly | Fixed in the wallet: the published test entropies are refused for real keys; PQC phrases and imported private keys are compared both ways; unbind, finishing a recovery, the recovery switch and a rotation to the next index require the wallet password, verified in the background before any chain access; PQC actions check for a pending transaction and appear in the history. A recovery request and its cancellation do not ask for the password: the cancellation must stay fast. |
+| L01: era from the best block | Confirmed for orphans; quantisation claim wrong | The wallet anchors the era at the finalized head; the period is fixed at 64. |
 | L02: proof replay after unbind; Ed25519 in `MultiSignature` | No impact now | Replaying an old proof needs the account's Sr25519 key, which can bind its own key anyway. The `MultiSignature` note matters for a future PQC-only stage. |
-| L03: operator tools on `PolkadotConfig` | Confirmed | `claim_validator_credit`, `register_validator_payout` and `freeland_devnet` must use the MFC config before the PQC runtime. |
+| L03: operator tools on `PolkadotConfig` | Confirmed | Every operator example (`reward_relayer`, `claim_validator_credit`, `register_validator_payout`, `freeland_devnet`, `validator_rewards`) uses the shared MFC config with `CheckPqcSignature`; none uses `PolkadotConfig`. |
 | L04: key hash in events; monotonic `transaction_version` | Accepted | Add the key hash to `KeyBound`/`KeyRotated`; a rollback runtime takes `transaction_version` 3, not 1. |
-| L05: devnet feature in a release build; weight not linear in length | Partly | Release CI must check `UnbindDelay` and `SetCodeDelay` in the built runtime; a per-byte weight for hashing the implication is added with the weights rerun. |
+| L05: devnet feature in a release build; weight not linear in length | Partly | `compile_error!` when `devnet-fast-governance` meets `on-chain-release-build`; the runtime test of the delays runs in CI on every push, and the Testnet release build must also read `UnbindDelay` from the built runtime's metadata (section 13). No per-byte weight: hashing the implication is a BLAKE2 pass over the transaction bytes, which the length fee already charges and the block length limit bounds; the verification is constant-time in the message length because it signs the 32-byte hash. |
+| L06: no `integrity_test`/`try_state`; deposit by maximum size; replay of immortal transactions after reaping | Partly | (1) Added: `integrity_test` (non-zero delays and deposit) and `try_state` (deposits held, recovery requests only for bound keys, transient values empty between blocks), tested through bind, request, rotate and unbind. (2) With one key variant the maximum size is the actual size, so nobody overpays; `rotate_pqc_key` now records the deposit actually still held after a best-effort release. (3) General Substrate behaviour for immortal transactions after an account is reaped, not made worse by hybrid accounts; the wallet signs with a 64-block mortal era. |
 
-Additional wallet findings from the verification: a same-phrase rotation can pass the restore gap limit of 20; PQC actions leave no history entry.
+Additional wallet findings from the verification, both fixed: a same-phrase rotation could pass the restore gap limit of 20 (now capped); PQC actions left no history entry (now recorded).
 
 Answers to section 12, after the review:
 1. The 30-day recovery stays, now with an opt-out per account. A registered independent PQ recovery key, as the
