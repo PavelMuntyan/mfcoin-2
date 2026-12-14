@@ -1,0 +1,166 @@
+name: Build runtime 127 (rollback of the PQC runtime, Testnet candidate)
+
+# Runtime 127 = the runtime 125 code with spec_version 127 and transaction_version 3, plus the
+# ClearPqcKeys<14> migration that releases every PQC deposit and clears PqcKeys (finding M03). It is
+# the rollback for runtime 126 on Testnet 2 (set_code only accepts a higher spec). Built WITHOUT the
+# devnet feature from branch pqc-rehearsal-rollback-125. As for runtime 126, "base-125" must first
+# reproduce runtime 125 (0xf315c2ad...) in the same build directory.
+# Checks: the rollback branch's runtime tests, no host function beyond those runtime 125 imports, and
+# from the metadata of a node running it: spec 127, transaction version 3, no PqcKeys pallet.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - pqc-gaps
+    paths:
+      - .github/workflows/build-runtime-127.yml
+
+permissions:
+  contents: read
+
+env:
+  BASE_BLAKE2: "0xf315c2ad2b7c2b9ba5707929a4a0ce63be411a4a9b0860c3c13023924b7440ff"
+  BUILD_DIR: /home/runner/work/mf-life/mf-life
+  WASM: target/release/wbuild/solochain-template-runtime/solochain_template_runtime.compact.compressed.wasm
+  ROLLBACK_REF: 574b3aeabbab018940843d639014a5af1029a3b4
+
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: base-125
+            ref: 3be879c4df6797f84540dde8f78d95bdc069246e
+          - build: rollback
+            ref: 574b3aeabbab018940843d639014a5af1029a3b4
+    defaults:
+      run:
+        working-directory: /home/runner/work/mf-life/mf-life
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ matrix.ref || github.sha }}
+          path: src
+      - name: Move the source to the original build directory
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "$BUILD_DIR")"
+          mv src "$BUILD_DIR"
+          git -C "$BUILD_DIR" log --oneline -1
+      - uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
+        with:
+          android: true
+          dotnet: false
+          haskell: false
+          large-packages: false
+          swap-storage: false
+      - name: Install Rust compilation prerequisites
+        run: |
+          sudo apt update
+          sudo apt install -y protobuf-compiler llvm-dev libclang-dev clang zstd
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt,clippy,rust-src --target wasm32-unknown-unknown
+      - name: Build the runtime
+        timeout-minutes: 120
+        run: |
+          LIBCLANG_PATH="$(dirname "$(find /usr/lib/llvm* -name 'libclang.so*' -print -quit)")"; export LIBCLANG_PATH
+          cargo +1.88.0 build --locked --release
+      - name: Test the rollback runtime
+        if: matrix.build == 'rollback'
+        run: |
+          LIBCLANG_PATH="$(dirname "$(find /usr/lib/llvm* -name 'libclang.so*' -print -quit)")"; export LIBCLANG_PATH
+          SKIP_WASM_BUILD=1 cargo +1.88.0 test --locked --release -p solochain-template-runtime
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: matrix.build == 'rollback'
+        with:
+          node-version: 20
+      - name: Versions and pallets from the metadata of a node running it
+        if: matrix.build == 'rollback'
+        run: |
+          set -euo pipefail
+          ./target/release/solochain-template-node --dev --tmp --rpc-port 9944 --no-prometheus > node.log 2>&1 &
+          NODE=$!
+          for i in $(seq 1 60); do curl -sf -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"system_health","params":[]}' http://127.0.0.1:9944 >/dev/null && break; sleep 2; done
+          mkdir -p /tmp/meta && cd /tmp/meta && npm init -y >/dev/null && npm install --silent @polkadot/api@16 >/dev/null
+          cat > check.mjs <<'JS'
+          import { ApiPromise, HttpProvider } from "@polkadot/api";
+          const api = await ApiPromise.create({ provider: new HttpProvider("http://127.0.0.1:9944"), noInitWarn: true });
+          const v = api.runtimeVersion;
+          const pallets = api.runtimeMetadata.asLatest.pallets.map((p) => p.name.toString());
+          const ok = v.specVersion.toNumber() === 127 && v.transactionVersion.toNumber() === 3 && !pallets.includes("PqcKeys") && pallets.includes("Utility");
+          console.log(JSON.stringify({ spec: v.specVersion.toNumber(), tx: v.transactionVersion.toNumber(), pqcKeys: pallets.includes("PqcKeys"), utility: pallets.includes("Utility") }));
+          if (!ok) { console.error("unexpected rollback runtime"); process.exit(1); }
+          console.log("ROLLBACK_METADATA_OK");
+          process.exit(0);
+          JS
+          node check.mjs | tee "$BUILD_DIR/rollback-metadata.txt"
+          kill $NODE
+      - name: Hash and list host imports
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          git rev-parse HEAD > out/mfcoin-source-sha
+          cp "$WASM" out/runtime.compact.compressed.wasm
+          python3 - "$WASM" out <<'PY'
+          import hashlib, subprocess, sys
+          path, out = sys.argv[1], sys.argv[2]
+          data = open(path, "rb").read()
+          digest = "0x" + hashlib.blake2b(data, digest_size=32).hexdigest()
+          # Substrate prefixes zstd-compressed code with an 8-byte magic.
+          assert data[:8] == bytes([82, 188, 83, 118, 70, 219, 142, 5])
+          wasm = subprocess.run(["zstd", "-d", "-c"], input=data[8:], capture_output=True, check=True).stdout
+          def leb(buf, i):
+              result = shift = 0
+              while True:
+                  b = buf[i]; i += 1
+                  result |= (b & 0x7f) << shift; shift += 7
+                  if b < 0x80: return result, i
+          i, imports = 8, []
+          while i < len(wasm):
+              sid = wasm[i]; size, i = leb(wasm, i + 1); end = i + size
+              if sid == 2:
+                  count, j = leb(wasm, i)
+                  for _ in range(count):
+                      n, j = leb(wasm, j); module = wasm[j:j+n].decode(); j += n
+                      n, j = leb(wasm, j); name = wasm[j:j+n].decode(); j += n
+                      kind = wasm[j]; j += 1
+                      if kind == 0: _, j = leb(wasm, j)
+                      elif kind == 1: j += 1; flags, j = leb(wasm, j); _, j = leb(wasm, j); j = leb(wasm, j)[1] if flags & 1 else j
+                      elif kind == 2: flags, j = leb(wasm, j); _, j = leb(wasm, j); j = leb(wasm, j)[1] if flags & 1 else j
+                      else: j += 2
+                      imports.append(f"{module}.{name}")
+              i = end
+          open(f"{out}/blake2", "w").write(digest + "\n")
+          open(f"{out}/host-imports.txt", "w").write("\n".join(sorted(imports)) + "\n")
+          print(f"{path}: {len(data)} bytes, blake2 {digest}, {len(imports)} imports")
+          PY
+          if [[ "${{ matrix.build }}" == base-125 ]]; then
+            [[ "$(cat out/blake2)" == "$BASE_BLAKE2" ]] || { echo "base build does not reproduce runtime 125" >&2; exit 1; }
+            echo "REPRODUCED runtime 125"
+          else
+            cp rollback-metadata.txt out/
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: runtime-${{ matrix.build }}
+          path: ${{ env.BUILD_DIR }}/out
+          retention-days: 90
+
+  compatibility:
+    needs: runtime
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          path: artifacts
+      - name: Runtime 127 imports no host function missing from runtime 125
+        run: |
+          set -euo pipefail
+          cat artifacts/runtime-rollback/blake2
+          new=$(comm -13 artifacts/runtime-base-125/host-imports.txt artifacts/runtime-rollback/host-imports.txt)
+          if [[ -n "$new" ]]; then echo "new host imports:" >&2; echo "$new" >&2; exit 1; fi
+          echo "OK: every host function runtime 127 imports is already used by runtime 125"
