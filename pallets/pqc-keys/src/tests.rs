@@ -51,8 +51,16 @@ fn tx_sig(who: u64, call: &RuntimeCall, sk: &ml_dsa_65::PrivateKey) -> PqcSignat
 	sign(sk, CONTEXT_TX, &msg)
 }
 
+/// The two halves as a runtime places them: `CheckPqcSignature` records the check and
+/// `VerifyPqcSignature` (here around an empty extension) verifies it.
+type Pair = (CheckPqcSignature<Test>, VerifyPqcSignature<Test, ()>);
+
+fn pair(ext: CheckPqcSignature<Test>) -> Pair {
+	(ext, ().into())
+}
+
 fn check(ext: CheckPqcSignature<Test>, who: u64, call: &RuntimeCall) -> Result<(), TransactionValidityError> {
-	ext.validate_only(Some(who).into(), call, &DispatchInfo::default(), 0, External, 0).map(|_| ())
+	pair(ext).validate_only(Some(who).into(), call, &DispatchInfo::default(), 0, External, 0).map(|_| ())
 }
 
 const BAD: TransactionValidityError = TransactionValidityError::Invalid(InvalidTransaction::BadProof);
@@ -192,7 +200,7 @@ fn legacy_account_accepts_only_legacy_transactions() {
 		// Spec 1.1 (H01): a hybrid transaction before the binding is invalid everywhere, in the
 		// pool as well as in a block, and nothing waits on a tag.
 		for source in [External, InBlock] {
-			let r = CheckPqcSignature::<Test>::hybrid(tx_sig(ALICE, &call, &sk))
+			let r = pair(CheckPqcSignature::<Test>::hybrid(tx_sig(ALICE, &call, &sk)))
 				.validate_only(Some(ALICE).into(), &call, &DispatchInfo::default(), 0, source, 0);
 			assert_eq!(r.map(|_| ()), Err(BAD));
 		}
@@ -494,7 +502,7 @@ fn calls_must_come_from_the_transaction_signer() {
 
 		// Also cleared when the call fails.
 		let call = RuntimeCall::Pqc(Call::cancel_unbind {});
-		let ext = CheckPqcSignature::<Test>::hybrid(tx_sig(ALICE, &call, &sk));
+		let ext = pair(CheckPqcSignature::<Test>::hybrid(tx_sig(ALICE, &call, &sk)));
 		let r = ext.dispatch_transaction(Some(ALICE).into(), call, &DispatchInfo::default(), 0, 0);
 		assert!(r.expect("valid").is_err());
 		assert!(pallet::OuterSigner::<Test>::get().is_none());
@@ -516,5 +524,88 @@ fn key_events_carry_the_key_hash() {
 		assert_ok!(Pqc::rotate_pqc_key(signed(ALICE), Box::new(next.clone()), p));
 		let hash = sp_io::hashing::blake2_256(&next.encode());
 		assert!(events().contains(&Event::KeyRotated { who: ALICE, public_key_hash: hash }));
+	});
+}
+
+/// An extension that rejects every transaction as stale, like `CheckNonce` with an old nonce.
+#[derive(codec::Encode, codec::Decode, codec::DecodeWithMemTracking, Clone, Eq, PartialEq, scale_info::TypeInfo, Debug)]
+struct RejectStale;
+
+impl sp_runtime::traits::TransactionExtension<RuntimeCall> for RejectStale {
+	const IDENTIFIER: &'static str = "RejectStale";
+	type Implicit = ();
+	type Val = ();
+	type Pre = ();
+	fn weight(&self, _: &RuntimeCall) -> frame_support::weights::Weight {
+		frame_support::weights::Weight::zero()
+	}
+	fn validate(
+		&self,
+		_: RuntimeOrigin,
+		_: &RuntimeCall,
+		_: &DispatchInfo,
+		_: usize,
+		_: (),
+		_: &impl sp_runtime::traits::Implication,
+		_: frame_support::pallet_prelude::TransactionSource,
+	) -> sp_runtime::traits::ValidateResult<(), RuntimeCall> {
+		Err(InvalidTransaction::Stale.into())
+	}
+	sp_runtime::impl_tx_ext_default!(RuntimeCall; prepare);
+}
+
+/// H02: the ML-DSA verification runs after the wrapped extension. A hybrid transaction that the
+/// cheap checks reject (here: stale) is refused with their error, whatever its ML-DSA signature,
+/// so a forged or garbage signature costs the node no verification.
+#[test]
+fn h02_ml_dsa_is_verified_after_the_wrapped_check() {
+	new_test_ext().execute_with(|| {
+		let sk = bind(ALICE, 1);
+		let call = remark();
+		let (_, other) = keypair(9);
+		for sig in [tx_sig(ALICE, &call, &sk), tx_sig(ALICE, &call, &other)] {
+			let ext: (CheckPqcSignature<Test>, VerifyPqcSignature<Test, RejectStale>) =
+				(CheckPqcSignature::hybrid(sig), RejectStale.into());
+			let r = ext.validate_only(Some(ALICE).into(), &call, &DispatchInfo::default(), 0, External, 0);
+			assert_eq!(r.map(|_| ()), Err(InvalidTransaction::Stale.into()));
+		}
+		// With a wrapped check that passes, the bad signature is refused and nothing stays pending.
+		assert_eq!(check(CheckPqcSignature::hybrid(tx_sig(ALICE, &call, &other)), ALICE, &call), Err(BAD));
+		assert!(pallet::PendingPqcVerification::<Test>::get().is_none());
+		assert_ok!(check(CheckPqcSignature::hybrid(tx_sig(ALICE, &call, &sk)), ALICE, &call));
+		assert!(pallet::PendingPqcVerification::<Test>::get().is_none());
+	});
+}
+
+/// H02 fail-safe: a runtime that places `CheckPqcSignature` without `VerifyPqcSignature` cannot
+/// apply a hybrid transaction, even one with a valid signature: `prepare` finds the check still
+/// pending and refuses it.
+#[test]
+fn h02_a_runtime_without_the_verifier_applies_no_hybrid_transaction() {
+	new_test_ext().execute_with(|| {
+		let sk = bind(ALICE, 1);
+		pallet::OuterSigner::<Test>::kill(); // left by the test helper
+		let call = remark();
+		let r = CheckPqcSignature::<Test>::hybrid(tx_sig(ALICE, &call, &sk))
+			.dispatch_transaction(Some(ALICE).into(), call, &DispatchInfo::default(), 0, 0);
+		assert_eq!(r.map(|_| ()), Err(BAD));
+		assert!(pallet::PendingPqcVerification::<Test>::get().is_none());
+		assert!(pallet::OuterSigner::<Test>::get().is_none());
+	});
+}
+
+/// H02: `on_finalize` removes a check left by a transaction whose validation stopped early.
+#[test]
+fn h02_on_finalize_clears_a_pending_check() {
+	use frame_support::traits::Hooks;
+	new_test_ext().execute_with(|| {
+		let sk = bind(ALICE, 1);
+		let call = remark();
+		let ext: (CheckPqcSignature<Test>, VerifyPqcSignature<Test, RejectStale>) =
+			(CheckPqcSignature::hybrid(tx_sig(ALICE, &call, &sk)), RejectStale.into());
+		assert!(ext.validate_only(Some(ALICE).into(), &call, &DispatchInfo::default(), 0, External, 0).is_err());
+		assert!(pallet::PendingPqcVerification::<Test>::get().is_some());
+		Pqc::on_finalize(1);
+		assert!(pallet::PendingPqcVerification::<Test>::get().is_none());
 	});
 }

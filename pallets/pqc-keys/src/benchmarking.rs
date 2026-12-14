@@ -153,7 +153,8 @@ mod benchmarks {
 		let sk = bind_for::<T>(&caller, 1);
 		let call: T::RuntimeCall = frame_system::Call::<T>::remark { remark: vec![0; 32] }.into();
 		let msg = transaction_message(&caller, &TxBaseImplication((0u8, &call)));
-		let ext = CheckPqcSignature::<T>::hybrid(sign(&sk, CONTEXT_TX, &msg));
+		// Both halves (H02): the message and the pending record, then the verification.
+		let ext = (CheckPqcSignature::<T>::hybrid(sign(&sk, CONTEXT_TX, &msg)), VerifyPqcSignature::<T, ()>::from(()));
 		let info = DispatchInfo::default();
 		#[block]
 		{

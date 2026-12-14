@@ -149,6 +149,12 @@ pub type SignedBlock = generic::SignedBlock<Block>;
 pub type BlockId = generic::BlockId<Block>;
 
 /// The `TransactionExtension` to the basic transaction logic.
+/// The fee payment, skipped for feeless calls (C01). Encoded as `ChargeTransactionPayment`.
+pub type ChargeFee = pallet_skip_feeless_payment::SkipCheckIfFeeless<
+	Runtime,
+	pallet_transaction_payment::ChargeTransactionPayment<Runtime>,
+>;
+
 pub type TxExtension = (
 	frame_system::AuthorizeCall<Runtime>,
 	// Stage 11.3 prototype: must come right after AuthorizeCall so that its ML-DSA signature
@@ -161,12 +167,11 @@ pub type TxExtension = (
 	frame_system::CheckEra<Runtime>,
 	frame_system::CheckNonce<Runtime>,
 	frame_system::CheckWeight<Runtime>,
-	// Spec 1.1: the PQC recovery calls are feeless when valid (finding C01). The wrapper keeps the
-	// identifier and the encoding of ChargeTransactionPayment, so clients see no change.
-	pallet_skip_feeless_payment::SkipCheckIfFeeless<
-		Runtime,
-		pallet_transaction_payment::ChargeTransactionPayment<Runtime>,
-	>,
+	// Spec 1.1: the PQC recovery calls are feeless when valid (finding C01), and the ML-DSA
+	// signature recorded by CheckPqcSignature is verified only after the cheap checks above and the
+	// fee check have passed (finding H02). Both wrappers keep the identifier and the encoding of
+	// ChargeTransactionPayment, so clients see no change.
+	pallet_pqc_keys::VerifyPqcSignature<Runtime, ChargeFee>,
 	frame_metadata_hash_extension::CheckMetadataHash<Runtime>,
 	frame_system::WeightReclaim<Runtime>,
 );

@@ -24,7 +24,7 @@ pub use pallet::*;
 
 pub mod extension;
 pub mod weights;
-pub use extension::CheckPqcSignature;
+pub use extension::{CheckPqcSignature, VerifyPqcSignature};
 pub use weights::WeightInfo;
 
 #[cfg(test)]
@@ -231,13 +231,25 @@ pub mod pallet {
 	#[pallet::whitelist_storage]
 	pub type OuterSigner<T: Config> = StorageValue<_, T::AccountId>;
 
+	/// A hybrid transaction's ML-DSA check, deferred (H02). [`CheckPqcSignature`] computes the
+	/// message over the call and every later extension and records it here; [`VerifyPqcSignature`],
+	/// which wraps the fee payment, verifies it after the cheap checks (versions, genesis, era,
+	/// nonce, weight, fee) have passed. Taken in the same validation, so it is empty between
+	/// transactions; `CheckPqcSignature::prepare` refuses a transaction that left it set, and
+	/// `on_finalize` removes it as well.
+	#[pallet::storage]
+	#[pallet::whitelist_storage]
+	pub type PendingPqcVerification<T: Config> =
+		StorageValue<_, (T::AccountId, PqcPublicKey, [u8; 32], PqcSignature)>;
+
 	#[pallet::hooks]
 	impl<T: Config> Hooks<BlockNumberFor<T>> for Pallet<T> {
 		fn on_initialize(_: BlockNumberFor<T>) -> Weight {
-			T::DbWeight::get().writes(1)
+			T::DbWeight::get().writes(2)
 		}
 		fn on_finalize(_: BlockNumberFor<T>) {
 			OuterSigner::<T>::kill();
+			PendingPqcVerification::<T>::kill();
 		}
 	}
 

@@ -8,8 +8,16 @@
 //!
 //! It also records the transaction's signer in [`OuterSigner`] for the duration of the dispatch,
 //! so the pallet's calls can refuse origins that did not sign the transaction (H03).
+//!
+//! `VerifyPqcSignature` performs the ML-DSA verification (H02). It wraps the fee payment
+//! extension and keeps its identifier, encoding and metadata, so clients see no change. Its
+//! `validate` runs the wrapped extension first, then verifies the check that `CheckPqcSignature`
+//! recorded in [`PendingPqcVerification`]. An invalid hybrid transaction with a stale nonce, a
+//! wrong era or genesis, or an account that cannot pay the fee is therefore rejected before the
+//! expensive verification. If the runtime omits the wrapper, `CheckPqcSignature::prepare` finds
+//! the check still pending and refuses the transaction.
 
-use crate::{transaction_message, verify, Call, Config, OuterSigner, Pallet, PqcKeys, PqcSignature, WeightInfo, CONTEXT_TX};
+use crate::{transaction_message, verify, Call, Config, OuterSigner, Pallet, PendingPqcVerification, PqcKeys, PqcSignature, WeightInfo, CONTEXT_TX};
 use alloc::boxed::Box;
 use codec::{Decode, DecodeWithMemTracking, Encode};
 use core::marker::PhantomData;
@@ -17,9 +25,12 @@ use frame_support::{
 	pallet_prelude::TransactionSource,
 	traits::{Get, IsSubType, OriginTrait},
 };
-use scale_info::TypeInfo;
+use scale_info::{StaticTypeInfo, TypeInfo};
 use sp_runtime::{
-	traits::{DispatchInfoOf, DispatchOriginOf, Implication, PostDispatchInfoOf, TransactionExtension, ValidateResult},
+	traits::{
+		DispatchInfoOf, DispatchOriginOf, Implication, PostDispatchInfoOf, TransactionExtension,
+		TransactionExtensionMetadata, ValidateResult,
+	},
 	transaction_validity::{InvalidTransaction, TransactionValidityError, ValidTransaction},
 	DispatchResult, Weight,
 };
@@ -60,6 +71,8 @@ where
 		// Plus writing and clearing `OuterSigner`.
 		let outer = T::DbWeight::get().writes(2);
 		if self.0.is_some() {
+			// `check_hybrid` measures both halves: this extension and `VerifyPqcSignature`,
+			// including the `PendingPqcVerification` write and take.
 			T::WeightInfo::check_hybrid().saturating_add(outer)
 		} else {
 			T::WeightInfo::check_legacy().saturating_add(outer)
@@ -97,11 +110,11 @@ where
 					return Err(InvalidTransaction::BadProof.into());
 				}
 			},
+			// The message is computed here, where the implication covers every later extension;
+			// `VerifyPqcSignature` verifies it after the cheap checks (H02).
 			(Some(record), Some(sig)) => {
 				let msg = transaction_message(&who, inherited_implication);
-				if !verify(&record.public, CONTEXT_TX, &msg, sig) {
-					return Err(InvalidTransaction::BadProof.into());
-				}
+				PendingPqcVerification::<T>::put((who.clone(), record.public, msg, sig.as_ref().clone()));
 			},
 		}
 		Ok((ValidTransaction::default(), Some(who), origin))
@@ -115,6 +128,11 @@ where
 		_info: &DispatchInfoOf<T::RuntimeCall>,
 		_len: usize,
 	) -> Result<Self::Pre, TransactionValidityError> {
+		// Every validated hybrid transaction must have been verified by `VerifyPqcSignature`.
+		if PendingPqcVerification::<T>::exists() {
+			PendingPqcVerification::<T>::kill();
+			return Err(InvalidTransaction::BadProof.into());
+		}
 		Ok(match val {
 			Some(who) => {
 				OuterSigner::<T>::put(who);
@@ -135,5 +153,118 @@ where
 			OuterSigner::<T>::kill();
 		}
 		Ok(Weight::zero())
+	}
+}
+
+/// Wraps the fee payment extension `S` and verifies the deferred ML-DSA check of
+/// [`CheckPqcSignature`] after `S` has validated (H02). Invisible to clients: same identifier,
+/// encoding, implicit data and metadata as `S`.
+#[derive(Encode, Decode, DecodeWithMemTracking, Clone, Eq, PartialEq)]
+pub struct VerifyPqcSignature<T, S>(pub S, PhantomData<T>);
+
+impl<T, S: StaticTypeInfo> TypeInfo for VerifyPqcSignature<T, S> {
+	type Identity = S;
+	fn type_info() -> scale_info::Type {
+		S::type_info()
+	}
+}
+
+impl<T, S> From<S> for VerifyPqcSignature<T, S> {
+	fn from(inner: S) -> Self {
+		Self(inner, PhantomData)
+	}
+}
+
+impl<T, S: core::fmt::Debug> core::fmt::Debug for VerifyPqcSignature<T, S> {
+	fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+		write!(f, "VerifyPqcSignature<{:?}>", self.0)
+	}
+}
+
+impl<T: Config + Send + Sync, S: TransactionExtension<T::RuntimeCall>> TransactionExtension<T::RuntimeCall>
+	for VerifyPqcSignature<T, S>
+{
+	const IDENTIFIER: &'static str = S::IDENTIFIER;
+	type Implicit = S::Implicit;
+	type Val = S::Val;
+	type Pre = S::Pre;
+
+	fn metadata() -> alloc::vec::Vec<TransactionExtensionMetadata> {
+		S::metadata()
+	}
+
+	fn implicit(&self) -> Result<Self::Implicit, TransactionValidityError> {
+		self.0.implicit()
+	}
+
+	fn weight(&self, call: &T::RuntimeCall) -> Weight {
+		// The verification is accounted in `CheckPqcSignature::weight` (`check_hybrid`).
+		self.0.weight(call)
+	}
+
+	fn validate(
+		&self,
+		origin: DispatchOriginOf<T::RuntimeCall>,
+		call: &T::RuntimeCall,
+		info: &DispatchInfoOf<T::RuntimeCall>,
+		len: usize,
+		self_implicit: S::Implicit,
+		inherited_implication: &impl Implication,
+		source: TransactionSource,
+	) -> ValidateResult<Self::Val, T::RuntimeCall> {
+		let (valid, val, origin) =
+			self.0.validate(origin, call, info, len, self_implicit, inherited_implication, source)?;
+		if let Some((who, public, msg, sig)) = PendingPqcVerification::<T>::take() {
+			if origin.as_signer() != Some(&who) || !verify(&public, CONTEXT_TX, &msg, &sig) {
+				return Err(InvalidTransaction::BadProof.into());
+			}
+		}
+		Ok((valid, val, origin))
+	}
+
+	fn prepare(
+		self,
+		val: Self::Val,
+		origin: &DispatchOriginOf<T::RuntimeCall>,
+		call: &T::RuntimeCall,
+		info: &DispatchInfoOf<T::RuntimeCall>,
+		len: usize,
+	) -> Result<Self::Pre, TransactionValidityError> {
+		self.0.prepare(val, origin, call, info, len)
+	}
+
+	fn post_dispatch_details(
+		pre: Self::Pre,
+		info: &DispatchInfoOf<T::RuntimeCall>,
+		post_info: &PostDispatchInfoOf<T::RuntimeCall>,
+		len: usize,
+		result: &DispatchResult,
+	) -> Result<Weight, TransactionValidityError> {
+		S::post_dispatch_details(pre, info, post_info, len, result)
+	}
+
+	fn bare_validate(
+		call: &T::RuntimeCall,
+		info: &DispatchInfoOf<T::RuntimeCall>,
+		len: usize,
+	) -> frame_support::pallet_prelude::TransactionValidity {
+		S::bare_validate(call, info, len)
+	}
+
+	fn bare_validate_and_prepare(
+		call: &T::RuntimeCall,
+		info: &DispatchInfoOf<T::RuntimeCall>,
+		len: usize,
+	) -> Result<(), TransactionValidityError> {
+		S::bare_validate_and_prepare(call, info, len)
+	}
+
+	fn bare_post_dispatch(
+		info: &DispatchInfoOf<T::RuntimeCall>,
+		post_info: &mut PostDispatchInfoOf<T::RuntimeCall>,
+		len: usize,
+		result: &DispatchResult,
+	) -> Result<(), TransactionValidityError> {
+		S::bare_post_dispatch(info, post_info, len, result)
 	}
 }

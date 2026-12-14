@@ -389,7 +389,7 @@ mod tests {
 			frame_system::CheckEra::<Runtime>::from(sp_runtime::generic::Era::Immortal),
 			frame_system::CheckNonce::<Runtime>::from(nonce),
 			frame_system::CheckWeight::<Runtime>::new(),
-			pallet_transaction_payment::ChargeTransactionPayment::<Runtime>::from(tip).into(),
+			pallet_pqc_keys::VerifyPqcSignature::from(crate::ChargeFee::from(pallet_transaction_payment::ChargeTransactionPayment::<Runtime>::from(tip))),
 			frame_metadata_hash_extension::CheckMetadataHash::<Runtime>::new(false),
 			frame_system::WeightReclaim::<Runtime>::new(),
 		)
@@ -479,6 +479,50 @@ mod tests {
 			let r = r.expect("valid");
 			assert!(r.is_ok(), "{r:?}");
 			assert!(!pallet_pqc_keys::PendingUnbind::<Runtime>::contains_key(&alice));
+		});
+	}
+
+	/// PQC finding H02: in the runtime's extension order, a hybrid transaction with a stale nonce
+	/// or from an account that cannot pay is refused by those checks before any ML-DSA
+	/// verification; only a transaction that passes them reaches the (failing) verification.
+	#[test]
+	fn a_forged_hybrid_transaction_fails_the_cheap_checks_before_ml_dsa() {
+		use sp_keyring::Sr25519Keyring::{Alice, Bob};
+		use sp_runtime::{
+			traits::DispatchTransaction,
+			transaction_validity::{InvalidTransaction, TransactionSource::External},
+		};
+		utility_ext().execute_with(|| {
+			let garbage = pallet_pqc_keys::PqcSignature::ml_dsa_65(&[3u8; pallet_pqc_keys::ML_DSA_65_SIGNATURE]).unwrap();
+			let call = RuntimeCall::System(frame_system::Call::remark { remark: alloc::vec![1; 8] });
+			let info = frame_support::dispatch::GetDispatchInfo::get_dispatch_info(&call);
+			let forged = |nonce: u32| {
+				let mut tx = legacy_tx(nonce, 0);
+				tx.1 = pallet_pqc_keys::CheckPqcSignature::<Runtime>::hybrid(garbage.clone());
+				tx
+			};
+			for (who, n) in [(Alice.to_account_id(), 5u8), (Bob.to_account_id(), 6u8)] {
+				use fips204::traits::{KeyGen, SerDes};
+				let (pk, _) = fips204::ml_dsa_65::KG::keygen_from_seed(&[n; 32]);
+				let public = pallet_pqc_keys::PqcPublicKey::ml_dsa_65(&pk.into_bytes()).unwrap();
+				pallet_pqc_keys::PqcKeys::<Runtime>::insert(&who, pallet_pqc_keys::PqcKeyRecord { public, bound_at: 1, deposit: 0 });
+			}
+			let alice = Alice.to_account_id();
+			frame_system::Account::<Runtime>::mutate(&alice, |a| a.nonce = 3);
+			let validate = |who: &AccountId, nonce: u32| {
+				forged(nonce)
+					.validate_only(RuntimeOrigin::signed(who.clone()), &call, &info, 200, External, 0)
+					.map(|_| ())
+			};
+			// Stale nonce: CheckNonce refuses it, the signature is never verified.
+			assert_eq!(validate(&alice, 1), Err(InvalidTransaction::Stale.into()));
+			// An existing account that cannot pay the fee: the payment check refuses it first.
+			let bob = Bob.to_account_id();
+			let _ = crate::Balances::force_set_balance(RuntimeOrigin::root(), bob.clone().into(), crate::EXISTENTIAL_DEPOSIT);
+			assert_eq!(validate(&bob, 0), Err(InvalidTransaction::Payment.into()));
+			// Passing every cheap check, it reaches the verification and fails there.
+			assert_eq!(validate(&alice, 3), Err(InvalidTransaction::BadProof.into()));
+			assert!(pallet_pqc_keys::PendingPqcVerification::<Runtime>::get().is_none());
 		});
 	}
 
