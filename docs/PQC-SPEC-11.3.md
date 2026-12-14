@@ -1,12 +1,12 @@
 # Specification 11.3: binding ML-DSA keys and hybrid transactions
 
-- Status: **1.1**, 2026-12-13, updated 2026-12-14 (H02, weights, L06 and the wallet fixes). It applies the independent review of version 1.0 (2026-12-12); section 14 lists every
+- Status: **1.1**, 2026-12-13, updated 2026-12-14 (H02, weights from the reference machine, L06 and the wallet fixes). It applies the independent review of version 1.0 (2026-12-12); section 14 lists every
   finding and how it was resolved. Version 1.0 replaced the draft of 2026-12-08 with the measured weights, the
   lost-key recovery and the rollout order after runtime 123. Nothing here is deployed.
 - Builds on:
   - [PQC-ROADMAP.md](PQC-ROADMAP.md): account model, binding, hybrid first;
   - [PQC-DECISION-11.2.md](PQC-DECISION-11.2.md): ML-DSA-65 verified by `fips204` 0.5.0.
-- Prototype: branch `pqc-on-125`, commit `1f99feb` (version 1.1, on top of runtime 125, spec 126), `pallets/pqc-keys`. Version 1.0
+- Prototype: branch `pqc-on-125`, commit `2c2e71d` (version 1.1, on top of runtime 125, spec 126), `pallets/pqc-keys`. Version 1.0
   was reviewed at `pqc-on-122` `54e21cb`. Results are in section 11. Section 13 lists what must be done before the
   Testnet stage.
 
@@ -280,23 +280,24 @@ verification for free. What remains is the cost of transactions that are valid a
 | Hybrid transaction | 3,313 | 0.0331 MFC | 1 read + verification |
 | `bind_pqc_key` | whole extrinsic 5,375 in the prototype: key + proof | 0.054 MFC + 0.2075 MFC held deposit | 1 verification + 2 writes |
 
-Weights in the runtime are the slowest of the measured machines (section 11, "Weights"): CI runners with AMD EPYC
-7763, 9V45 and 9V74 processors and the earlier Apple M2 Pro run. Worst cases measured on the 9V74 are scaled to the
-7763 by the ratio of their `bind_pqc_key` times (1.206). Storage counts are the larger of the benchmark and a count
-from the code:
+Weights in the runtime come from the reference validator machine, Node 1 (Intel Xeon E3-1240 v3, the Main Net
+validator 1 host), measured on 2026-12-14 with the worst cases (pending recovery request, signed governance origin,
+both halves of the H02 check). It is slower than every other machine measured (CI runners with AMD EPYC 7763, 9V45
+and 9V74 processors, the earlier Apple M2 Pro run) on every call, so it sets each weight. Storage counts are the larger
+of the benchmark and a count from the code:
 
 | Call or check | Weight, `ref_time` | Storage |
 |---|---|---|
-| `check_hybrid` (both halves, H02) | 390 µs | 1 read, plus 4 writes of transient values |
-| `check_legacy` | 5 µs | 1 read, plus 2 writes of a transient value |
-| `bind_pqc_key` | 499 µs | 4 reads, 2 writes |
-| `rotate_pqc_key` (with a pending request) | 441 µs | 4 reads, 4 writes |
-| `unbind_pqc_key` (with a pending request) | 87 µs | 3 reads, 6 writes |
-| `set_binding_closed` (governance account) | 11 µs | 1 read, 1 write |
-| `request_unbind` | 30 µs | 4 reads, 1 write |
-| `cancel_unbind` | 24 µs | 1 read, 2 writes |
-| `finish_unbind` | 83 µs | 3 reads, 5 writes |
-| `set_recovery_allowed` | 29 µs | 2 reads, 2 writes |
+| `check_hybrid` (both halves, H02) | 452 µs | 1 read, plus 4 writes of transient values |
+| `check_legacy` | 6 µs | 1 read, plus 2 writes of a transient value |
+| `bind_pqc_key` | 580 µs | 4 reads, 2 writes |
+| `rotate_pqc_key` (with a pending request) | 502 µs | 4 reads, 4 writes |
+| `unbind_pqc_key` (with a pending request) | 96 µs | 3 reads, 6 writes |
+| `set_binding_closed` (governance account) | 19 µs | 1 read, 1 write |
+| `request_unbind` | 35 µs | 4 reads, 1 write |
+| `cancel_unbind` | 29 µs | 1 read, 2 writes |
+| `finish_unbind` | 116 µs | 3 reads, 5 writes |
+| `set_recovery_allowed` | 36 µs | 2 reads, 2 writes |
 
 The transient values are `OuterSigner` (set and cleared for every signed transaction) and, for a hybrid transaction,
 `PendingPqcVerification`. The two recovery calls are feeless when valid (section 4).
@@ -411,7 +412,8 @@ Contents:
 ### Weights
 
 These are compiled Wasm measurements from the benchmark CLI: 50 steps, 20 repeats. The runtime uses the slower of the
-two machines. **Neither is the reference validator machine.**
+two machines. **Neither is the reference validator machine;** version 1.1 replaces these with the Node 1 numbers
+(section 7).
 
 | Operation | Apple M2 Pro | AMD EPYC 9V74, 4 vCPU (GitHub runner) | Storage |
 |---|---|---|---|
@@ -636,12 +638,13 @@ The weights of the three recovery calls were measured on x86 in run 48217104406.
 3. Fee: no discount on PQC bytes, as proposed, or a reduced rate for the first year?
 4. How should `Some(sig)` on a legacy account be handled? Resolved in 1.1: invalid everywhere (finding H01).
 5. Should ML-DSA verification move to a native host function before Main Net? It would cut `check_hybrid` from about
-   390 µs to native speed, but it is a node release (11.1) and every node must upgrade before the runtime uses it.
+   450 µs to native speed, but it is a node release (11.1) and every node must upgrade before the runtime uses it.
 
 ## 13. Before the Testnet stage
 
 These are not open questions but required work, tracked here so that the review sees them:
-1. Rerun all weights on the reference validator machine and use the slower of that and the CI runners.
+1. Rerun all weights on the reference validator machine and use the slower of that and the CI runners. **Done
+   2026-12-14:** Node 1 is the slowest on every call and sets the weights (section 7).
 2. Declare an explicit storage version for `pallet_pqc_keys` (section 11, finding 6).
 3. Rebase the pallet onto runtime 123 and repeat the upgrade and rollback rehearsal on it.
 4. Release the wallet with the new transaction format and hybrid signing, and update the explorer, the Report app,
@@ -676,7 +679,7 @@ against the code. Status in version 1.1:
 | M02: a verifier bug that rejects valid signatures locks hybrid governance signers | Confirmed (operational) | Rule: at most one of the three governance signers becomes hybrid until a long soak on Main Net, and none switches recovery off. |
 | M03: rollback cleanup migration | Partly | (1) Latent: every hold reason of runtimes 125/126 is two bytes, so parsing cannot fail today, but a skipped account must keep its `PqcKeys` entry and be logged. (2) Confirmed and documented: one block, a multi-block migration above a few thousand bindings. (3) Partly wrong: the index is a parameter of the migration, 14 on the runtime 122 → 125 line the pallet is built on, where Utility is 13. Version 1.1 said that `main` has no pallet 13; that was wrong: `main` (spec 120, a line that is not the base of 125) has `MfcAssetsMeta` at 13. The index must be read from the metadata of the PQC runtime being rolled back. |
 | M04: wallet client checks | Partly | Fixed in the wallet: the extensions that must follow `CheckPqcSignature` are required in the metadata; a stored key the chain had bound blocks classical-only signing until the owner confirms the downgrade; a rotation is recorded before it is sent and promoted once the chain shows the new key. |
-| M05: weights and spec text | Confirmed | Storage reads and writes recounted for the 1.1 maps; `rotate_pqc_key` and `unbind_pqc_key` are benchmarked with a pending recovery request, `set_binding_closed` as the signed governance account; `pqc-weights.yml` runs on `pqc-on-125`, together with the runtime tests. Times: the slower of the measured CI machines (section 7); the reference-machine rerun is section 13 item 1. Section 9 text corrected (`BindingClosed` defaults to `true`). |
+| M05: weights and spec text | Confirmed | Storage reads and writes recounted for the 1.1 maps; `rotate_pqc_key` and `unbind_pqc_key` are benchmarked with a pending recovery request, `set_binding_closed` as the signed governance account; `pqc-weights.yml` runs on `pqc-on-125`, together with the runtime tests. Times: measured on the reference validator machine, Node 1, the slowest of all machines on every call (section 7, commit `2c2e71d`). Section 9 text corrected (`BindingClosed` defaults to `true`). |
 | M06: outer-signature malleability breaks history reconciliation | Confirmed, PQC-specific | Only an attacker with the broken Sr25519 key can re-sign, which is the hybrid threat model. Fixed in the wallet: history stores the nonce and call hash and matches by hash, then by sender and nonce; an expired entry whose nonce was used is `unknown`, not `dropped`. |
 | M07: key separation and confirmations | Partly | Fixed in the wallet: the published test entropies are refused for real keys; PQC phrases and imported private keys are compared both ways; unbind, finishing a recovery, the recovery switch and a rotation to the next index require the wallet password, verified in the background before any chain access; PQC actions check for a pending transaction and appear in the history. A recovery request and its cancellation do not ask for the password: the cancellation must stay fast. |
 | L01: era from the best block | Confirmed for orphans; quantisation claim wrong | The wallet anchors the era at the finalized head; the period is fixed at 64. |
