@@ -48,8 +48,18 @@
   },
   "runtime": {
     "specName": "solochain-template-runtime",
-    "specVersion": 117,
-    "transactionVersion": 1
+    "specVersion": 122,
+    "transactionVersion": 1,
+    "codeHash": "0xf31800e2ce2d6c1260b697606fff31ef669189a12e8a52c8bf0f75c9448b6d5b",
+    "codeHashAlgorithm": "blake2-256 of the :code storage value (state_getStorageHash 0x3a636f6465)",
+    "upgrade": {
+      "proposal": "0x20ffadd62a88e00b8f8e666ca8fc4384405e6c31ff64fe079488b9711f77fbb5",
+      "executedAtBlock": 228300,
+      "migrationBlock": 228301,
+      "date": "2026-12-14",
+      "previousSpecVersion": 117,
+      "note": "Approved by 2-of-3 governance on 2026-12-11, executed after the 28,800-block timelock; post-upgrade check passed (MfcRewards storage version 1, reward totals RPC ok). Compensation not started."
+    }
   },
   "environment": {
     "MFCOIN_GRANDPA_JUSTIFICATION_PERIOD": "1"
@@ -69,6 +79,21 @@
       "number": 130000,
       "hash": "0x10b51f7dcd2c017174123c6eaab1341283412fa92df9de160ae16f64f142d55b",
       "note": "Finalized by all four validators"
+    },
+    {
+      "number": 228300,
+      "hash": "0x6957cd4670a06858960dcf36997a57c0fbb911fd62029e6ae1d6f41f1565996b",
+      "note": "Governance executed the runtime 122 upgrade"
+    },
+    {
+      "number": 228301,
+      "hash": "0x0680f6194910aaca2db08fe73d560f8ee42d7b5101b2d2280f8ef1911fd93df8",
+      "note": "First block on runtime 122 (reward migration)"
+    },
+    {
+      "number": 230000,
+      "hash": "0x505354c240b6a0ef0360c2b6a407752ecd8f6244752d6b7e1a3614ae1291520c",
+      "note": "Finalized under runtime 122; same hash on validators 1 and 4"
     }
   ],
   "rejectedBinaries": [
@@ -78,7 +103,13 @@
     }
   ],
   "testnetGate": {
-    "status": "not-applicable",
-    "reason": "This release predates the gate. It records the binary already running on Main Net and changes no consensus rules."
+    "status": "passed",
+    "runtime": 122,
+    "network": "Testnet 2",
+    "testnetGenesisHash": "0xfb9eb1e056d815df2090d33f049d1e823430eb7d700cc12eb6949acac470382a",
+    "upgradeBlock": 30223,
+    "upgradeDate": "2026-12-11",
+    "rollbackRehearsed": "2026-12-13",
+    "note": "Runtime 122 executed on Testnet 2 at block 30,223 and passed the post-upgrade check; the rollback to the on-chain 117 code (runtime 124) executed at block 59,443. The node binary itself predates the gate and is unchanged."
   }
 }
