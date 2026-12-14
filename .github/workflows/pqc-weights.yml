@@ -23,9 +23,11 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - uses: ./.github/actions/free-disk-space
       - uses: ./.github/actions/ubuntu-dependencies
-      - name: Pallet tests and clippy
+      - name: Pallet and runtime tests, clippy
         run: |
           cargo +1.88.0 test -p pallet-pqc-keys --release --features runtime-benchmarks
+          # Runtime-level PQC tests (C01, H02, H03, client-encoded hybrid tx, release delays).
+          cargo +1.88.0 test -p solochain-template-runtime --release
           SKIP_WASM_BUILD=1 cargo +1.88.0 clippy -p pallet-pqc-keys --all-targets --all-features --locked
         timeout-minutes: 40
       - name: Build the node with runtime benchmarks

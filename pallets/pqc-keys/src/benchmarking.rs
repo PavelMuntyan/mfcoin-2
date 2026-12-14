@@ -69,17 +69,22 @@ mod benchmarks {
 	fn rotate_pqc_key() {
 		let caller = funded::<T>();
 		bind_for::<T>(&caller, 1);
+		// Worst case (M05): a pending recovery request, which the rotation cancels.
+		Pallet::<T>::request_unbind(RawOrigin::Signed(caller.clone()).into()).expect("request works");
 		let (public, sk) = keypair(2);
 		let proof = sign(&sk, CONTEXT_BIND, &Pallet::<T>::bind_message(&caller, &public));
 		#[extrinsic_call]
 		rotate_pqc_key(RawOrigin::Signed(caller.clone()), Box::new(public.clone()), Box::new(proof));
 		assert_eq!(pallet::PqcKeys::<T>::get(&caller).map(|r| r.public), Some(public));
+		assert!(!PendingUnbind::<T>::contains_key(&caller));
 	}
 
 	#[benchmark]
 	fn unbind_pqc_key() {
 		let caller = funded::<T>();
 		bind_for::<T>(&caller, 1);
+		// Worst case (M05): a pending recovery request, which the unbind cancels.
+		Pallet::<T>::request_unbind(RawOrigin::Signed(caller.clone()).into()).expect("request works");
 		#[extrinsic_call]
 		unbind_pqc_key(RawOrigin::Signed(caller.clone()));
 		assert!(!pallet::PqcKeys::<T>::contains_key(&caller));
@@ -87,8 +92,14 @@ mod benchmarks {
 
 	#[benchmark]
 	fn set_binding_closed() {
+		// As on Main Net (M05): the signed governance account, which costs a storage read; Root
+		// only where a runtime has no governance account.
+		let origin = match <T::GovernanceAccount as frame_support::traits::Get<_>>::get() {
+			Some(governance) => RawOrigin::Signed(governance),
+			None => RawOrigin::Root,
+		};
 		#[extrinsic_call]
-		set_binding_closed(RawOrigin::Root, true);
+		set_binding_closed(origin, true);
 		assert!(BindingClosed::<T>::get());
 	}
 

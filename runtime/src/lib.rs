@@ -149,6 +149,11 @@ pub type SignedBlock = generic::SignedBlock<Block>;
 pub type BlockId = generic::BlockId<Block>;
 
 /// The `TransactionExtension` to the basic transaction logic.
+// Finding L05: the devnet feature shortens the governance and PQC recovery delays to blocks. It
+// must never reach a release runtime.
+#[cfg(all(feature = "devnet-fast-governance", feature = "on-chain-release-build"))]
+compile_error!("devnet-fast-governance shortens the SetCode and PQC recovery delays; never combine it with on-chain-release-build");
+
 /// The fee payment, skipped for feeless calls (C01). Encoded as `ChargeTransactionPayment`.
 pub type ChargeFee = pallet_skip_feeless_payment::SkipCheckIfFeeless<
 	Runtime,

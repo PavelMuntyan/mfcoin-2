@@ -526,6 +526,37 @@ mod tests {
 		});
 	}
 
+	/// PQC finding H03 through pallet_multisig: a 1-of-2 multisig account is not the signer
+	/// either, so it cannot bind a key.
+	#[test]
+	fn a_multisig_account_cannot_bind_a_pqc_key() {
+		use sp_keyring::Sr25519Keyring::{Alice, Bob};
+		use sp_runtime::traits::DispatchTransaction;
+		utility_ext().execute_with(|| {
+			let alice = Alice.to_account_id();
+			let bob = Bob.to_account_id();
+			let multisig = pallet_multisig::Pallet::<Runtime>::multi_account_id(&[alice.clone(), bob.clone()], 1);
+			let _ = crate::Balances::force_set_balance(RuntimeOrigin::root(), multisig.clone().into(), 10 * UNIT);
+			pallet_pqc_keys::BindingClosed::<Runtime>::put(false);
+			let public = pallet_pqc_keys::PqcPublicKey::ml_dsa_65(&[7u8; pallet_pqc_keys::ML_DSA_65_PUBLIC_KEY]).unwrap();
+			let proof = pallet_pqc_keys::PqcSignature::ml_dsa_65(&[7u8; pallet_pqc_keys::ML_DSA_65_SIGNATURE]).unwrap();
+			let bind = RuntimeCall::PqcKeys(pallet_pqc_keys::Call::bind_pqc_key {
+				public: alloc::boxed::Box::new(public),
+				proof: alloc::boxed::Box::new(proof),
+			});
+			let call = RuntimeCall::Multisig(pallet_multisig::Call::as_multi_threshold_1 {
+				other_signatories: alloc::vec![bob],
+				call: alloc::boxed::Box::new(bind),
+			});
+			let info = frame_support::dispatch::GetDispatchInfo::get_dispatch_info(&call);
+			let result = legacy_tx(0, 0).dispatch_transaction(RuntimeOrigin::signed(alice), call, &info, 100, 0).expect("valid");
+			let err = result.expect_err("refused").error;
+			assert_eq!(err, pallet_pqc_keys::Error::<Runtime>::MustBeDirectSigner.into());
+			assert!(!pallet_pqc_keys::PqcKeys::<Runtime>::contains_key(&multisig));
+			assert!(pallet_pqc_keys::OuterSigner::<Runtime>::get().is_none());
+		});
+	}
+
 	/// PQC finding H03: a derivative account (also a multisig or proxy) is not the signer, so it
 	/// cannot bind a key it would never be checked against.
 	#[test]
