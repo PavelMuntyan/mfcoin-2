@@ -584,6 +584,96 @@ mod tests {
 			assert!(pallet_pqc_keys::OuterSigner::<Runtime>::get().is_none());
 		});
 	}
+
+	/// ML-DSA message of a hybrid transaction with `legacy_tx(nonce, 0)` around `call`, built from raw
+	/// bytes as clients do (see `a_hybrid_cancel_signed_like_the_clients_is_accepted_and_dispatched`).
+	fn hybrid_digest(who: &AccountId, call: &RuntimeCall, nonce: u32) -> [u8; 32] {
+		use codec::Encode;
+		let version = crate::VERSION;
+		let genesis = frame_system::Pallet::<Runtime>::block_hash(0);
+		let mut msg = who.encode();
+		msg.push(0);
+		msg.extend(call.encode());
+		msg.push(0);
+		msg.extend(codec::Compact(nonce).encode());
+		msg.extend(codec::Compact(0u128).encode());
+		msg.push(0);
+		msg.extend(version.spec_version.encode());
+		msg.extend(version.transaction_version.encode());
+		msg.extend(genesis.encode());
+		msg.extend(genesis.encode());
+		msg.push(0);
+		sp_io::hashing::blake2_256(&msg)
+	}
+
+	/// A fully signed extrinsic (Sr25519 over the whole payload), as a node receives it.
+	fn signed_xt(signer: sp_keyring::Sr25519Keyring, call: RuntimeCall, tx: crate::TxExtension) -> crate::UncheckedExtrinsic {
+		use codec::Encode;
+		let payload = crate::SignedPayload::new(call.clone(), tx.clone()).expect("payload");
+		let signature = payload.using_encoded(|bytes| signer.sign(bytes));
+		crate::UncheckedExtrinsic::new_signed(call, signer.to_account_id().into(), signature.into(), tx)
+	}
+
+	/// What sc-block-builder does with each extrinsic: apply it in a storage transaction and roll the
+	/// transaction back unless the extrinsic was applied.
+	fn apply_like_the_block_builder(xt: crate::UncheckedExtrinsic) -> sp_runtime::ApplyExtrinsicResult {
+		use frame_support::storage::{with_transaction, TransactionOutcome};
+		with_transaction(|| {
+			let result = crate::Executive::apply_extrinsic(xt);
+			match result {
+				Ok(Ok(_)) => TransactionOutcome::Commit(Ok::<_, sp_runtime::DispatchError>(result)),
+				_ => TransactionOutcome::Rollback(Ok(result)),
+			}
+		})
+		.expect("no storage error")
+	}
+
+	/// Review gap N2 (H02): a hybrid transaction that fails a check between `CheckPqcSignature` and
+	/// `VerifyPqcSignature` leaves `PendingPqcVerification` set in the overlay. Inside a block the
+	/// block builder rolls that back, so the next transactions of the block, legacy or hybrid, are
+	/// applied normally. Without the rollback the leftover record fails closed: the next legacy
+	/// transaction is refused, never accepted unverified. Two independent checks refuse it
+	/// (`CheckPqcSignature::prepare` and the signer comparison in `VerifyPqcSignature`); the test
+	/// fails only when both are removed (mutation-checked 2026-12-14).
+	#[test]
+	fn n2_a_failed_hybrid_transaction_leaves_nothing_for_the_rest_of_the_block() {
+		use fips204::{ml_dsa_65, traits::{KeyGen, SerDes, Signer}};
+		use sp_keyring::Sr25519Keyring::{Alice, Eve};
+		use sp_runtime::transaction_validity::{InvalidTransaction, TransactionValidityError};
+		utility_ext().execute_with(|| {
+			let alice = Alice.to_account_id();
+			let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&[5; 32]);
+			let public = pallet_pqc_keys::PqcPublicKey::ml_dsa_65(&pk.into_bytes()).unwrap();
+			pallet_pqc_keys::PqcKeys::<Runtime>::insert(&alice, pallet_pqc_keys::PqcKeyRecord { public, bound_at: 1, deposit: 0 });
+			frame_system::Account::<Runtime>::mutate(&alice, |a| a.nonce = 1);
+			let remark = |byte: u8| RuntimeCall::System(frame_system::Call::remark { remark: alloc::vec![byte; 8] });
+			let hybrid = |call: &RuntimeCall, nonce: u32| {
+				let sig = sk.try_sign_with_seed(&[9; 32], &hybrid_digest(&alice, call, nonce), pallet_pqc_keys::CONTEXT_TX).unwrap();
+				let mut tx = legacy_tx(nonce, 0);
+				tx.1 = pallet_pqc_keys::CheckPqcSignature::<Runtime>::hybrid(pallet_pqc_keys::PqcSignature::ml_dsa_65(&sig).unwrap());
+				signed_xt(Alice, call.clone(), tx)
+			};
+			let stale = TransactionValidityError::Invalid(InvalidTransaction::Stale);
+
+			// 1. Stale nonce: CheckPqcSignature has recorded the check, CheckNonce then refuses.
+			assert_eq!(apply_like_the_block_builder(hybrid(&remark(1), 0)), Err(stale));
+			assert!(pallet_pqc_keys::PendingPqcVerification::<Runtime>::get().is_none(), "rolled back");
+			// 2. The next legacy transaction in the same block, from another account, is applied.
+			assert_eq!(apply_like_the_block_builder(signed_xt(Eve, remark(2), legacy_tx(0, 0))), Ok(Ok(())));
+			// 3. And so is a valid hybrid transaction of the same account.
+			assert_eq!(apply_like_the_block_builder(hybrid(&remark(3), 1)), Ok(Ok(())));
+			assert_eq!(frame_system::Pallet::<Runtime>::account_nonce(&alice), 2);
+
+			// Without the block builder's rollback the record survives, and fails closed.
+			assert_eq!(crate::Executive::apply_extrinsic(hybrid(&remark(4), 0)), Err(stale));
+			assert!(pallet_pqc_keys::PendingPqcVerification::<Runtime>::get().is_some(), "leaked without a rollback");
+			assert_eq!(
+				crate::Executive::apply_extrinsic(signed_xt(Eve, remark(5), legacy_tx(1, 0))),
+				Err(TransactionValidityError::Invalid(InvalidTransaction::BadProof)),
+				"a leftover record refuses the next legacy transaction instead of letting it through"
+			);
+		});
+	}
 }
 
 /// Recovery delay for a lost PQC key (spec 11.3, section 4): 30 days. Devnet builds use 20 blocks.
