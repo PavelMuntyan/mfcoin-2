@@ -25,7 +25,7 @@ jobs:
       - uses: ./.github/actions/ubuntu-dependencies
       - name: Pallet and runtime tests, clippy
         run: |
-          cargo +1.88.0 test -p pallet-pqc-keys --release --features runtime-benchmarks
+          cargo +1.88.0 test -p pallet-pqc-keys --release --features runtime-benchmarks,try-runtime
           # Runtime-level PQC tests (C01, H02, H03, client-encoded hybrid tx, release delays).
           cargo +1.88.0 test -p solochain-template-runtime --release
           SKIP_WASM_BUILD=1 cargo +1.88.0 clippy -p pallet-pqc-keys --all-targets --all-features --locked

@@ -247,6 +247,33 @@ pub mod pallet {
 		fn on_initialize(_: BlockNumberFor<T>) -> Weight {
 			T::DbWeight::get().writes(2)
 		}
+		/// L06: the configuration the pallet relies on.
+		fn integrity_test() {
+			assert!(!T::UnbindDelay::get().is_zero(), "UnbindDelay must not be zero");
+			assert!(!T::UnbindCooldown::get().is_zero(), "UnbindCooldown must not be zero");
+			assert!(!Pallet::<T>::deposit_for().is_zero(), "the binding deposit must not be zero");
+		}
+
+		/// L06: storage invariants. Every bound key's deposit is held; recovery state belongs to a
+		/// bound key; the transient values are empty between blocks.
+		#[cfg(feature = "try-runtime")]
+		fn try_state(_: BlockNumberFor<T>) -> Result<(), sp_runtime::TryRuntimeError> {
+			use frame_support::traits::fungible::InspectHold;
+			let reason = HoldReason::PqcKey.into();
+			for (who, record) in PqcKeys::<T>::iter() {
+				ensure!(
+					T::Currency::balance_on_hold(&reason, &who) >= record.deposit,
+					"a PQC key deposit is not fully held"
+				);
+			}
+			for who in PendingUnbind::<T>::iter_keys() {
+				ensure!(PqcKeys::<T>::contains_key(&who), "a recovery request without a bound key");
+			}
+			ensure!(OuterSigner::<T>::get().is_none(), "OuterSigner is set between transactions");
+			ensure!(PendingPqcVerification::<T>::get().is_none(), "a PQC check is pending between transactions");
+			Ok(())
+		}
+
 		fn on_finalize(_: BlockNumberFor<T>) {
 			OuterSigner::<T>::kill();
 			PendingPqcVerification::<T>::kill();
@@ -335,12 +362,14 @@ pub mod pallet {
 			let reason = HoldReason::PqcKey.into();
 			if deposit > record.deposit {
 				T::Currency::hold(&reason, &who, deposit.saturating_sub(record.deposit))?;
+				record.deposit = deposit;
 			} else if deposit < record.deposit {
-				T::Currency::release(&reason, &who, record.deposit.saturating_sub(deposit), Precision::BestEffort)?;
+				// Record what is actually still held (L06): a best-effort release may free less.
+				let released = T::Currency::release(&reason, &who, record.deposit.saturating_sub(deposit), Precision::BestEffort)?;
+				record.deposit = record.deposit.saturating_sub(released);
 			}
 			let public_key_hash = public.using_encoded(sp_io::hashing::blake2_256);
 			record.public = *public;
-			record.deposit = deposit;
 			record.bound_at = frame_system::Pallet::<T>::block_number();
 			PqcKeys::<T>::insert(&who, record);
 			Self::cancel_pending(&who);

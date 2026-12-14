@@ -609,3 +609,28 @@ fn h02_on_finalize_clears_a_pending_check() {
 		assert!(pallet::PendingPqcVerification::<Test>::get().is_none());
 	});
 }
+
+/// L06: the configuration passes `integrity_test`, and the storage invariants of `try_state` hold
+/// through bind, recovery request, rotation and unbind.
+#[test]
+fn integrity_and_storage_invariants_hold() {
+	use frame_support::traits::Hooks;
+	new_test_ext().execute_with(|| {
+		Pqc::integrity_test();
+		let check = || {
+			pallet::OuterSigner::<Test>::kill(); // left by the test helper
+			#[cfg(feature = "try-runtime")]
+			Pqc::try_state(System::block_number()).expect("invariants hold");
+		};
+		bind(ALICE, 1);
+		check();
+		assert_ok!(Pqc::request_unbind(signed(ALICE)));
+		check();
+		let (next, sk) = keypair(2);
+		let p = proof(ALICE, &next, &sk);
+		assert_ok!(Pqc::rotate_pqc_key(signed(ALICE), Box::new(next), p));
+		check();
+		assert_ok!(Pqc::unbind_pqc_key(signed(ALICE)));
+		check();
+	});
+}
