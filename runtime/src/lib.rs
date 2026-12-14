@@ -148,7 +148,6 @@ pub type SignedBlock = generic::SignedBlock<Block>;
 /// BlockId type as expected by this runtime.
 pub type BlockId = generic::BlockId<Block>;
 
-/// The `TransactionExtension` to the basic transaction logic.
 // Finding L05: the devnet feature shortens the governance and PQC recovery delays to blocks. It
 // must never reach a release runtime.
 #[cfg(all(feature = "devnet-fast-governance", feature = "on-chain-release-build"))]
@@ -160,6 +159,7 @@ pub type ChargeFee = pallet_skip_feeless_payment::SkipCheckIfFeeless<
 	pallet_transaction_payment::ChargeTransactionPayment<Runtime>,
 >;
 
+/// The `TransactionExtension` to the basic transaction logic.
 pub type TxExtension = (
 	frame_system::AuthorizeCall<Runtime>,
 	// Stage 11.3 prototype: must come right after AuthorizeCall so that its ML-DSA signature
