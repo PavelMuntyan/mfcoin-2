@@ -13,7 +13,7 @@ proposal, so that the upgrade itself is the only new thing on the day.
 | 1 | Re-review of specification 1.1 and the fixes says GO | Waiting (package sent 2026-12-14) |
 | 2 | Testnet 2 runs runtime 125 (the base of 126) | Scheduled: block 88,943, about 2026-12-15 19:00 UTC |
 | 3 | Runtime 126 built in public CI from the reviewed commit, base 125 reproduced byte for byte, no new host functions, release delays read from the artifact | Done for `2c2e71d`: Blake2-256 `0x79ca5c672b5254fce4c3acf4e67016e1333d429acaeb1ffc1232e6107ee35fd9` (run 49331925190). Rebuild if review fixes change the code |
-| 4 | Rollback runtime 127 (`pqc-rehearsal-rollback-125`: runtime 125 code as spec 127 + `ClearPqcKeys`) built in public CI the same way | To do: only devnet builds exist |
+| 4 | Rollback runtime 127 (`pqc-rehearsal-rollback-125`: runtime 125 code as spec 127 + `ClearPqcKeys`) built in public CI the same way | Done for `574b3ae` (run 49359899962, workflow on branch `pqc-gaps`): 125 reproduced; 127 = 565,714 bytes, Blake2-256 `0xc3cbbddfe15aa26bdb910985575e1c36bc922ed2ff510a517e847aaeaeea3595`; spec 127, tx 3, no `PqcKeys` in metadata; no new host imports; 9 runtime tests |
 | 5 | Upgrade and rollback rehearsed on a fork of Testnet 2 state taken after runtime 125 | To do after item 2 |
 | 6 | Weights from the reference validator machine (Node 1) | Done (`2c2e71d`) |
 
@@ -26,8 +26,8 @@ registration they pass on both.
 
 | Client | State |
 |---|---|
-| Chrome wallet, Main Net (Web Store 0.7.16) and Testnet 2 build (0.7.15) | **Not registered.** Fix ready on `mfcoin-wallet` branch `wallet-pqc-ext` (registration only, no PQC UI). Needs a release before item 1 of section 3 |
-| Android wallet | Same code; needs the same release |
+| Chrome wallet, Main Net and Testnet 2 builds | Registered since 0.7.17 (2026-12-14, ZIPs on /wallet; Chrome Web Store upload pending review). 0.7.16 and earlier fail on runtime 126 |
+| Android wallet | Registered since 0.7.17 (signed with the same release key) |
 | Testnet 2 faucet | Fixed and deployed on Node 1 (mf-life `242ff98`) |
 | Explorer indexer and API, SDK `@mfcoin/mfc20`, mf-life operator scripts | Registered (`MFC_API_OPTIONS`); a test walks every client in `apps/`, `scripts/` and `packages/` |
 | Upgrade script `scripts/runtime122.mjs` | Paths `r126-testnet2` (125 → 126) and `r127-testnet2` (126 → 127), refused on Main Net (mf-life `862cb98`) |
