@@ -16,6 +16,7 @@ on:
     branches:
       - pqc-on-125
       - pqc-on-125-v11
+      - pqc-on-125-v12
     paths-ignore:
       - .github/workflows/pqc-devnet.yml
       - .github/workflows/pqc-weights.yml
