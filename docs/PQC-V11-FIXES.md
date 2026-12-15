@@ -13,5 +13,6 @@ reviewed heads `pqc-on-125` 2c2e71d, `pqc-lab` 931ffa9, `pqc-rehearsal-rollback-
 The rollback runtime 127 (`574b3ae`) is unaffected: storage items and the pallet index are unchanged.
 
 Wallet findings PQC-V11-01, -03 and -04 are fixed in `mfcoin-wallet`, not in the runtime.
-Measurements still owed before the binding opens: §8 block fill on the new candidate, the
-`set_recovery_allowed` weight on Node 1, and the cleanup limit of runtime 127 (M03).
+Measurements on the candidate (all in `PQC-126-READINESS.md`): rehearsal 46 of 46; `set_recovery_allowed`
+on Node 1 39.71 µs against 40 µs in code; §8 block fill 1,000 hybrid transactions per block, now by weight; the
+single-block limit of the 127 cleanup (M03).
