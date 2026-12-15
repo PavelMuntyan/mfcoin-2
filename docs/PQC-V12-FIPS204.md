@@ -4,7 +4,7 @@ Response to the reviews of 2026-12-15 (package 11.3 v1.2 and the cryptographic r
 Branches: `pqc-on-125-v12` (runtime, from `d2e8746`), `pqc-lab-v12` (lab and wallet module, from `931ffa9`),
 mfcoin-wallet `pqc-wallet-v12` (from `fd4bf97`). The branches pinned for the earlier reviews are unchanged.
 
-Results marked *pending* are filled in from the CI runs listed at the end.
+CI runs are listed in §6.
 
 ## 1. fips204 0.5.0 → 0.5.1 (PQC-11.2-H01, K-01, K-07)
 
@@ -29,10 +29,50 @@ Checks on 0.5.1:
 
 - `pallet-pqc-keys` tests: 28/28 (macOS arm64, release).
 - NIST ACVP (ACVP-Server `c719d09`, vector files checked against their pinned SHA-256): fips204 0.5.1 sigGen 90/90 and sigVer 45/45 pass, keyGen 75 not exposed by this harness (keyGen is covered by the six 11.4 vectors and the differential run); the PQClean reference gives the same sigVer 45/45.
-- Differential run against `libcrux-ml-dsa` and RustCrypto `ml-dsa`, 3,000,000 cases: *pending*.
+- Differential run (2026-12-15, `pqc-lab-v12` `323fbf4`, macOS arm64): fips204 0.5.1, `libcrux-ml-dsa`, RustCrypto `ml-dsa` and the PQClean reference, **9,000,000 mutated keys and signatures, 0 divergences, 0 panics** (3 M were required).
 - Runtime 126 build (run 49573086296, source `666c01d`): base 125 reproduced `0xf315c2ad…`; candidate **spec 126 / tx 2, 591,500 bytes, Blake2-256 `0xf7f92ca8cb4bc9e051099a617764ac60c1b35f460df01102a92122e608b8b51b`**, SHA-256 `85581adb4ebf911d8199bec3d1a78081a7b7796b9a9f0b6d9462d0356737f3ad` (recomputed locally from the artifact); no host import beyond 125; tests 40 + 37 + 14 pass; release constants: unbind 432,000, cooldown 100,800, SetCode delay 28,800 (`RELEASE_CONSTANTS_OK`); relayer SHA-256 `1d167ec6f6bb2263c81f98f53b4c66f4c633c39ca64174bdefae8003b7605372`.
 - Devnet upgrade rehearsal 125 → 126 → 127 (run 49573086424): **46 PASS, 0 FAIL, `UPGRADE_OK`**: tx 2 → 3, finality continues, relayer works, Eve's deposit released, no PqcKeys storage or undecodable hold left.
-- Weights, CI x86_64 (run 49573086052, AMD EPYC 9V74): `check_hybrid` 365.2 µs, `bind_pqc_key` 445.1, `rotate_pqc_key` 405.4. Scaled by the 9V74 factor 1.206 used in `weights.rs` they stay below the code weights (452 / 580 / 501.6 µs), but by only 2–3 % for `check_hybrid` and `rotate_pqc_key`, so the Node 1 reference measurement is repeated on 0.5.1 before the vote: *pending*.
+- Weights, CI x86_64 (run 49573086052, AMD EPYC 9V74): `check_hybrid` 365.2 µs, `bind_pqc_key` 445.1, `rotate_pqc_key` 405.4. Scaled by the 9V74 factor 1.206 used in `weights.rs` they stay below the code weights (452 / 580 / 501.6 µs), but by only 2–3 % for `check_hybrid` and `rotate_pqc_key`, so the Node 1 reference measurement was repeated on 0.5.1 (§1.1).
+
+### 1.1 Weights on the reference machine (Node 1) and the new candidate
+
+Node 1 (Intel Xeon E3-1240 v3, Main Net validator V1), CI bench binary from `666c01d` (run 49627016257, SHA-256
+`e83aab1c20aeedff31bdc890618d121b7e1cf08fc8b3895f206a609872338a5a`), same settings as before: `nice 19`,
+`ionice -c3`, one core (`taskset -c 7`), 50 steps, 20 repeats, compiled Wasm. Three runs on 2026-12-15 (µs):
+
+| Call | Code weight (`666c01d`) | Run 1 | Run 2 | Run 3 | Earlier Node 1 (12-14 / 12-15 on 0.5.0) | New weight |
+|---|---|---|---|---|---|---|
+| `check_hybrid` | 452.0 | **483.5** | **454.8** | **455.4** | 452.0 / **455.9** | 531.9 |
+| `bind_pqc_key` | 580.0 | 554.7 | 556.2 | 573.1 | 579.9 / 550.9 | 638.0 |
+| `rotate_pqc_key` | 501.6 | **516.9** | **545.0** | **511.3** | 501.6 / **507.1** | 599.5 |
+| `unbind_pqc_key` | 95.9 | **99.24** | **97.07** | **97.06** | 95.84 / **100.2** | 110.3 |
+| `finish_unbind` | 115.5 | 93.84 | 91.52 | 92.87 | 115.5 / 95.63 | 127.1 |
+| `request_unbind` | 34.5 | **35.03** | **34.63** | **34.64** | 34.48 / **36.1** | 39.8 |
+| `cancel_unbind` | 29.0 | **29.64** | 28.66 | 28.93 | 28.95 / **30.46** | 33.6 |
+| `set_recovery_allowed` | 40.0 | 39.69 | 38.26 | 38.23 | 35.16 / 39.71 | 43.7 |
+| `set_binding_closed` | 18.8 | **19.4** | 18.52 | 18.11 | 18.77 / **18.97** | 21.4 |
+| `check_legacy` | 5.6 | **6.6** | **6.603** | **6.744** | 5.574 / **7.021** | 7.8 |
+
+Bold: above the code weight. Seven of ten calls exceeded their weight in at least one run, by up to 9 %
+(`rotate_pqc_key`) and 20 % (`check_legacy`, 1 µs). The 0.5.0 run of the same day already exceeded six of them, and
+the 0.5.1 median of `check_hybrid` (455.4) equals the 0.5.0 values, so this is the run-to-run spread of a live
+validator, not a 0.5.1 slowdown. Taking a single run as the weight (as `931ffa9` did) leaves no margin for it.
+
+Fix (`6f8f128`, `pallets/pqc-keys/src/weights.rs` only): each weight = the largest of the five Node 1 runs + 10 %,
+rounded up to 0.1 µs. Effects: a hybrid transaction is about 80 µs heavier, so its fee rises accordingly (the
+11.5 fee decision should use the new weight) and a block holds about 15 % fewer hybrid transactions than the
+1,000 measured in the readiness §8; `check_legacy` adds 2.2 µs to every transaction. Storage counts and proof
+sizes are unchanged. Because the weights are in the runtime, the candidate hash changes (§4.2).
+
+New candidate from `6f8f128` (CI run 49643778612): **spec 126 / tx 2, 591,515 bytes, Blake2-256
+`0xa06495beda528cde75b5a88f2b2bea962fb96cf5152c870fee5dd9e88cc4fb2b`**, SHA-256
+`019d66cb59d2cbf712a23c7fbb1f84ba43b9c2bb36400b0c2a47905c18443453` (both recomputed locally from the artifact); base
+125 reproduced `0xf315c2ad…`; every host function it imports is already used by 125; tests 40 + 37 + 14 pass;
+`RELEASE_CONSTANTS_OK`; relayer unchanged (`1d167ec6…5372`). Devnet rehearsal 125 → 126 → 127 on this source (run
+49643778875): **46 PASS, 0 FAIL, `UPGRADE_OK`**. CI weights on the same source (run 49643778974, AMD EPYC 9V74):
+`check_hybrid` 362.0 µs, `bind_pqc_key` 450.9, `rotate_pqc_key` 406.7, all well below the new weights.
+
+The candidate `0xf7f92ca8…` of §1 (built from `666c01d`, before this fix) is superseded and will not be proposed.
 
 ## 2. Wallet module (PQC-11.2-M01, L01, L02)
 
@@ -84,7 +124,7 @@ First results (runs 49573086270 and 49572908147):
 ### 4.2 The hash of runtime 126
 
 The candidate is rebuilt on fips204 0.5.1. The earlier candidate `f1dfff6a…` is withdrawn and will not be
-proposed. New hash: Blake2-256 `0xf7f92ca8cb4bc9e051099a617764ac60c1b35f460df01102a92122e608b8b51b`. The closed-binding limit of the reviewer applies anyway: no bound keys or requests at
+proposed. Its first rebuild `0xf7f92ca8…` is superseded by the weight fix of §1.1; the hash to confirm is Blake2-256 `0xa06495beda528cde75b5a88f2b2bea962fb96cf5152c870fee5dd9e88cc4fb2b` (source `6f8f128`). The closed-binding limit of the reviewer applies anyway: no bound keys or requests at
 the upgrade, `BindingClosed = true` and zero bindings checked right after it, and no binding (including project
 accounts) during this stage.
 
@@ -101,7 +141,7 @@ The normal rollback (127 through 2-of-3 and 28,800 blocks) needs block productio
 4. **Fallback.** If the substitute does not restore block production, Testnet 2 is relaunched from a state export
    of the last finalized block before 126, and the incident is published.
 
-Step 3 is rehearsed on a devnet before the vote (*pending*).
+Step 3 is rehearsed on a devnet before the vote (not yet done; it is a condition of the vote, not of the 11.2 decision).
 
 ### 4.4 Rollback after hybrid accounts exist (K-02)
 
@@ -119,4 +159,18 @@ resort that needs its own decision and user notice. This is a condition for step
 
 ## 6. CI runs
 
-*pending*
+| Run | Workflow | Source | Result |
+|---|---|---|---|
+| 49573086296 | Build runtime 126 | `666c01d` | success, `0xf7f92ca8…` (superseded) |
+| 49573086424 | Devnet upgrade rehearsal | `666c01d` | 46 PASS, `UPGRADE_OK` |
+| 49573086052 | Weights (EPYC 9V74) | `666c01d` | success |
+| 49627016257 | Benchmark binary (Ubuntu 22.04) | `666c01d` | success, sha256 `e83aab1c…1804`, run on Node 1 (§1.1) |
+| 49643778612 | Build runtime 126 | `6f8f128` | success, **`0xa06495be…fb2b`** |
+| 49643778875 | Devnet upgrade rehearsal | `6f8f128` | 46 PASS, `UPGRADE_OK` |
+| 49643778974 | Weights (EPYC 9V74) | `6f8f128` | success |
+| 49573086270 | cargo audit (runtime branch) | `666c01d` | red by design, triage §3 |
+| 49572907857 | Wallet module repro (lab) | `pqc-lab-v12` | two Linux builds equal, `c96b067e…` |
+| 49572908147 | cargo audit (lab) | `pqc-lab-v12` | red by design (PQClean only), §3 |
+
+Testnet 2 is on runtime 125 since block 88,947 (2026-12-15 21:22 UTC, post-check `TESTNET2_R125_DONE`), the base this
+candidate upgrades from.
