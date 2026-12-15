@@ -11,7 +11,7 @@
    - Signature: 3,309 bytes.
    - ML-DSA-44 is the fallback only if block-space measurements in 11.3 make 65 unaffordable.
    - SLH-DSA for cold governance keys stays a separate decision.
-2. **Runtime verifier:** `fips204` 0.5.0, pinned with `=`.
+2. **Runtime verifier:** `fips204` 0.5.1, pinned with `=` (0.5.0 until 2026-12-15; see the update note in section 5).
    - Use the verify-only, `no_std`, `default-features = false` build.
    - Verification uses the external pure ML-DSA interface with a non-empty, chain-specific context string. The exact
      domain separation is specified in 11.3.
@@ -78,9 +78,13 @@ Weights come from benchmarks on the reference hardware, not from these numbers. 
 
 ## 5. Supply chain
 
-- Pin exact versions (`=0.5.0`) and commit `Cargo.lock`.
+- Pin exact versions (`=0.5.1`) and commit `Cargo.lock`.
+- Update note 2026-12-15: 0.5.1 fixes GHSA-qm6h-6xvj-x26r (possible 32-bit overflow in the inverse NTT during
+  verification) and GHSA-76g4-mq38-7mcv (secret-dependent branches in signing with overflow checks on). The
+  "no advisory history" statement of 2026-12-12 no longer holds. Both reviews of 2026-12-15 require the bump before
+  binding opens; the procedure below was rerun on 0.5.1 (mfcoin-2 docs/PQC-V12-FIPS204.md on `pqc-on-125-v12`).
 - Vendor or checksum-pin the crate source in the runtime build. Reproducible builds (stage 11.1) then cover it.
-- Run `cargo audit` in CI against the runtime's dependency tree.
+- Run `cargo audit` in CI against every lockfile on push and weekly (`.github/workflows/cargo-audit.yml`, added 2026-12-15 after the review found no such job, PQC-11.2-L02).
 - Any version bump requires:
   - the full ACVP run;
   - at least 3 M differential cases against `libcrux` and RustCrypto;

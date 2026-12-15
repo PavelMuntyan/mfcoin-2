@@ -8,7 +8,7 @@ standalone crate that is not part of the node workspace and is never linked into
 | Implementation | Language | `no_std` / runtime Wasm | Maintainer | RustSec advisories |
 |---|---|---|---|---|
 | RustCrypto `ml-dsa` 0.1.2 | Rust | yes | RustCrypto | RUSTSEC-2025-0144: timing side channel in decomposition. Fixed in 0.1.0-rc.3. |
-| `fips204` 0.5.0 | Rust | yes | IntegrityChain | none |
+| `fips204` 0.5.1 | Rust | yes | IntegrityChain | GHSA-qm6h-6xvj-x26r (verification overflow) and GHSA-76g4-mq38-7mcv (secret-dependent branches in signing), both 2026-12-13, fixed in 0.5.1; 0.5.0 affected. |
 | `libcrux-ml-dsa` 0.0.12 | Rust, partly formally verified (hax) | yes | Cryspen | 2026-0076: panic decoding hints during verification. 2026-0077: wrong norm check during verification. Both fixed in 0.0.8. 2026-0125/0126: AVX2 verification edge cases, fixed in 0.0.9. |
 | PQClean via `pqcrypto-mldsa` 0.1.2 | C | no | none | RUSTSEC-2026-0166: unmaintained, PQClean archived. 2026-0586: accepts non-conforming signatures with `avx2`. 2026-0657: `sign_ctx` leaks uninitialised memory when the context exceeds 255 bytes. All three unpatched. |
 

@@ -139,7 +139,7 @@ How they were checked:
 - Phrase ↔ entropy: `@polkadot/util-crypto` BIP-39, round trip.
 - `ξ_i`: Node `crypto.hkdfSync` and an independent HMAC-based HKDF in Python's standard library agree.
   `node scripts/pqc-keys-vectors.mjs` re-checks all six (`PQC_KEYS_VECTORS_OK 6`).
-- `pk_i`: fips204 0.5.0, RustCrypto ml-dsa 0.1.2 and libcrux-ml-dsa 0.0.12 agree.
+- `pk_i`: fips204 0.5.0 and 0.5.1, RustCrypto ml-dsa 0.1.2 and libcrux-ml-dsa 0.0.12 agree.
   `cargo run --release --example keygen_vectors -- <ξ…>` in `pqc-lab/` re-checks this.
   The PQClean C reference has no seeded KeyGen in its API and is skipped.
 
@@ -150,8 +150,9 @@ The all-zero and all-`ff` entropies are test values only. A wallet must never ac
 
 - Libraries:
   - BIP-39 from `@polkadot/util-crypto`, already in the wallet;
-  - HKDF from WebCrypto `deriveBits({name: 'HKDF'})`;
-  - ML-DSA through a reviewed Wasm build of fips204, the same crate as the runtime.
+  - HKDF-SHA-256 (`hkdf` and `sha2` crates) inside the same Wasm module as ML-DSA, so `ξ_i` never reaches
+    JavaScript; the `info` suffix is always the 4-byte little-endian `u32` index (audit 2026-12-15, PQC-11.2-L03);
+  - ML-DSA through a reviewed Wasm build of fips204 (0.5.1), the same crate and version as the runtime.
   - No hand-written crypto.
 - Secret handling: `E`, `ξ_i` and `sk_i` live only in the background worker. They are zeroized after use where the
   language allows it. JavaScript cannot guarantee it; the review should say whether that is acceptable for a browser
