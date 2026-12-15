@@ -269,6 +269,12 @@ pub mod pallet {
 			for who in PendingUnbind::<T>::iter_keys() {
 				ensure!(PqcKeys::<T>::contains_key(&who), "a recovery request without a bound key");
 			}
+			for who in RecoveryDisabled::<T>::iter_keys() {
+				ensure!(PqcKeys::<T>::contains_key(&who), "recovery switched off without a bound key");
+			}
+			for who in NextUnbindRequest::<T>::iter_keys() {
+				ensure!(PqcKeys::<T>::contains_key(&who), "a recovery cooldown without a bound key");
+			}
 			ensure!(OuterSigner::<T>::get().is_none(), "OuterSigner is set between transactions");
 			ensure!(PendingPqcVerification::<T>::get().is_none(), "a PQC check is pending between transactions");
 			Ok(())
@@ -451,9 +457,10 @@ pub mod pallet {
 		}
 
 		/// Switch recovery by the Sr25519 key on or off for the signer. Hybrid, like every call
-		/// except the two recovery calls. Switching it off also cancels a pending request. Meant
-		/// for cold storage, exchanges and governance signers: without recovery a lost PQC key
-		/// cannot be replaced.
+		/// except the two recovery calls. Switching it off also cancels a pending request and, like
+		/// every cancellation, starts the cooldown before the next one (§4). Meant for cold storage
+		/// and exchanges: without recovery a lost PQC key cannot be replaced. Governance signers
+		/// keep recovery on (§14).
 		#[pallet::call_index(7)]
 		#[pallet::weight(T::WeightInfo::set_recovery_allowed())]
 		pub fn set_recovery_allowed(origin: OriginFor<T>, allowed: bool) -> DispatchResult {
@@ -463,9 +470,7 @@ pub mod pallet {
 				RecoveryDisabled::<T>::remove(&who);
 			} else {
 				RecoveryDisabled::<T>::insert(&who, ());
-				if PendingUnbind::<T>::take(&who).is_some() {
-					Self::deposit_event(Event::UnbindCancelled { who: who.clone() });
-				}
+				Self::cancel_pending(&who);
 			}
 			Self::deposit_event(Event::RecoveryAllowedSet { who, allowed });
 			Ok(())

@@ -664,14 +664,13 @@ mod tests {
 			assert_eq!(apply_like_the_block_builder(hybrid(&remark(3), 1)), Ok(Ok(())));
 			assert_eq!(frame_system::Pallet::<Runtime>::account_nonce(&alice), 2);
 
-			// Without the block builder's rollback the record survives, and fails closed.
+			// Without the block builder's rollback the record survives the failed transaction, but
+			// the next one clears it first (V11-05): it neither refuses a legacy transaction nor
+			// reaches the next hybrid check.
 			assert_eq!(crate::Executive::apply_extrinsic(hybrid(&remark(4), 0)), Err(stale));
-			assert!(pallet_pqc_keys::PendingPqcVerification::<Runtime>::get().is_some(), "leaked without a rollback");
-			assert_eq!(
-				crate::Executive::apply_extrinsic(signed_xt(Eve, remark(5), legacy_tx(1, 0))),
-				Err(TransactionValidityError::Invalid(InvalidTransaction::BadProof)),
-				"a leftover record refuses the next legacy transaction instead of letting it through"
-			);
+			assert!(pallet_pqc_keys::PendingPqcVerification::<Runtime>::get().is_some(), "left without a rollback");
+			assert_eq!(crate::Executive::apply_extrinsic(signed_xt(Eve, remark(5), legacy_tx(1, 0))), Ok(Ok(())));
+			assert!(pallet_pqc_keys::PendingPqcVerification::<Runtime>::get().is_none());
 		});
 	}
 }

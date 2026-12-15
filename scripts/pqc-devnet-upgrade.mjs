@@ -165,11 +165,12 @@ if (oldRelayerBin) {
   check('123: a relayer without CheckPqcSignature support cannot submit', !!m, m?.[0] ?? log.split('\n').filter(Boolean).pop()?.slice(0, 100));
   old.kill('SIGINT');
 }
+let pqcTxVersion;
 {
   const prefix = xxhashAsHex('PqcKeys', 128) + xxhashAsHex(':__STORAGE_VERSION__:', 128).slice(2);
   info('PqcKeys on-chain storage version after the upgrade', (await api.rpc.state.getStorage(prefix))?.toHex() ?? 'none');
-  const tv = (await api.rpc.state.getRuntimeVersion()).transactionVersion.toNumber();
-  info('transaction version', tv);
+  pqcTxVersion = (await api.rpc.state.getRuntimeVersion()).transactionVersion.toNumber();
+  info('transaction version', pqcTxVersion);
 }
 
 // 3. Runtime 123.
@@ -294,6 +295,14 @@ await d.api.disconnect();
 const rolledAt = await upgrade(wasm124Path, '123 -> 124 rollback');
 await waitFor(async () => (await spec(api)) === ROLLBACK_SPEC && (await spec(apiB)) === ROLLBACK_SPEC, 600, 'both nodes on 124');
 check('both nodes run 124 after the rollback', (await spec(api)) === ROLLBACK_SPEC && (await spec(apiB)) === ROLLBACK_SPEC);
+{
+  // Gap 17: the rollback changes the transaction format back, so its transaction version must be
+  // higher than the PQC runtime's; ROLLBACK_TX pins the exact value of a release line.
+  const tv = (await api.rpc.state.getRuntimeVersion()).transactionVersion.toNumber();
+  const expected = process.env.ROLLBACK_TX ? Number(process.env.ROLLBACK_TX) : null;
+  check('124: the transaction version is above the PQC runtime\'s', tv > pqcTxVersion && (expected === null || tv === expected),
+    `${pqcTxVersion} -> ${tv}${expected === null ? '' : ` (expected ${expected})`}`);
+}
 await waitFor(async () => (await finalized()) > rolledAt + 2, 900, 'finality after the rollback');
 check('finality continues after the rollback', (await finalized()) > rolledAt + 2, `finalized #${await finalized()}`);
 await checkRelayer('124', rolledAt);

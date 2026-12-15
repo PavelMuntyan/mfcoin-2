@@ -604,9 +604,65 @@ fn h02_on_finalize_clears_a_pending_check() {
 		let ext: (CheckPqcSignature<Test>, VerifyPqcSignature<Test, RejectStale>) =
 			(CheckPqcSignature::hybrid(tx_sig(ALICE, &call, &sk)), RejectStale.into());
 		assert!(ext.validate_only(Some(ALICE).into(), &call, &DispatchInfo::default(), 0, External, 0).is_err());
+		// V11-05: `VerifyPqcSignature` takes the check before the payment check refuses.
+		assert!(pallet::PendingPqcVerification::<Test>::get().is_none());
+		// A check left by a validation that stopped before `VerifyPqcSignature` is cleared at the
+		// end of the block.
+		assert!(CheckPqcSignature::<Test>::hybrid(tx_sig(ALICE, &call, &sk))
+			.validate_only(Some(ALICE).into(), &call, &DispatchInfo::default(), 0, External, 0)
+			.is_ok());
 		assert!(pallet::PendingPqcVerification::<Test>::get().is_some());
 		Pqc::on_finalize(1);
 		assert!(pallet::PendingPqcVerification::<Test>::get().is_none());
+	});
+}
+
+/// V11-05: a check left behind in the same overlay, without a rollback, never reaches the next
+/// transaction: `CheckPqcSignature` clears it first, so a legacy transaction of another account is
+/// not refused because of it.
+#[test]
+fn v11_05_a_leftover_check_does_not_reach_the_next_transaction() {
+	new_test_ext().execute_with(|| {
+		let sk = bind(ALICE, 1);
+		let call = remark();
+		// Validation of Alice's hybrid transaction stops after `CheckPqcSignature`.
+		assert!(CheckPqcSignature::<Test>::hybrid(tx_sig(ALICE, &call, &sk))
+			.validate_only(Some(ALICE).into(), &call, &DispatchInfo::default(), 0, External, 0)
+			.is_ok());
+		assert!(pallet::PendingPqcVerification::<Test>::get().is_some());
+		// Bob's legacy transaction through both halves is valid, and nothing is left over.
+		let ext: (CheckPqcSignature<Test>, VerifyPqcSignature<Test, ()>) = (CheckPqcSignature::legacy(), ().into());
+		assert!(ext.validate_only(Some(BOB).into(), &call, &DispatchInfo::default(), 0, External, 0).is_ok());
+		assert!(pallet::PendingPqcVerification::<Test>::get().is_none());
+	});
+}
+
+/// V11-02 / M01: switching recovery off cancels a pending request like every other cancellation,
+/// so the cooldown also holds if recovery is switched back on.
+#[test]
+fn v11_02_switching_recovery_off_starts_the_cooldown() {
+	new_test_ext().execute_with(|| {
+		bind(ALICE, 1);
+		// Without a pending request, switching off starts no cooldown.
+		assert_ok!(Pqc::set_recovery_allowed(signed(ALICE), false));
+		assert!(!pallet::NextUnbindRequest::<Test>::contains_key(ALICE));
+		assert_ok!(Pqc::set_recovery_allowed(signed(ALICE), true));
+		assert_ok!(Pqc::request_unbind(signed(ALICE)));
+		System::set_block_number(7);
+		assert_ok!(Pqc::set_recovery_allowed(signed(ALICE), false));
+		assert!(!pallet::PendingUnbind::<Test>::contains_key(ALICE));
+		assert_eq!(pallet::NextUnbindRequest::<Test>::get(ALICE), Some(7 + UNBIND_COOLDOWN));
+		assert!(events().contains(&Event::UnbindCancelled { who: ALICE }));
+		// Back on at once: a classical request is refused until the cooldown ends, then works.
+		assert_ok!(Pqc::set_recovery_allowed(signed(ALICE), true));
+		let request = RuntimeCall::Pqc(Call::request_unbind {});
+		System::set_block_number(6 + UNBIND_COOLDOWN);
+		assert_eq!(check(CheckPqcSignature::legacy(), ALICE, &request), Err(BAD));
+		let o = signed(ALICE);
+		assert_noop!(Pqc::request_unbind(o), Error::<Test>::UnbindCooldown);
+		System::set_block_number(7 + UNBIND_COOLDOWN);
+		assert_ok!(check(CheckPqcSignature::legacy(), ALICE, &request));
+		assert_ok!(Pqc::request_unbind(signed(ALICE)));
 	});
 }
 

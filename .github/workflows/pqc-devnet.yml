@@ -17,7 +17,7 @@ permissions:
 on:
   workflow_dispatch:
   push:
-    branches: [pqc-on-125]
+    branches: [pqc-on-125, pqc-on-125-v11]
     paths:
       - .github/workflows/pqc-devnet.yml
       - pallets/pqc-keys/**
@@ -28,6 +28,7 @@ on:
 env:
   ROLLBACK_REF: pqc-rehearsal-rollback-125
   PQC_SPECS: 125,126,127
+  ROLLBACK_TX: "3"
 
 jobs:
   rehearsal:

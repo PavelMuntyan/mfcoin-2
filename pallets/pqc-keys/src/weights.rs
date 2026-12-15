@@ -74,7 +74,9 @@ impl<T: frame_system::Config> WeightInfo for SubstrateWeight<T> {
 	}
 	/// Reads `PqcKeys`; writes `RecoveryDisabled` and `PendingUnbind`. 7763 29.1 µs, 9V74 22.0. Node 1: 35.16 µs.
 	fn set_recovery_allowed() -> Weight {
-		Weight::from_parts(35_200_000, 8013).saturating_add(T::DbWeight::get().reads_writes(2, 2))
+		// V11-02: switching off also writes `NextUnbindRequest`. The base time keeps a margin
+		// over the Node 1 measurement of the previous path until it is measured again.
+		Weight::from_parts(40_000_000, 8013).saturating_add(T::DbWeight::get().reads_writes(2, 3))
 	}
 	/// Reads `PqcKeys`, which is empty for a legacy account. 7763 4.6 µs, 9V74 3.3. Node 1: 5.574 µs.
 	fn check_legacy() -> Weight {

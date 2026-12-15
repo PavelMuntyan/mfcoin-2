@@ -143,6 +143,7 @@ mod benchmarks {
 		set_recovery_allowed(RawOrigin::Signed(caller.clone()), false);
 		assert!(RecoveryDisabled::<T>::contains_key(&caller));
 		assert!(!PendingUnbind::<T>::contains_key(&caller));
+		assert!(NextUnbindRequest::<T>::contains_key(&caller));
 	}
 
 	#[benchmark]

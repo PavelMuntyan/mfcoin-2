@@ -68,8 +68,9 @@ where
 	type Pre = bool;
 
 	fn weight(&self, _: &T::RuntimeCall) -> Weight {
-		// Plus writing and clearing `OuterSigner`.
-		let outer = T::DbWeight::get().writes(2);
+		// Plus writing and clearing `OuterSigner`, and the check for a stale
+		// `PendingPqcVerification` at the start of `validate` (V11-05).
+		let outer = T::DbWeight::get().reads_writes(1, 2);
 		if self.0.is_some() {
 			// `check_hybrid` measures both halves: this extension and `VerifyPqcSignature`. The
 			// whitelisted `PendingPqcVerification` put and take are added like `OuterSigner`.
@@ -89,6 +90,11 @@ where
 		inherited_implication: &impl Implication,
 		_source: TransactionSource,
 	) -> ValidateResult<Self::Val, T::RuntimeCall> {
+		// Never inherit a check left by an earlier transaction validated in the same overlay
+		// without a rollback: `VerifyPqcSignature` must only see this transaction's (V11-05).
+		if PendingPqcVerification::<T>::exists() {
+			PendingPqcVerification::<T>::kill();
+		}
 		// Unsigned transactions and inherents are not affected.
 		let Some(who) = origin.as_signer().cloned() else { return Ok((Default::default(), None, origin)) };
 		match (PqcKeys::<T>::get(&who), &self.0) {
@@ -212,9 +218,12 @@ impl<T: Config + Send + Sync, S: TransactionExtension<T::RuntimeCall>> Transacti
 		inherited_implication: &impl Implication,
 		source: TransactionSource,
 	) -> ValidateResult<Self::Val, T::RuntimeCall> {
+		// Take the pending check first, so that an error of the payment check below cannot leave
+		// it behind for the next transaction (V11-05). It is still verified only after `S`.
+		let pending = PendingPqcVerification::<T>::take();
 		let (valid, val, origin) =
 			self.0.validate(origin, call, info, len, self_implicit, inherited_implication, source)?;
-		if let Some((who, public, msg, sig)) = PendingPqcVerification::<T>::take() {
+		if let Some((who, public, msg, sig)) = pending {
 			if origin.as_signer() != Some(&who) || !verify(&public, CONTEXT_TX, &msg, &sig) {
 				return Err(InvalidTransaction::BadProof.into());
 			}
