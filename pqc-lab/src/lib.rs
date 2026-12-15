@@ -123,7 +123,7 @@ mod f204_87 {
 
 impl Impl for Fips204 {
     fn name(&self) -> &'static str {
-        "fips204 0.5.0"
+        "fips204 0.5.1"
     }
     fn keygen(&self, p: Param, seed: &[u8; 32]) -> Option<(Vec<u8>, Vec<u8>)> {
         Some(match p {
