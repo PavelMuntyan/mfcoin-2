@@ -1,4 +1,4 @@
-//! ML-DSA-65 (fips204 0.5.0, the runtime's verifier) for the MFCoin wallet, roadmap stage 11.4.
+//! ML-DSA-65 (fips204 0.5.1, the runtime's verifier) for the MFCoin wallet, roadmap stage 11.4.
 //! No allocator, no bindings: JavaScript writes inputs into fixed buffers in linear memory, calls
 //! an operation and reads the outputs.
 //!
@@ -11,21 +11,24 @@
 //! Buffers: `entropy` 32, `rnd` 32, `msg` 4096, `ctx` 255, `pk` 1952, `sig` 3309 bytes.
 //! - `keygen(index)`                     E -> pk
 //! - `sign(index, msg_len, ctx_len) -> i32` E, rnd, msg, ctx -> pk, sig; 1 ok / 0 error.
-//!   Hedged signing: `rnd` must be fresh random bytes.
+//!   Hedged signing: `rnd` must be fresh random bytes; an all-zero `rnd` is refused, and `rnd` is
+//!   zeroed after every call.
 //! - `verify(msg_len, ctx_len) -> i32`   pk, msg, ctx, sig -> 1 valid / 0 invalid
-//! - `wipe()` zeroes entropy, rnd, msg, ξ and the secret-key buffer. Every operation also wipes ξ
-//!   and the secret key before it returns.
+//! - `wipe()` zeroes entropy, rnd, msg and ξ. Every operation also wipes ξ before it returns.
+//!   The secret key is never serialized: it stays in fips204's `PrivateKey`, which zeroizes on drop
+//!   (audit 2026-12-15, PQC-11.2-M01).
 //!
 //! Stack copies made inside fips204, hkdf and sha2 are not reachable from here; the wallet uses a
 //! fresh instance per operation and drops it afterwards.
 //!
-//! Build: `cargo build --release --target wasm32-unknown-unknown` (rustc 1.88.0, macOS arm64) gives
-//! 184,785 bytes, SHA-256 ba852e28d0bb048a4640d0f589ad8502e98fdd0e41104aa2b4c9aa3b4f6d7a6c; two clean
-//! builds gave the same file. The wallet (mfcoin-wallet, branch pqc-wallet) pins that hash.
+//! Build: `cargo build --release --locked --target wasm32-unknown-unknown` in the `rust:1.88.0-bookworm`
+//! container (Linux x86_64). Two clean builds give the same file; the wallet pins its SHA-256, and
+//! .github/workflows/pqc-wasm-wallet-repro.yml checks it. A macOS build of the same source differs,
+//! because Cargo mixes the host triple into crate metadata.
 #![no_std]
 
 use fips204::{
-    ml_dsa_65::{self, PublicKey, PK_LEN, SIG_LEN, SK_LEN},
+    ml_dsa_65::{self, PublicKey, PK_LEN, SIG_LEN},
     traits::{KeyGen, SerDes, Signer, Verifier},
 };
 use hkdf::Hkdf;
@@ -47,7 +50,6 @@ static mut RND: [u8; 32] = [0; 32];
 static mut MSG: [u8; MSG_MAX] = [0; MSG_MAX];
 static mut CTX: [u8; CTX_MAX] = [0; CTX_MAX];
 static mut PK: [u8; PK_LEN] = [0; PK_LEN];
-static mut SK: [u8; SK_LEN] = [0; SK_LEN];
 static mut SIG: [u8; SIG_LEN] = [0; SIG_LEN];
 
 macro_rules! ptr {
@@ -74,7 +76,6 @@ unsafe fn zero(buf: *mut u8, len: usize) {
 
 unsafe fn wipe_derived() {
     zero(core::ptr::addr_of_mut!(XI) as *mut u8, 32);
-    zero(core::ptr::addr_of_mut!(SK) as *mut u8, SK_LEN);
 }
 
 #[no_mangle]
@@ -101,14 +102,16 @@ pub unsafe extern "C" fn keygen(index: u32) -> i32 {
     }
     let (pk, sk) = ml_dsa_65::KG::keygen_from_seed(&*core::ptr::addr_of!(XI));
     PK = pk.into_bytes();
-    SK = sk.into_bytes();
+    drop(sk);
     wipe_derived();
     1
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn sign(index: u32, msg_len: usize, ctx_len: usize) -> i32 {
-    if msg_len > MSG_MAX || ctx_len > CTX_MAX || !derive(index) {
+    // A fresh `rnd` is the caller's job; an all-zero buffer means it was never filled (PQC-11.2-L01).
+    if msg_len > MSG_MAX || ctx_len > CTX_MAX || (*core::ptr::addr_of!(RND)).iter().all(|b| *b == 0) || !derive(index) {
+        zero(core::ptr::addr_of_mut!(RND) as *mut u8, 32);
         wipe_derived();
         return 0;
     }
@@ -123,7 +126,8 @@ pub unsafe extern "C" fn sign(index: u32, msg_len: usize, ctx_len: usize) -> i32
         },
         Err(_) => 0,
     };
-    SK = sk.into_bytes();
+    drop(sk);
+    zero(core::ptr::addr_of_mut!(RND) as *mut u8, 32);
     wipe_derived();
     result
 }

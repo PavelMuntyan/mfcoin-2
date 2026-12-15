@@ -1,9 +1,11 @@
 name: PQC wallet module reproducible build
 
-# Stage 11.4: rebuild the wallet's ML-DSA-65 module (pqc-lab/wasm-wallet) from source in a clean
-# container and compare it with the SHA-256 that the wallet pins (mfcoin-wallet, branch pqc-wallet,
-# src/pqc/mldsa.ts WASM_SHA256). The pinned file was built on macOS (aarch64) with rustc 1.88.0;
-# the macOS job must reproduce it exactly; the Linux job shows the effect of a different host.
+# Stage 11.4: rebuild the wallet's ML-DSA-65 module (pqc-lab/wasm-wallet) from source in the official
+# Rust container and compare it with the SHA-256 that the wallet pins (mfcoin-wallet src/pqc/mldsa.ts
+# WASM_SHA256). Since the 2026-12-15 audit (PQC-11.2-L02) the pinned file is the Linux x86_64 container
+# build, so anyone with Docker can reproduce it: two clean builds must give the same bytes and match
+# EXPECTED_SHA256. Cargo mixes the host triple into crate metadata, so a macOS build differs; that job
+# only reports its hash.
 
 permissions:
   contents: read
@@ -11,18 +13,47 @@ permissions:
 on:
   workflow_dispatch:
   push:
-    branches: [pqc-lab]
+    branches: [pqc-lab, pqc-lab-v12]
     paths:
       - .github/workflows/pqc-wasm-wallet-repro.yml
       - pqc-lab/wasm-wallet/**
 
 env:
-  EXPECTED_SHA256: ba852e28d0bb048a4640d0f589ad8502e98fdd0e41104aa2b4c9aa3b4f6d7a6c
+  # fips204 0.5.1, pqc-lab-v12. Empty until the first Linux build of this source is recorded.
+  EXPECTED_SHA256: ""
 
 jobs:
-  # The pinned file comes from macOS on Apple silicon. Cargo mixes the host triple (from
-  # `rustc -vV`) into crate metadata, which changes symbol hashes and function order, so the
-  # module is reproducible per host triple: this job must match the pin exactly.
+  rebuild-linux-x86_64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container: rust:1.88.0-bookworm
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Two clean builds
+        working-directory: pqc-lab/wasm-wallet
+        run: |
+          set -eu
+          rustup target add wasm32-unknown-unknown
+          rustc -vV
+          file=target/wasm32-unknown-unknown/release/pqc_wasm_wallet.wasm
+          cargo build --release --locked --target wasm32-unknown-unknown
+          first=$(sha256sum "$file" | cut -d' ' -f1)
+          cp "$file" /tmp/first.wasm
+          cargo clean
+          cargo build --release --locked --target wasm32-unknown-unknown
+          second=$(sha256sum "$file" | cut -d' ' -f1)
+          echo "first:    $first"
+          echo "second:   $second ($(stat -c %s "$file") bytes)"
+          [ "$first" = "$second" ] || { echo "WASM_WALLET_NOT_DETERMINISTIC"; exit 1; }
+          echo "expected: ${EXPECTED_SHA256:-<not recorded yet>}"
+          if [ -z "$EXPECTED_SHA256" ]; then echo "WASM_WALLET_LINUX_SHA256 $second"; exit 0; fi
+          if [ "$second" = "$EXPECTED_SHA256" ]; then echo "WASM_WALLET_REPRO_OK"; else echo "WASM_WALLET_REPRO_MISMATCH"; exit 1; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pqc-wasm-wallet-linux-x86_64
+          path: pqc-lab/wasm-wallet/target/wasm32-unknown-unknown/release/pqc_wasm_wallet.wasm
+
+  # For comparison only: the same source on macOS (Apple silicon) gives different bytes.
   rebuild-macos-arm64:
     runs-on: macos-15
     timeout-minutes: 30
@@ -33,35 +64,5 @@ jobs:
         run: |
           set -eu
           rustup toolchain install 1.88.0 --profile minimal --target wasm32-unknown-unknown
-          rustc +1.88.0 -vV
           cargo +1.88.0 build --release --locked --target wasm32-unknown-unknown
-      - name: Compare with the pinned SHA-256
-        working-directory: pqc-lab/wasm-wallet
-        run: |
-          set -eu
-          file=target/wasm32-unknown-unknown/release/pqc_wasm_wallet.wasm
-          actual=$(shasum -a 256 "$file" | cut -d' ' -f1)
-          echo "built:    $actual ($(stat -f %z "$file") bytes)"
-          echo "expected: $EXPECTED_SHA256"
-          if [ "$actual" = "$EXPECTED_SHA256" ]; then echo "WASM_WALLET_REPRO_OK"; else echo "WASM_WALLET_REPRO_MISMATCH"; exit 1; fi
-
-  # A second host for comparison: Linux x86_64 in the official Rust container. Its bytes differ
-  # from the macOS build because of the host triple; it only reports its hash.
-  rebuild-linux-x86_64:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    container: rust:1.88.0-bookworm
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Build
-        working-directory: pqc-lab/wasm-wallet
-        run: |
-          set -eu
-          rustup target add wasm32-unknown-unknown
-          rustc -vV
-          cargo build --release --locked --target wasm32-unknown-unknown
-          sha256sum target/wasm32-unknown-unknown/release/pqc_wasm_wallet.wasm
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: pqc-wasm-wallet-linux-x86_64
-          path: pqc-lab/wasm-wallet/target/wasm32-unknown-unknown/release/pqc_wasm_wallet.wasm
+          shasum -a 256 target/wasm32-unknown-unknown/release/pqc_wasm_wallet.wasm

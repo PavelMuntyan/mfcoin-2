@@ -12,7 +12,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 ml-dsa = { version = "=0.1.2", default-features = false, optional = true }
-fips204 = { version = "=0.5.0", default-features = false, features = ["ml-dsa-65"], optional = true }
+fips204 = { version = "=0.5.1", default-features = false, features = ["ml-dsa-65"], optional = true }
 libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65"], optional = true }
 
 [features]

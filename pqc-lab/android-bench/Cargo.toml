@@ -3,7 +3,7 @@ name = "pqc-android-bench"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Native ML-DSA-65 benchmark (fips204 0.5.0, 11.4 derivation) for the MF PQC Bench Android test app"
+description = "Native ML-DSA-65 benchmark (fips204 0.5.1, 11.4 derivation) for the MF PQC Bench Android test app"
 
 [workspace]
 
@@ -11,7 +11,7 @@ description = "Native ML-DSA-65 benchmark (fips204 0.5.0, 11.4 derivation) for t
 crate-type = ["cdylib"]
 
 [dependencies]
-fips204 = { version = "=0.5.0", default-features = false, features = ["ml-dsa-65"] }
+fips204 = { version = "=0.5.1", default-features = false, features = ["ml-dsa-65"] }
 hkdf = { version = "=0.12.4", default-features = false }
 sha2 = { version = "=0.10.9", default-features = false }
 jni = { version = "=0.21.1", default-features = false }

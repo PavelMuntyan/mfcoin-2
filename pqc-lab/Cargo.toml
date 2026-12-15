@@ -10,7 +10,7 @@ description = "Stage 11.2 laboratory: compare ML-DSA implementations, NIST ACVP 
 
 [dependencies]
 ml-dsa = { version = "=0.1.2", features = ["rand_core"] }
-fips204 = "=0.5.0"
+fips204 = "=0.5.1"
 libcrux-ml-dsa = "=0.0.12"
 pqcrypto-mldsa = { version = "=0.1.2", optional = true }
 pqcrypto-traits = { version = "0.3", optional = true }
