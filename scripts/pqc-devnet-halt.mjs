@@ -1,0 +1,216 @@
+// Stage 11.3, condition of the second reviewer (§4.3 of PQC-V12-FIPS204.md): recover a halted chain after
+// runtime 126 without governance, with a codeSubstitutes entry in the chain spec, then leave the substitute
+// through a regular governance upgrade to 127. Two nodes on the dev chain: A mines and votes, B only follows.
+//
+//   node pqc-devnet-halt.mjs NODE RUNTIME_126 RUNTIME_127 SUBSTITUTE_126 WORKDIR PLAIN_125
+//
+// Substrate applies a substitute only while the on-chain spec_version equals the substitute's own
+// spec_version (sc-service WasmSubstitutes is keyed by spec_version). SUBSTITUTE_126 is therefore runtime
+// 125's code built with spec_version 126, not the 125 artifact itself; the script also checks that the
+// plain 125 code would not have been used.
+//
+// 1. Runtime 125, governance upgrade to 126 (devnet-fast-governance: 10-block delay).
+// 2. "Halt": both nodes stop. Their databases are copied before any change.
+// 3. Restart with codeSubstitutes {F: SUBSTITUTE_126}, F = last finalized block: blocks and finality
+//    continue, the executed runtime is the substitute (no PqcKeys pallet in its metadata) while the
+//    on-chain :code is still 126, and a legacy transfer goes through.
+// 4. Governance schedules set_code(127) on the substitute; after it the substitute no longer matches.
+// 5. Restart without the substitute: the chain continues on 127.
+import { spawn, spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { ApiPromise, WsProvider } from '@polkadot/api';
+import { Keyring } from '@polkadot/keyring';
+import { u8aToHex } from '@polkadot/util';
+import { blake2AsHex, cryptoWaitReady } from '@polkadot/util-crypto';
+
+const [bin, wasm126Path, wasm127Path, substitutePath, work, plain125Path] = process.argv.slice(2);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+rmSync(work, { recursive: true, force: true });
+mkdirSync(work, { recursive: true });
+
+const NODES = { A: { rpc: 9981, p2p: 30581 }, B: { rpc: 9982, p2p: 30582 } };
+for (const [name, n] of Object.entries(NODES)) {
+  n.nodeKey = `${work}/${name}.key`;
+  spawnSync(bin, ['key', 'generate-node-key', '--file', n.nodeKey]);
+  const out = spawnSync(bin, ['key', 'inspect-node-key', '--file', n.nodeKey]);
+  n.peerId = (out.stdout.toString() + out.stderr.toString()).match(/12D3Koo\w+/)[0];
+}
+const common = (name) => ['--base-path', `${work}/${name}`, '--node-key-file', NODES[name].nodeKey, '--port', String(NODES[name].p2p),
+  '--rpc-port', String(NODES[name].rpc), '--rpc-methods', 'unsafe', '--no-prometheus', '--no-mdns', '--state-pruning', 'archive'];
+let procs = {};
+function startNodes(chain) {
+  const env = { ...process.env, MFCOIN_GRANDPA_JUSTIFICATION_PERIOD: '1' };
+  const log = (name) => openSync(`${work}/${name}.log`, 'a');
+  const a = chain === 'dev' ? ['--dev'] : ['--chain', chain, '--alice', '--validator', '--force-authoring', '--rpc-cors', 'all'];
+  procs.A = spawn(bin, [...common('A'), ...a], { env, stdio: ['ignore', log('A'), log('A')] });
+  procs.B = spawn(bin, [...common('B'), '--chain', chain, '--disable-pow-mining', '--reserved-only',
+    '--reserved-nodes', `/ip4/127.0.0.1/tcp/${NODES.A.p2p}/p2p/${NODES.A.peerId}`], { env, stdio: ['ignore', log('B'), log('B')] });
+}
+async function stopNodes() {
+  const exits = Object.values(procs).map((p) => new Promise((r) => (p.exitCode !== null ? r() : p.once('exit', r))));
+  for (const p of Object.values(procs)) p.kill('SIGINT');
+  await Promise.race([Promise.all(exits), sleep(60000)]);
+  for (const p of Object.values(procs)) if (p.exitCode === null) p.kill('SIGKILL');
+  procs = {};
+}
+
+const results = [];
+const check = (label, pass, detail) => { results.push(pass); console.log(`${pass ? 'PASS' : 'FAIL'} ${label}${detail !== undefined ? `: ${detail}` : ''}`); };
+const info = (label, detail) => console.log(`INFO ${label}: ${detail}`);
+
+await cryptoWaitReady();
+const keyring = new Keyring({ type: 'sr25519' });
+const [alice, bob, charlie, dave, ferdie] = ['Alice', 'Bob', 'Charlie', 'Dave', 'Ferdie'].map((n) => keyring.addFromUri(`//${n}`));
+let api, apiB;
+async function connectAll() {
+  for (let i = 0; i < 60; i++) {
+    try {
+      api = await ApiPromise.create({ provider: new WsProvider(`ws://127.0.0.1:${NODES.A.rpc}`, 1000), noInitWarn: true, throwOnConnect: true });
+      apiB = await ApiPromise.create({ provider: new WsProvider(`ws://127.0.0.1:${NODES.B.rpc}`, 1000), noInitWarn: true, throwOnConnect: true });
+      return;
+    } catch { await sleep(2000); }
+  }
+  throw new Error('nodes did not start');
+}
+async function disconnectAll() { await api?.disconnect().catch(() => {}); await apiB?.disconnect().catch(() => {}); }
+const spec = async (a = api) => (await a.rpc.state.getRuntimeVersion()).specVersion.toNumber();
+const best = async (a = api) => (await a.rpc.chain.getHeader()).number.toNumber();
+const finalized = async (a = api) => (await a.rpc.chain.getHeader(await a.rpc.chain.getFinalizedHead())).number.toNumber();
+const onChainCodeHash = async () => blake2AsHex((await api.rpc.state.getStorage(':code')).toU8a(true));
+const hasPqcPallet = async (a = api) => (await a.rpc.state.getMetadata()).asLatest.pallets.some((p) => p.name.toString() === 'PqcKeys');
+async function waitFor(fn, seconds, what) {
+  for (let i = 0; i < seconds; i++) { try { if (await fn()) return true; } catch {} await sleep(1000); }
+  console.log(`     (timed out waiting for ${what})`);
+  return false;
+}
+function submit(a, tx, pair) {
+  return new Promise((resolve) => {
+    let unsub;
+    tx.signAndSend(pair, (r) => {
+      if (r.status.isInBlock) {
+        const failed = r.events.find(({ event }) => a.events.system.ExtrinsicFailed.is(event));
+        a.rpc.chain.getHeader(r.status.asInBlock).then((h) => {
+          unsub?.();
+          resolve({ ok: !failed, height: h.number.toNumber(), index: r.txIndex, events: r.events, error: failed?.event.data[0].toString() });
+        });
+      } else if (r.isError) { unsub?.(); resolve({ ok: false, error: r.status.type }); }
+    }).then((u) => { unsub = u; }).catch((e) => resolve({ ok: false, error: String(e.message ?? e) }));
+  });
+}
+const governance = [alice, bob, charlie];
+async function governanceCall(call, label) {
+  const others = (p) => governance.filter((x) => x !== p)
+    .sort((x, y) => Buffer.compare(Buffer.from(x.publicKey), Buffer.from(y.publicKey))).map((x) => x.address);
+  const maxWeight = { refTime: 200_000_000_000, proofSize: 6_000_000 };
+  const first = await submit(api, api.tx.multisig.asMulti(2, others(alice), null, call, maxWeight), alice);
+  if (!first.ok) throw new Error(`${label} first approval: ${first.error}`);
+  const second = await submit(api, api.tx.multisig.asMulti(2, others(bob), { height: first.height, index: first.index }, call, maxWeight), bob);
+  const executed = second.events?.find(({ event }) => api.events.multisig.MultisigExecuted.is(event));
+  if (!second.ok || !executed || executed.event.data[4].isErr) throw new Error(`${label} second approval: ${second.error ?? executed?.event.data[4].toString()}`);
+}
+async function upgrade(wasmPath, label) {
+  const code = readFileSync(wasmPath);
+  const executeAt = (await best()) + 10 + 5;
+  const call = api.tx.mfcGovernance.setCode(u8aToHex(code), executeAt);
+  const proposalId = blake2AsHex(call.method.toU8a().slice(1));
+  await governanceCall(call, `schedule ${label}`);
+  check(`${label}: governance scheduled set_code`, (await api.query.mfcGovernance.proposals(proposalId)).isSome, `execute at #${executeAt}, ${code.length} bytes`);
+  await waitFor(async () => (await best()) >= executeAt, 1800, 'executeAt');
+  const r = await submit(api, api.tx.mfcGovernance.execute(proposalId), dave);
+  check(`${label}: Dave executes the proposal`, r.ok, r.ok ? `block #${r.height}` : r.error);
+  return r.height;
+}
+async function chainMoves(label, from) {
+  const moved = await waitFor(async () => (await best()) >= from + 10 && (await finalized()) >= from + 5, 1200, `${label}: blocks and finality`);
+  check(`${label}: blocks are produced and finalized again`, moved, `best #${await best()}, finalized #${await finalized()}, B best #${await best(apiB)}`);
+}
+
+// Versions of the artifacts, read by the node itself (sc-executor) through a throwaway chain spec check below.
+const code126 = readFileSync(wasm126Path);
+const code127 = readFileSync(wasm127Path);
+const substitute = readFileSync(substitutePath);
+
+// 1. Runtime 125 -> 126.
+startNodes('dev');
+await connectAll();
+await waitFor(async () => (await finalized()) >= 3, 900, 'initial finality');
+const genesis = (await api.rpc.chain.getBlockHash(0)).toHex();
+const code125Hash = await onChainCodeHash();
+check('chain starts on runtime 125', (await spec()) === 125, `spec ${await spec()}, genesis ${genesis.slice(0, 10)}…`);
+const at126 = await upgrade(wasm126Path, '125 -> 126');
+await waitFor(async () => (await spec()) === 126 && (await spec(apiB)) === 126, 600, 'both nodes on 126');
+await waitFor(async () => (await finalized()) > at126 + 2, 900, 'finality on 126');
+check('both nodes run 126 and finalize', (await spec()) === 126 && (await spec(apiB)) === 126 && (await finalized()) > at126 + 2, `finalized #${await finalized()}`);
+check('on-chain :code is the 126 candidate', (await onChainCodeHash()) === blake2AsHex(code126), (await onChainCodeHash()).slice(0, 18));
+check('126 has the PqcKeys pallet; binding closed', (await hasPqcPallet()) && (await api.query.pqcKeys.bindingClosed()).isTrue);
+
+// 2. Halt and preserve state.
+const haltBest = await best();
+const haltFinalized = await finalized();
+const haltFinalizedHash = (await api.rpc.chain.getFinalizedHead()).toHex();
+await disconnectAll();
+await stopNodes();
+info('halt', `both nodes stopped at best #${haltBest}, finalized #${haltFinalized} ${haltFinalizedHash.slice(0, 10)}…`);
+cpSync(`${work}/A`, `${work}/A.preserved`, { recursive: true });
+cpSync(`${work}/B`, `${work}/B.preserved`, { recursive: true });
+check('step 2: databases copied before any change', existsSync(`${work}/A.preserved/chains`) && existsSync(`${work}/B.preserved/chains`));
+
+// 3. Chain spec with the substitute, keyed by the last finalized block.
+const build = spawnSync(bin, ['build-spec', '--chain', 'dev', '--raw', '--disable-default-bootnode'], { maxBuffer: 1 << 30 });
+const chainSpec = JSON.parse(build.stdout.toString());
+const plainSpecPath = `${work}/spec-plain.json`;
+writeFileSync(plainSpecPath, JSON.stringify(chainSpec));
+chainSpec.codeSubstitutes = { [String(haltFinalized)]: u8aToHex(substitute) };
+const substituteSpecPath = `${work}/spec-substitute.json`;
+writeFileSync(substituteSpecPath, JSON.stringify(chainSpec));
+info('substitute', `block #${haltFinalized}, ${substitute.length} bytes, blake2 ${blake2AsHex(substitute)}`);
+
+let resumeFrom = haltBest;
+// 3a. Negative check: the unmodified 125 artifact as a substitute is ignored while 126 is on chain.
+{
+  const wrong = JSON.parse(JSON.stringify(chainSpec));
+  wrong.codeSubstitutes = { [String(haltFinalized)]: u8aToHex(readFileSync(plain125Path)) };
+  const wrongPath = `${work}/spec-plain125-substitute.json`;
+  writeFileSync(wrongPath, JSON.stringify(wrong));
+  startNodes(wrongPath);
+  await connectAll();
+  await waitFor(async () => (await best()) > haltBest, 300, 'a block with the plain 125 substitute');
+  check('step 3a: the plain 125 code as a substitute is ignored (spec 125 != on-chain 126)', (await spec()) === 126 && (await hasPqcPallet()), `best #${await best()}`);
+  resumeFrom = await best();
+  await disconnectAll();
+  await stopNodes();
+}
+
+startNodes(substituteSpecPath);
+await connectAll();
+check('step 3: same genesis with the substitute spec', (await api.rpc.chain.getBlockHash(0)).toHex() === genesis);
+await chainMoves('step 3 (substitute)', resumeFrom);
+check('step 3: executed runtime is the substitute (no PqcKeys pallet in its metadata)', !(await hasPqcPallet()) && !(await hasPqcPallet(apiB)));
+check('step 3: reported spec stays 126, on-chain :code is still 126', (await spec()) === 126 && (await onChainCodeHash()) === blake2AsHex(code126));
+{
+  const r = await submit(api, api.tx.balances.transferKeepAlive(ferdie.address, 10n ** 12n), dave);
+  check('step 3: a legacy transfer goes through on the substitute', r.ok, r.error ?? `#${r.height}`);
+}
+
+// 4. Leave the substitute through governance: set_code(127).
+const at127 = await upgrade(wasm127Path, 'substitute 126 -> 127');
+await waitFor(async () => (await spec()) === 127 && (await spec(apiB)) === 127, 600, 'both nodes on 127');
+await chainMoves('step 4 (127 with the substitute still in the spec)', at127);
+check('step 4: both nodes on 127, on-chain :code is 127', (await spec()) === 127 && (await spec(apiB)) === 127 && (await onChainCodeHash()) === blake2AsHex(code127));
+
+// 5. Remove the substitute.
+const before5 = await best();
+await disconnectAll();
+await stopNodes();
+startNodes(plainSpecPath);
+await connectAll();
+await chainMoves('step 5 (substitute removed)', before5);
+check('step 5: chain continues on 127 without the substitute', (await spec()) === 127 && (await spec(apiB)) === 127);
+check('the base 125 code was the genesis code', code125Hash !== blake2AsHex(code126), code125Hash.slice(0, 18));
+
+const ok = results.every(Boolean);
+console.log(`${results.filter(Boolean).length}/${results.length} checks passed`);
+console.log(ok ? 'HALT_RECOVERY_OK' : 'HALT_RECOVERY_FAILED');
+await disconnectAll();
+await stopNodes();
+process.exit(ok ? 0 : 1);

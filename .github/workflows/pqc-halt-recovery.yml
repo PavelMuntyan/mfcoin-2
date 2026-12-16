@@ -1,0 +1,83 @@
+name: PQC halt recovery rehearsal (codeSubstitutes)
+
+# §4.3 of docs/PQC-V12-FIPS204.md: if Testnet 2 stops producing blocks after runtime 126, restart the
+# nodes with a codeSubstitutes entry, then leave it through a governance upgrade to 127. The substitute
+# must carry spec_version 126 (Substrate keys substitutes by spec_version), so it is runtime 125's code
+# rebuilt with spec_version 126. All runtimes use devnet-fast-governance (10-block SetCode delay).
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [pqc-on-125-v12]
+    paths:
+      - .github/workflows/pqc-halt-recovery.yml
+      - scripts/pqc-devnet-halt.mjs
+
+env:
+  ROLLBACK_REF: pqc-rehearsal-rollback-125
+
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/free-disk-space
+      - uses: ./.github/actions/ubuntu-dependencies
+      - name: Check out the base, substitute and rollback trees
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$ROLLBACK_REF"
+          base=$(git rev-parse "FETCH_HEAD~2")
+          git worktree add -q ../base "$base"
+          git worktree add -q ../substitute "$base"
+          git worktree add -q ../rollback FETCH_HEAD
+          grep -q '	spec_version: 125,' ../substitute/runtime/src/lib.rs
+          sed -i 's/	spec_version: 125,/	spec_version: 126,/' ../substitute/runtime/src/lib.rs
+          git -C ../substitute diff --stat
+          echo "base $base, rollback $(git rev-parse FETCH_HEAD), pqc $(git rev-parse HEAD); substitute = base with spec_version 126" | tee halt-sources.txt
+      - name: Build
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/../target
+        run: |
+          set -euo pipefail
+          out=$GITHUB_WORKSPACE/../bin; mkdir -p "$out"
+          wasm=$CARGO_TARGET_DIR/release/wbuild/solochain-template-runtime/solochain_template_runtime.compact.compressed.wasm
+          (cd ../base && cargo +1.88.0 build --release --locked -p solochain-template-node --features solochain-template-runtime/devnet-fast-governance)
+          cp "$CARGO_TARGET_DIR/release/solochain-template-node" "$out/node-125"
+          cp "$wasm" "$out/runtime-125.wasm"
+          (cd ../substitute && cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance)
+          cp "$wasm" "$out/runtime-125-as-126-substitute.wasm"
+          (cd ../rollback && cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance)
+          cp "$wasm" "$out/runtime-127-rollback.wasm"
+          cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance
+          cp "$wasm" "$out/runtime-126-pqc.wasm"
+          (cd "$out" && sha256sum * | tee "$GITHUB_WORKSPACE/halt-artifacts.txt")
+        timeout-minutes: 200
+      - name: Run the rehearsal
+        run: |
+          set -euo pipefail
+          cd scripts
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund @polkadot/api@16.4.4 @polkadot/keyring@13.5.5 @polkadot/util@13.5.5 @polkadot/util-crypto@13.5.5 >/dev/null
+          b=$GITHUB_WORKSPACE/../bin
+          node pqc-devnet-halt.mjs "$b/node-125" "$b/runtime-126-pqc.wasm" "$b/runtime-127-rollback.wasm" \
+            "$b/runtime-125-as-126-substitute.wasm" /tmp/pqc-halt "$b/runtime-125.wasm" 2>&1 | grep -v "API/INIT" | tee "$GITHUB_WORKSPACE/halt.txt"
+          grep -q '^HALT_RECOVERY_OK' "$GITHUB_WORKSPACE/halt.txt"
+        timeout-minutes: 90
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p out
+          cp halt-*.txt halt.txt out/ 2>/dev/null || true
+          cp /tmp/pqc-halt/*.log /tmp/pqc-halt/spec-*.json out/ 2>/dev/null || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: pqc-halt-recovery
+          path: out/
