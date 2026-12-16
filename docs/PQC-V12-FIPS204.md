@@ -172,6 +172,9 @@ chain spec with the substitute once the key block is known, so step 3 takes minu
 `/home/runner/work/mf-life/mf-life`. The same job reproduces runtime 125 (`0xf315c2ad…`) first.
 563,492 bytes, Blake2-256 `0x02c3fbb27357732f65f57efbbb5313713c1c325e0d7e605d0037ecf6c4595634`,
 SHA-256 `6f42c4b6623006f2cde786591c41064ac9d4422e2e5c5f6c325c2a16879d418a`, spec_version 126 read from the Wasm.
+Reproduced byte for byte outside GitHub by the second reviewer on 2026-12-16 (own Linux server, Ubuntu 24.04,
+Rust 1.88.0, `CARGO_HOME=/home/runner/.cargo`, `RUSTUP_HOME=/home/runner/.rustup`), together with runtime 125
+(`0xf315c2ad…`) and the 126 candidate (`0xa06495be…` from `6f8f128`).
 
 **Rehearsal of 2026-12-16 (CI run 49793089458, source `597925f`): 24/24, `HALT_RECOVERY_OK`.** As below, plus:
 substitute keyed at halt best + 1 (#93); the plain-125 negative check on a throwaway copy; node B must follow;
