@@ -68,6 +68,7 @@ jobs:
           swap-storage: false
       - name: Install Rust compilation prerequisites
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
           sudo apt update
           sudo apt install -y protobuf-compiler llvm-dev libclang-dev clang zstd
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt,clippy,rust-src --target wasm32-unknown-unknown

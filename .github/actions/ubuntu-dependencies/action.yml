@@ -7,6 +7,9 @@ runs:
     - name: Rust compilation prerequisites (Ubuntu)
       if: contains(matrix.os, 'ubuntu')
       run: |
+        # Some runner images ship a packages.microsoft.com source that returns 403 and fails apt update;
+        # nothing here comes from it.
+        sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
         sudo apt update
         sudo apt install -y \
           protobuf-compiler \
