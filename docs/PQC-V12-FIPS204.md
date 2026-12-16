@@ -53,15 +53,18 @@ Node 1 (Intel Xeon E3-1240 v3, Main Net validator V1), CI bench binary from `666
 | `set_binding_closed` | 18.8 | **19.4** | 18.52 | 18.11 | 18.77 / **18.97** | 21.4 |
 | `check_legacy` | 5.6 | **6.6** | **6.603** | **6.744** | 5.574 / **7.021** | 7.8 |
 
-Bold: above the code weight. Seven of ten calls exceeded their weight in at least one run, by up to 9 %
-(`rotate_pqc_key`) and 20 % (`check_legacy`, 1 µs). The 0.5.0 run of the same day already exceeded six of them, and
+Bold: above the code weight. Seven of ten calls exceeded their weight in at least one run: `rotate_pqc_key` by
+8.65 %, `check_hybrid` by 6.97 %, and `check_legacy` by 20.43 % in the three 0.5.1 runs and 25.38 % over all five
+(1.4 µs; corrected 2026-12-16 after the review, the first text said "up to 9 %"). The 0.5.0 run of the same day already exceeded six of them, and
 the 0.5.1 median of `check_hybrid` (455.4) equals the 0.5.0 values, so this is the run-to-run spread of a live
 validator, not a 0.5.1 slowdown. Taking a single run as the weight (as `931ffa9` did) leaves no margin for it.
 
 Fix (`6f8f128`, `pallets/pqc-keys/src/weights.rs` only): each weight = the largest of the five Node 1 runs + 10 %,
 rounded up to 0.1 µs. Effects: a hybrid transaction is about 80 µs heavier, so its fee rises accordingly (the
-11.5 fee decision should use the new weight) and a block holds about 15 % fewer hybrid transactions than the
-1,000 measured in the readiness §8; `check_legacy` adds 2.2 µs to every transaction. Storage counts and proof
+11.5 fee decision should use the new weight) and a block holds 949 hybrid reference transactions instead of the
+1,000 measured in the readiness §8, 5.1 % fewer (`TransactionPaymentApi_query_info` on the candidate, review of
+2026-12-16; the first text estimated 15 %); the fee of the reference hybrid transaction rises by 0.000000799 MFC,
+about 0.0023 %; `check_legacy` adds 2.2 µs to every transaction. Storage counts and proof
 sizes are unchanged. Because the weights are in the runtime, the candidate hash changes (§4.2).
 
 New candidate from `6f8f128` (CI run 49643778612): **spec 126 / tx 2, 591,515 bytes, Blake2-256
@@ -136,10 +139,14 @@ The normal rollback (127 through 2-of-3 and 28,800 blocks) needs block productio
 2. **Preserve state.** Stop the four Testnet 2 validators and the archive node; copy their databases and the
    last finalized block hash before any change.
 3. **Recover without governance.** Restart the nodes with a `codeSubstitutes` entry in the Testnet 2 chain spec,
-   keyed by **the first block that will be built with it: the highest best block over all Testnet 2 nodes at the
-   halt + 1** (PoW forks at the tip can leave the nodes at different heights; any canonical block at or above the
-   key that was executed by 126 would make a syncing node with the substitute diverge). Before the restart, check
-   that every node resumes from a block below the key,
+   keyed by **K = the highest best block over all Testnet 2 nodes at the halt**. sc-service executes a block with
+   the code chosen for its *parent's* state (`Client::execute_block` at the parent hash) and the substitute matches
+   when that state's number is ≥ K. So blocks up to K stay on 126, and block K + 1, the first block after the
+   halt, is built and imported with the substitute: the recovery does not need 126 to produce another block.
+   *Correction of 2026-12-16 (review): the earlier text keyed at best + 1, which leaves block best + 1 to 126 and
+   does not recover a chain where 126 can no longer produce it.* PoW forks at the tip can leave the nodes at
+   different heights; any canonical block above K that was executed by 126 would make a syncing node with the
+   substitute diverge. Before the restart, check that no node holds a block above K,
    holding an **emergency runtime: the runtime 125 code rebuilt with
    `spec_version` 126**. Substrate applies a substitute only while the on-chain `spec_version` equals the
    substitute's own (sc-service 0.56 `WasmSubstitutes` is keyed by spec version), so the plain 125 artifact
@@ -147,13 +154,13 @@ The normal rollback (127 through 2-of-3 and 28,800 blocks) needs block productio
    of this section named the plain 125 code.* Blocks are then produced with the old logic; governance
    schedules the regular upgrade to 127, after which the substitute no longer matches. Rules learned in the
    rehearsal of 2026-12-16:
-   - *Key.* Every block below the key was executed by the on-chain 126 code; a node that syncs later replays
-     those with 126 and the rest with the substitute. Keying at the last finalized block while later blocks were
+   - *Key.* Every block up to K was executed by the on-chain 126 code; a node that syncs later replays those with
+     126 and the rest with the substitute. Keying at the last finalized block while later blocks were
      already built by 126 makes every such node stop at the first of them (state root mismatch).
    - *Poison block on one node* (reviewer's note, final verification 2026-12-16). If the halt is caused by a
      non-finalized block B that only one node has (for example a block the others reject), that node is first
      reverted, after the database copy of step 2, to the highest valid block H the nodes share (at least the last
-     finalized block) with the node's `revert` subcommand, and the key is H + 1. B must not count as the "highest best"
+     finalized block) with the node's `revert` subcommand, and K = H. B must not count as the "highest best"
      block, otherwise the substituted range would start after a block the other nodes never execute.
    - *The substitute stays in the published Testnet 2 spec for good.* A node without it cannot pass the
      substituted range. It may be dropped only locally, on nodes that already passed it.
@@ -184,13 +191,15 @@ Rust 1.88.0, `CARGO_HOME=/home/runner/.cargo`, `RUSTUP_HOME=/home/runner/.rustup
 **Staged on the Testnet 2 nodes (2026-12-16, not in use):** `/opt/mfcoin-testnet2/emergency-126/` on Nodes 1–4
 (`/opt/t2/emergency-126/` on the GPU miner) holds the Wasm above, `README.txt` and `make-substitute-spec.py KEY [SPEC]`.
 The script and README are published byte for byte as `scripts/make-substitute-spec.py`
-(SHA-256 `d5fa993273d18f229e6c56b3e7e84056394fd0e428c20a0de7a7aa536bb912f0`) and `scripts/emergency-126-README.txt`.
+(first version SHA-256 `d5fa9932…12f0`; after the key correction of 2026-12-16 only its usage text changed,
+new SHA-256 `958ccfb039f027d3760e0870c3704c49104e6d913d3df12bdbd845b0c3580512`; the copies staged on the nodes are
+replaced with it) and `scripts/emergency-126-README.txt`.
 The script refuses a Wasm whose SHA-256 or Blake2-256 differs from the published values, a spec whose id is not
 `mfcoin2-testnet-2` and a spec that already has `codeSubstitutes`; it writes `<spec>.substitute-KEY.json` and prints
 its SHA-256. A trial run with KEY 999999 on a copy of the spec gave the same output hash on all five machines.
 
 **Rehearsal of 2026-12-16 (CI run 49793089458, source `597925f`): 24/24, `HALT_RECOVERY_OK`.** As below, plus:
-substitute keyed at halt best + 1 (#93); the plain-125 negative check on a throwaway copy; node B must follow;
+substitute keyed at halt best + 1 (#93; superseded: the key is now the highest best itself, see below); the plain-125 negative check on a throwaway copy; node B must follow;
 a client connected before the key gets "bad signature" (transaction_version 2), after reconnecting it uses 1 and
 a transfer goes through; no PqcKeys storage after 127 on this path; a fresh node with the substitute spec syncs
 from genesis to the same block hashes (inside the substituted range too) and runs 127; a fresh node without it

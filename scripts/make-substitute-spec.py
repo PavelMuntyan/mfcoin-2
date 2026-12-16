@@ -3,7 +3,8 @@
 
   python3 make-substitute-spec.py KEY [CHAIN_SPEC]
 
-KEY = the HIGHEST best block over all Testnet 2 nodes at the halt + 1 (the first block built with the substitute).
+KEY = the HIGHEST best block over all Testnet 2 nodes at the halt (blocks from KEY + 1 run the substitute:
+the substitute is chosen for a block when its parent's number is >= KEY).
 Refuses to run if the emergency runtime file is not the published one. Writes <spec>.substitute-KEY.json next to
 the spec and prints its SHA-256. Using it needs the node preflight manifest updated (new spec hash), and the
 substitute then stays in the published Testnet 2 spec for good. After the restart, reconnect or restart every

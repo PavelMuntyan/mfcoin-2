@@ -10,10 +10,14 @@
 // plain 125 code would not have been used.
 //
 // 1. Runtime 125, governance upgrade to 126 (devnet-fast-governance: 10-block delay).
-// 2. "Halt": both nodes stop. Their databases are copied before any change.
-// 3. Restart with codeSubstitutes {K: SUBSTITUTE_126}, K = the first block that will be built with the substitute
-//    (best block at the halt + 1). Every block below K was executed by the on-chain 126 code, so a node that
-//    syncs later must execute exactly those blocks with 126 and the rest with the substitute. Blocks and finality
+// 2. "Halt": the nodes stop at different heights (B first, A two or more blocks later). Their databases are copied
+//    before any change.
+// 3. Restart with codeSubstitutes {K: SUBSTITUTE_126}, K = the HIGHEST best block over all nodes at the halt.
+//    sc-service executes a block with the code chosen for its PARENT's state (Client::execute_block at the parent
+//    hash) and the substitute matches when that state's number is >= K, so blocks up to K stay on 126 and block
+//    K + 1, the first block after the halt, is built and imported with the substitute: the recovery does not need
+//    126 to produce one more block (review of 2026-12-16; the earlier K = best + 1 left block best + 1 to 126).
+//    The script reads the runtime version at K - 1 and at K to show which code is chosen. Blocks and finality
 //    continue, the executed runtime is the substitute (no PqcKeys pallet in its metadata) while the
 //    on-chain :code is still 126, and a legacy transfer goes through.
 // 4. Governance schedules set_code(127) on the substitute; after it the substitute no longer matches.
@@ -171,27 +175,35 @@ check('both nodes run 126 and finalize', (await spec()) === 126 && (await spec(a
 check('on-chain :code is the 126 candidate', (await onChainCodeHash()) === blake2AsHex(code126), (await onChainCodeHash()).slice(0, 18));
 check('126 has the PqcKeys pallet; binding closed', (await hasPqcPallet()) && (await api.query.pqcKeys.bindingClosed()).isTrue);
 
-// 2. Halt and preserve state.
+// 2. Halt at different heights and preserve state: B stops first, A only after two more blocks.
+const bBest = await best(apiB);
+await apiB.disconnect().catch(() => {});
+procs.B.kill('SIGINT');
+await new Promise((r) => (procs.B.exitCode !== null ? r() : procs.B.once('exit', r)));
+delete procs.B;
+await waitFor(async () => (await best()) >= bBest + 2, 600, 'A two blocks ahead of B');
 const haltBest = await best();
 const haltFinalized = await finalized();
 const haltFinalizedHash = (await api.rpc.chain.getFinalizedHead()).toHex();
+const haltBestHash = (await api.rpc.chain.getBlockHash(haltBest)).toHex();
 await disconnectAll();
 await stopNodes();
-info('halt', `both nodes stopped at best #${haltBest}, finalized #${haltFinalized} ${haltFinalizedHash.slice(0, 10)}…`);
+info('halt', `B stopped at best #${bBest}, A at best #${haltBest}, finalized #${haltFinalized} ${haltFinalizedHash.slice(0, 10)}…`);
+check('step 2: the nodes stopped at different heights', haltBest > bBest, `A #${haltBest}, B #${bBest}`);
 cpSync(`${work}/A`, `${work}/A.preserved`, { recursive: true });
 cpSync(`${work}/B`, `${work}/B.preserved`, { recursive: true });
 check('step 2: databases copied before any change', existsSync(`${work}/A.preserved/chains`) && existsSync(`${work}/B.preserved/chains`));
 
-// 3. Chain spec with the substitute, keyed by the last finalized block.
+// 3. Chain spec with the substitute, keyed by the highest best block over all nodes.
 const build = spawnSync(bin, ['build-spec', '--chain', 'dev', '--raw', '--disable-default-bootnode'], { maxBuffer: 1 << 30 });
 const chainSpec = JSON.parse(build.stdout.toString());
 const plainSpecPath = `${work}/spec-plain.json`;
 writeFileSync(plainSpecPath, JSON.stringify(chainSpec));
-const substituteKey = haltBest + 1;
+const substituteKey = Math.max(haltBest, bBest);
 chainSpec.codeSubstitutes = { [String(substituteKey)]: u8aToHex(substitute) };
 const substituteSpecPath = `${work}/spec-substitute.json`;
 writeFileSync(substituteSpecPath, JSON.stringify(chainSpec));
-info('substitute', `from block #${substituteKey} (halt best #${haltBest} + 1), ${substitute.length} bytes, blake2 ${blake2AsHex(substitute)}`);
+info('substitute', `key #${substituteKey} (highest best at the halt): blocks from #${substituteKey + 1} on run the substitute, ${substitute.length} bytes, blake2 ${blake2AsHex(substitute)}`);
 
 const resumeFrom = haltBest;
 // 3a. Negative check on a throwaway copy of A's database (the real chain gets no blocks from it): the unmodified
@@ -215,6 +227,17 @@ startNodes(substituteSpecPath);
 await connectAll();
 check('step 3: same genesis with the substitute spec', (await api.rpc.chain.getBlockHash(0)).toHex() === genesis);
 await chainMoves('step 3 (substitute)', resumeFrom);
+{
+  // Which code each state selects: the parent of block K is K - 1 (126, tx 2); the parent of block K + 1 is K
+  // (the substitute, tx 1). Block K + 1 is the first block produced after the halt.
+  const before = await api.rpc.state.getRuntimeVersion(await api.rpc.chain.getBlockHash(substituteKey - 1));
+  const at = await api.rpc.state.getRuntimeVersion(haltBestHash);
+  const next = await api.rpc.chain.getHeader(await api.rpc.chain.getBlockHash(substituteKey + 1));
+  check('step 3: state #K-1 selects 126 (tx 2) and state #K the substitute (tx 1), so block #K+1, the first after the halt, is built by the substitute',
+    before.transactionVersion.toNumber() === 2 && at.specVersion.toNumber() === 126 && at.transactionVersion.toNumber() === 1 && next.parentHash.toHex() === haltBestHash,
+    `#${substituteKey - 1}: spec ${before.specVersion} tx ${before.transactionVersion}; #${substituteKey}: spec ${at.specVersion} tx ${at.transactionVersion}`);
+  check('step 3: B, stopped lower, imported A\'s remaining 126 blocks and follows', (await best(apiB)) > substituteKey && (await apiB.rpc.chain.getBlockHash(substituteKey)).toHex() === haltBestHash, `B best #${await best(apiB)}`);
+}
 check('step 3: executed runtime is the substitute (no PqcKeys pallet in its metadata)', !(await hasPqcPallet()) && !(await hasPqcPallet(apiB)));
 check('step 3: reported spec stays 126, on-chain :code is still 126', (await spec()) === 126 && (await onChainCodeHash()) === blake2AsHex(code126));
 // The substitute reports spec 126 but runtime 125's transaction_version, while the blocks below the key report
@@ -271,7 +294,7 @@ check('step 5: chain continues on 127 without the substitute', (await spec()) ==
   const dSynced = await waitFor(async () => (await best(apiD)) >= target, 600, 'node D sync (no substitute)');
   info('step 6: a new node WITHOUT the substitute', dSynced
     ? `also synced to #${await best(apiD)} (the substituted blocks gave the same state with the 126 code)`
-    : `stopped at #${await best(apiD)} (substituted range starts at #${substituteKey}): the substitute must stay in the published spec`);
+    : `stopped at #${await best(apiD)} (substituted range starts at #${substituteKey + 1}): the substitute must stay in the published spec`);
   await apiD.disconnect().catch(() => {});
 }
 check('the base 125 code was the genesis code', code125Hash !== blake2AsHex(code126), code125Hash.slice(0, 18));
