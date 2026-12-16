@@ -136,20 +136,45 @@ The normal rollback (127 through 2-of-3 and 28,800 blocks) needs block productio
 2. **Preserve state.** Stop the four Testnet 2 validators and the archive node; copy their databases and the
    last finalized block hash before any change.
 3. **Recover without governance.** Restart the nodes with a `codeSubstitutes` entry in the Testnet 2 chain spec,
-   keyed by the last finalized block, holding an **emergency runtime: the runtime 125 code rebuilt with
+   keyed by **the first block that will be built with it (the best block of the chain kept at the halt + 1)**,
+   holding an **emergency runtime: the runtime 125 code rebuilt with
    `spec_version` 126**. Substrate applies a substitute only while the on-chain `spec_version` equals the
    substitute's own (sc-service 0.56 `WasmSubstitutes` is keyed by spec version), so the plain 125 artifact
    (`f315c2ad…`, spec 125) would be ignored while 126 is on chain. *Correction of 2026-12-16: the first version
    of this section named the plain 125 code.* Blocks are then produced with the old logic; governance
-   schedules the regular upgrade to 127, after which the substitute no longer matches and is removed.
+   schedules the regular upgrade to 127, after which the substitute no longer matches. Rules learned in the
+   rehearsal of 2026-12-16:
+   - *Key.* Every block below the key was executed by the on-chain 126 code; a node that syncs later replays
+     those with 126 and the rest with the substitute. Keying at the last finalized block while later blocks were
+     already built by 126 makes every such node stop at the first of them (state root mismatch).
+   - *The substitute stays in the published Testnet 2 spec for good.* A node without it cannot pass the
+     substituted range. It may be dropped only locally, on nodes that already passed it.
+   - *Signing clients reconnect.* The substitute reports spec 126 but the transaction_version of 125 (1, while
+     126 has 2). A client that read the version before the key keeps signing with 2 and gets "bad signature",
+     because spec_version did not change. The relayer, the faucet, operator scripts and wallets are restarted or
+     reconnected right after the substitute takes over, and again after 127.
 4. **Fallback.** If the substitute does not restore block production, Testnet 2 is relaunched from a state export
    of the last finalized block before 126, and the incident is published.
 
 Before the vote, the emergency runtime is built reproducibly from the 125 source with only `spec_version`
-changed, its hash is published, and it is placed on the Testnet 2 nodes with a ready chain spec, so step 3
-takes minutes.
+changed, its hash is published, and it is placed on the Testnet 2 nodes together with a script that writes the
+chain spec with the substitute once the key block is known, so step 3 takes minutes.
 
-**Rehearsal (CI run 49713436894, `scripts/pqc-devnet-halt.mjs`, source `pqc-on-125-v12` `3d82b4f`):
+**Emergency runtime (CI run 49765763428, workflow `build-emergency-126.yml`):** 3be879c with only
+`spec_version: 125` → `126` (checked by the job), no devnet features, Rust 1.88.0, build path
+`/home/runner/work/mf-life/mf-life`. The same job reproduces runtime 125 (`0xf315c2ad…`) first.
+563,492 bytes, Blake2-256 `0x02c3fbb27357732f65f57efbbb5313713c1c325e0d7e605d0037ecf6c4595634`,
+SHA-256 `6f42c4b6623006f2cde786591c41064ac9d4422e2e5c5f6c325c2a16879d418a`, spec_version 126 read from the Wasm.
+
+**Rehearsal of 2026-12-16 (CI run 49793089458, source `597925f`): 24/24, `HALT_RECOVERY_OK`.** As below, plus:
+substitute keyed at halt best + 1 (#93); the plain-125 negative check on a throwaway copy; node B must follow;
+a client connected before the key gets "bad signature" (transaction_version 2), after reconnecting it uses 1 and
+a transfer goes through; no PqcKeys storage after 127 on this path; a fresh node with the substitute spec syncs
+from genesis to the same block hashes (inside the substituted range too) and runs 127; a fresh node without it
+stops at #93, the first substituted block. Run 49765763337 (keyed at the last finalized block) found the key
+rule: 19/23.
+
+**First rehearsal (CI run 49713436894, `scripts/pqc-devnet-halt.mjs`, source `pqc-on-125-v12` `3d82b4f`):
 20/20 checks, `HALT_RECOVERY_OK`.** Two nodes on a dev chain (devnet-fast-governance): governance upgrade 125 → 126;
 both nodes stopped at best #90, finalized #88, and their databases copied; a substitute with the plain 125 code
 is ignored (the chain stays on 126 with the PqcKeys pallet); with the 125-as-126 substitute keyed at #88 the
