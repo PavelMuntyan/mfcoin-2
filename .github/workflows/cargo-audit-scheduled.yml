@@ -1,0 +1,59 @@
+name: cargo audit (scheduled, PQC branches)
+
+# GitHub runs `schedule` only from the default branch, so the weekly audit of the PQC branches lives here
+# (PQC review 2026-12-16, L02 Medium). Each target branch is checked out and every Cargo.lock is audited
+# against the RustSec database. The job turns red only for an advisory against a package of the PQC
+# stack, or for any advisory in the wallet / verifier module lockfiles; the full report is an artifact.
+# The node lockfiles carry known upstream Substrate advisories that are tracked separately.
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 5 * * 1'
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: [main, pqc-on-125-v12, pqc-lab-v12]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ matrix.branch }}
+      - name: Install cargo-audit
+        run: (cd /tmp && rustup toolchain install stable --profile minimal && cargo +stable install cargo-audit --locked --version 0.23.0)
+      - name: Audit every lockfile; fail on PQC advisories
+        env:
+          PQC_PACKAGES: 'fips204 libcrux-ml-dsa ml-dsa hkdf sha2 sha3 zeroize rand_core getrandom'
+          PQC_LOCKFILES: 'pqc-lab/wasm-wallet/Cargo.lock pqc-lab/wasm-verify/Cargo.lock'
+        run: |
+          set -u
+          mkdir -p audit-report
+          status=0
+          for lock in $(git ls-files '*Cargo.lock'); do
+            name=$(echo "$lock" | tr '/' '_')
+            cargo audit --file "$lock" --json > "audit-report/$name.json" || true
+            ids=$(jq -r '.vulnerabilities.list[] | "\(.advisory.id) \(.package.name) \(.package.version)"' "audit-report/$name.json")
+            echo "== $lock: $(echo -n "$ids" | grep -c . || true) advisories"
+            [ -n "$ids" ] && echo "$ids"
+            if echo " $PQC_LOCKFILES " | grep -q " $lock " && [ -n "$ids" ]; then
+              echo "::error file=$lock::advisory in a PQC module lockfile"; status=1
+            fi
+            for pkg in $PQC_PACKAGES; do
+              if echo "$ids" | awk '{print $2}' | grep -qx "$pkg"; then
+                echo "::error file=$lock::advisory against PQC package $pkg"; status=1
+              fi
+            done
+          done
+          exit $status
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: cargo-audit-${{ matrix.branch }}
+          path: audit-report
