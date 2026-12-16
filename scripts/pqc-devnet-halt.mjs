@@ -217,7 +217,18 @@ check('step 3: same genesis with the substitute spec', (await api.rpc.chain.getB
 await chainMoves('step 3 (substitute)', resumeFrom);
 check('step 3: executed runtime is the substitute (no PqcKeys pallet in its metadata)', !(await hasPqcPallet()) && !(await hasPqcPallet(apiB)));
 check('step 3: reported spec stays 126, on-chain :code is still 126', (await spec()) === 126 && (await onChainCodeHash()) === blake2AsHex(code126));
+// The substitute reports spec 126 but runtime 125's transaction_version, while the blocks below the key report
+// 126's. A client that read the version before the key keeps signing with the wrong one ("bad signature")
+// because spec_version did not change: every signing client (relayer, faucet, scripts, wallets) must reconnect
+// after the substitute takes over.
 {
+  const staleTx = api.runtimeVersion.transactionVersion.toNumber();
+  const stale = await submit(api, api.tx.balances.transferKeepAlive(ferdie.address, 10n ** 12n), dave);
+  await disconnectAll();
+  await connectAll();
+  const freshTx = api.runtimeVersion.transactionVersion.toNumber();
+  info('step 3: transaction_version', `client connected before the key: ${staleTx} (${stale.ok ? 'accepted' : stale.error}); after reconnecting: ${freshTx}`);
+  check('step 3: after reconnecting, the client uses the substitute\'s transaction_version', freshTx !== 2 || staleTx === freshTx, `tx ${freshTx}`);
   const r = await submit(api, api.tx.balances.transferKeepAlive(ferdie.address, 10n ** 12n), dave);
   check('step 3: a legacy transfer goes through on the substitute', r.ok, r.error ?? `#${r.height}`);
 }
