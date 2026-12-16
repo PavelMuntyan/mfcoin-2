@@ -150,6 +150,11 @@ The normal rollback (127 through 2-of-3 and 28,800 blocks) needs block productio
    - *Key.* Every block below the key was executed by the on-chain 126 code; a node that syncs later replays
      those with 126 and the rest with the substitute. Keying at the last finalized block while later blocks were
      already built by 126 makes every such node stop at the first of them (state root mismatch).
+   - *Poison block on one node* (reviewer's note, final verification 2026-12-16). If the halt is caused by a
+     non-finalized block B that only one node has (for example a block the others reject), that node is first
+     reverted, after the database copy of step 2, to the highest valid block H the nodes share (at least the last
+     finalized block) with the node's `revert` subcommand, and the key is H + 1. B must not count as the "highest best"
+     block, otherwise the substituted range would start after a block the other nodes never execute.
    - *The substitute stays in the published Testnet 2 spec for good.* A node without it cannot pass the
      substituted range. It may be dropped only locally, on nodes that already passed it.
    - *Signing clients reconnect.* The substitute reports spec 126 but the transaction_version of 125 (1, while
