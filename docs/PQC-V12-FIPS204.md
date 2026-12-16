@@ -198,6 +198,13 @@ The script refuses a Wasm whose SHA-256 or Blake2-256 differs from the published
 `mfcoin2-testnet-2` and a spec that already has `codeSubstitutes`; it writes `<spec>.substitute-KEY.json` and prints
 its SHA-256. A trial run with KEY 999999 on a copy of the spec gave the same output hash on all five machines.
 
+**Rehearsal after the key correction (CI run 49878829653, source `c859e14`): 27/27, `HALT_RECOVERY_OK`.** The
+nodes stopped at different heights (B at #92, A at #94); key #94 = the highest best. The runtime version read at
+state #93 is 126 (tx 2) and at state #94 the substitute (tx 1), so block #95, the first block after the halt, was
+built and imported with the substitute, independent of whether 126 could have produced it. B imported A's
+remaining 126 blocks and followed; finality resumed; a fresh node with the substitute spec synced from genesis to
+the same hashes (#99 inside the substituted range, target #215); a fresh node without it stopped at #94.
+
 **Rehearsal of 2026-12-16 (CI run 49793089458, source `597925f`): 24/24, `HALT_RECOVERY_OK`.** As below, plus:
 substitute keyed at halt best + 1 (#93; superseded: the key is now the highest best itself, see below); the plain-125 negative check on a throwaway copy; node B must follow;
 a client connected before the key gets "bad signature" (transaction_version 2), after reconnecting it uses 1 and
