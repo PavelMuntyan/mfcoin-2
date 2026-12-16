@@ -43,8 +43,10 @@
 | RustSec advisories | 2, fixed in 0.5.1 | 4, all fixed; 2 of them were verification bugs | 1, fixed |
 | Wipes secrets | yes: `ZeroizeOnDrop` on keys, plus intermediates | no `zeroize` in the crate | only with the opt-in `zeroize` feature, off by default |
 
-Speed and module size in this table were measured on 0.5.0. On 0.5.1 the runtime weights were measured again
-(mfcoin-2 docs/PQC-V12-FIPS204.md, `pqc-on-125-v12`).
+Historical comparison of 2026-12-08: speed, module size and the fuzzing figures were measured on 0.5.0 and are kept
+as they were; only the version and the advisory count of `fips204` are current. On 0.5.1 the NIST vectors, nine
+million differential cases and the runtime weights were measured again (mfcoin-2 docs/PQC-V12-FIPS204.md,
+`pqc-on-125-v12`).
 
 `fips204` is the only candidate that is fast in Wasm, small and free of `unsafe`; its two advisories are fixed in the
 pinned 0.5.1 (section 5). Its
