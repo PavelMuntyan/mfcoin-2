@@ -176,6 +176,14 @@ Reproduced byte for byte outside GitHub by the second reviewer on 2026-12-16 (ow
 Rust 1.88.0, `CARGO_HOME=/home/runner/.cargo`, `RUSTUP_HOME=/home/runner/.rustup`), together with runtime 125
 (`0xf315c2ad…`) and the 126 candidate (`0xa06495be…` from `6f8f128`).
 
+**Staged on the Testnet 2 nodes (2026-12-16, not in use):** `/opt/mfcoin-testnet2/emergency-126/` on Nodes 1–4
+(`/opt/t2/emergency-126/` on the GPU miner) holds the Wasm above, `README.txt` and `make-substitute-spec.py KEY [SPEC]`.
+The script and README are published byte for byte as `scripts/make-substitute-spec.py`
+(SHA-256 `d5fa993273d18f229e6c56b3e7e84056394fd0e428c20a0de7a7aa536bb912f0`) and `scripts/emergency-126-README.txt`.
+The script refuses a Wasm whose SHA-256 or Blake2-256 differs from the published values, a spec whose id is not
+`mfcoin2-testnet-2` and a spec that already has `codeSubstitutes`; it writes `<spec>.substitute-KEY.json` and prints
+its SHA-256. A trial run with KEY 999999 on a copy of the spec gave the same output hash on all five machines.
+
 **Rehearsal of 2026-12-16 (CI run 49793089458, source `597925f`): 24/24, `HALT_RECOVERY_OK`.** As below, plus:
 substitute keyed at halt best + 1 (#93); the plain-125 negative check on a throwaway copy; node B must follow;
 a client connected before the key gets "bad signature" (transaction_version 2), after reconnecting it uses 1 and
