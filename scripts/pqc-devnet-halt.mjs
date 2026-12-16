@@ -15,20 +15,25 @@
 //    continue, the executed runtime is the substitute (no PqcKeys pallet in its metadata) while the
 //    on-chain :code is still 126, and a legacy transfer goes through.
 // 4. Governance schedules set_code(127) on the substitute; after it the substitute no longer matches.
-// 5. Restart without the substitute: the chain continues on 127.
+// 5. Restart without the substitute: the chain continues on 127. Removing it is only safe on nodes that
+//    already passed the substituted range.
+// 6. A new node C syncs from genesis with the substitute spec and reaches the same block hashes; that is why
+//    the substitute stays in the published spec for good. Node D does the same without the substitute; its
+//    result is recorded for information (blocks of the substituted range were executed by 125's code).
+// After 127 on this path no PqcKeys storage is left.
 import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { ApiPromise, WsProvider } from '@polkadot/api';
 import { Keyring } from '@polkadot/keyring';
 import { u8aToHex } from '@polkadot/util';
-import { blake2AsHex, cryptoWaitReady } from '@polkadot/util-crypto';
+import { blake2AsHex, cryptoWaitReady, xxhashAsHex } from '@polkadot/util-crypto';
 
 const [bin, wasm126Path, wasm127Path, substitutePath, work, plain125Path] = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 rmSync(work, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
 
-const NODES = { A: { rpc: 9981, p2p: 30581 }, B: { rpc: 9982, p2p: 30582 } };
+const NODES = { A: { rpc: 9981, p2p: 30581 }, B: { rpc: 9982, p2p: 30582 }, C: { rpc: 9983, p2p: 30583 }, D: { rpc: 9984, p2p: 30584 } };
 for (const [name, n] of Object.entries(NODES)) {
   n.nodeKey = `${work}/${name}.key`;
   spawnSync(bin, ['key', 'generate-node-key', '--file', n.nodeKey]);
@@ -45,6 +50,19 @@ function startNodes(chain) {
   procs.A = spawn(bin, [...common('A'), ...a], { env, stdio: ['ignore', log('A'), log('A')] });
   procs.B = spawn(bin, [...common('B'), '--chain', chain, '--disable-pow-mining', '--reserved-only',
     '--reserved-nodes', `/ip4/127.0.0.1/tcp/${NODES.A.p2p}/p2p/${NODES.A.peerId}`], { env, stdio: ['ignore', log('B'), log('B')] });
+}
+// A follower that syncs from A only (no mining, no authoring) on its own fresh database.
+function startFollower(name, chain) {
+  const env = { ...process.env, MFCOIN_GRANDPA_JUSTIFICATION_PERIOD: '1' };
+  const log = openSync(`${work}/${name}.log`, 'a');
+  procs[name] = spawn(bin, [...common(name), '--chain', chain, '--disable-pow-mining', '--reserved-only',
+    '--reserved-nodes', `/ip4/127.0.0.1/tcp/${NODES.A.p2p}/p2p/${NODES.A.peerId}`], { env, stdio: ['ignore', log, log] });
+}
+async function connectTo(name) {
+  for (let i = 0; i < 60; i++) {
+    try { return await ApiPromise.create({ provider: new WsProvider(`ws://127.0.0.1:${NODES[name].rpc}`, 1000), noInitWarn: true, throwOnConnect: true }); } catch { await sleep(2000); }
+  }
+  throw new Error(`node ${name} did not start`);
 }
 async function stopNodes() {
   const exits = Object.values(procs).map((p) => new Promise((r) => (p.exitCode !== null ? r() : p.once('exit', r))));
@@ -198,6 +216,10 @@ const at127 = await upgrade(wasm127Path, 'substitute 126 -> 127');
 await waitFor(async () => (await spec()) === 127 && (await spec(apiB)) === 127, 600, 'both nodes on 127');
 await chainMoves('step 4 (127 with the substitute still in the spec)', at127);
 check('step 4: both nodes on 127, on-chain :code is 127', (await spec()) === 127 && (await spec(apiB)) === 127 && (await onChainCodeHash()) === blake2AsHex(code127));
+{
+  const left = await api.rpc.state.getKeysPaged(xxhashAsHex('PqcKeys', 128), 10);
+  check('step 4: no PqcKeys storage left after 127 on the substitute path', left.length === 0, `${left.length} keys`);
+}
 
 // 5. Remove the substitute.
 const before5 = await best();
@@ -207,6 +229,29 @@ startNodes(plainSpecPath);
 await connectAll();
 await chainMoves('step 5 (substitute removed)', before5);
 check('step 5: chain continues on 127 without the substitute', (await spec()) === 127 && (await spec(apiB)) === 127);
+
+// 6. Fresh nodes sync from genesis after the recovery.
+{
+  const target = await finalized();
+  const targetHash = (await api.rpc.chain.getBlockHash(target)).toHex();
+  const insideHash = (await api.rpc.chain.getBlockHash(resumeFrom + 5)).toHex();
+  startFollower('C', substituteSpecPath);
+  const apiC = await connectTo('C');
+  const synced = await waitFor(async () => (await best(apiC)) >= target, 1800, 'node C sync');
+  const sameTarget = synced && (await apiC.rpc.chain.getBlockHash(target)).toHex() === targetHash;
+  const sameInside = synced && (await apiC.rpc.chain.getBlockHash(resumeFrom + 5)).toHex() === insideHash;
+  check('step 6: a new node with the substitute spec syncs from genesis past the recovery', synced && sameTarget && sameInside,
+    `C best #${await best(apiC)}, target #${target} ${sameTarget ? 'same hash' : 'DIFFERENT'}, #${resumeFrom + 5} in the substituted range ${sameInside ? 'same hash' : 'DIFFERENT'}`);
+  check('step 6: the new node runs 127', (await spec(apiC)) === 127);
+  await apiC.disconnect().catch(() => {});
+  startFollower('D', plainSpecPath);
+  const apiD = await connectTo('D');
+  const dSynced = await waitFor(async () => (await best(apiD)) >= target, 600, 'node D sync (no substitute)');
+  info('step 6: a new node WITHOUT the substitute', dSynced
+    ? `also synced to #${await best(apiD)} (the substituted blocks gave the same state with the 126 code)`
+    : `stopped at #${await best(apiD)} (substituted range starts after #${haltFinalized}): the substitute must stay in the published spec`);
+  await apiD.disconnect().catch(() => {});
+}
 check('the base 125 code was the genesis code', code125Hash !== blake2AsHex(code126), code125Hash.slice(0, 18));
 
 const ok = results.every(Boolean);
