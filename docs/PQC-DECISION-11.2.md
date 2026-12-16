@@ -1,6 +1,8 @@
 # Decision record 11.2: ML-DSA implementation for the runtime
 
-- Status: **Proposed**, 2026-12-08. Not accepted until the independent review in section 6 is done.
+- Status: **Accepted**, 2026-12-16 (proposed 2026-12-08). The independent cryptographic review of section 6 accepted
+  the record in its final verification of the v12 delta (`fips204` 0.5.1, runtime 126 candidate `0xa06495be…`); the
+  second reviewer independently checked the 0.5.0 → 0.5.1 diff (K-06).
 - Evidence: [PQC-LAB.md](PQC-LAB.md) and the code in [`pqc-lab/`](../pqc-lab).
 - Context: [PQC-ROADMAP.md](PQC-ROADMAP.md), stage 11.2 "choose and test the cryptographic library".
 
@@ -30,7 +32,7 @@
 
 ## 2. Why `fips204`
 
-| Criterion | `fips204` 0.5.0 | `libcrux-ml-dsa` 0.0.12 | RustCrypto `ml-dsa` 0.1.2 |
+| Criterion | `fips204` 0.5.1 | `libcrux-ml-dsa` 0.0.12 | RustCrypto `ml-dsa` 0.1.2 |
 |---|---|---|---|
 | NIST ACVP keyGen/sigGen/sigVer | 75/90/45 of 75/90/45 | same | same |
 | Same results in `wasm32` | yes | yes | yes |
@@ -38,10 +40,14 @@
 | ML-DSA-65 verify, runtime-like Wasm | 147.5 µs | 106.3 µs | 621.8 µs |
 | Verify-only runtime module | 51,319 B | 169,590 B | 46,172 B |
 | `unsafe` code | none, `deny(unsafe_code)` | yes, in the AVX2 paths | none |
-| RustSec advisories | none | 4, all fixed; 2 of them were verification bugs | 1, fixed |
+| RustSec advisories | 2, fixed in 0.5.1 | 4, all fixed; 2 of them were verification bugs | 1, fixed |
 | Wipes secrets | yes: `ZeroizeOnDrop` on keys, plus intermediates | no `zeroize` in the crate | only with the opt-in `zeroize` feature, off by default |
 
-`fips204` is the only candidate that is fast in Wasm, small, free of `unsafe`, and has no advisory history. Its
+Speed and module size in this table were measured on 0.5.0. On 0.5.1 the runtime weights were measured again
+(mfcoin-2 docs/PQC-V12-FIPS204.md, `pqc-on-125-v12`).
+
+`fips204` is the only candidate that is fast in Wasm, small and free of `unsafe`; its two advisories are fixed in the
+pinned 0.5.1 (section 5). Its
 weakness is its maintainer base: one main author. That is the main item for the independent review.
 
 `libcrux` is faster and partly formally verified. Two of its 2026 advisories, however, were verification bugs: a
@@ -94,7 +100,7 @@ Weights come from benchmarks on the reference hardware, not from these numbers. 
 
 The record moves to **Accepted** only after all of these:
 
-1. An independent cryptographic review of `fips204` 0.5.0:
+1. An independent cryptographic review of `fips204` 0.5.1 (0.5.0 plus the reviewed 0.5.0 → 0.5.1 diff):
    - the verification path: decoding, norm checks and hint checks;
    - the zeroization;
    - the constant-time analysis of signing: the ctgrind results in PQC-LAB.md and SampleInBall on rejected attempts;

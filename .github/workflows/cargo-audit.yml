@@ -42,3 +42,24 @@ jobs:
         with:
           name: cargo-audit-report
           path: audit-report
+
+  # Separate green/red signal for the PQC modules only (final verification 2026-12-16): the
+  # runtime/node lockfile may carry upstream Substrate advisories, which must not hide a new
+  # advisory against the wallet module or the runtime verifier.
+  audit-pqc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install cargo-audit
+        run: (cd /tmp && rustup toolchain install stable --profile minimal && cargo +stable install cargo-audit --locked --version 0.23.0)
+      - name: Audit the PQC lockfiles
+        run: |
+          set -u
+          status=0
+          for lock in pqc-lab/wasm-wallet/Cargo.lock pqc-lab/wasm-verify/Cargo.lock; do
+            echo "== $lock"
+            test -f "$lock" || { echo "missing $lock"; status=1; continue; }
+            cargo audit --file "$lock" || status=1
+          done
+          exit $status
