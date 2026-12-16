@@ -11,7 +11,9 @@
 //
 // 1. Runtime 125, governance upgrade to 126 (devnet-fast-governance: 10-block delay).
 // 2. "Halt": both nodes stop. Their databases are copied before any change.
-// 3. Restart with codeSubstitutes {F: SUBSTITUTE_126}, F = last finalized block: blocks and finality
+// 3. Restart with codeSubstitutes {K: SUBSTITUTE_126}, K = the first block that will be built with the substitute
+//    (best block at the halt + 1). Every block below K was executed by the on-chain 126 code, so a node that
+//    syncs later must execute exactly those blocks with 126 and the rest with the substitute. Blocks and finality
 //    continue, the executed runtime is the substitute (no PqcKeys pallet in its metadata) while the
 //    on-chain :code is still 126, and a legacy transfer goes through.
 // 4. Governance schedules set_code(127) on the substitute; after it the substitute no longer matches.
@@ -33,7 +35,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 rmSync(work, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
 
-const NODES = { A: { rpc: 9981, p2p: 30581 }, B: { rpc: 9982, p2p: 30582 }, C: { rpc: 9983, p2p: 30583 }, D: { rpc: 9984, p2p: 30584 } };
+const NODES = { A: { rpc: 9981, p2p: 30581 }, B: { rpc: 9982, p2p: 30582 }, C: { rpc: 9983, p2p: 30583 }, D: { rpc: 9984, p2p: 30584 }, E: { rpc: 9985, p2p: 30585 } };
 for (const [name, n] of Object.entries(NODES)) {
   n.nodeKey = `${work}/${name}.key`;
   spawnSync(bin, ['key', 'generate-node-key', '--file', n.nodeKey]);
@@ -63,6 +65,12 @@ async function connectTo(name) {
     try { return await ApiPromise.create({ provider: new WsProvider(`ws://127.0.0.1:${NODES[name].rpc}`, 1000), noInitWarn: true, throwOnConnect: true }); } catch { await sleep(2000); }
   }
   throw new Error(`node ${name} did not start`);
+}
+// A miner on its own copy of A's database (used for the throwaway negative check 3a).
+function startCopyMiner(name, chain) {
+  const env = { ...process.env, MFCOIN_GRANDPA_JUSTIFICATION_PERIOD: '1' };
+  const log = openSync(`${work}/${name}.log`, 'a');
+  procs[name] = spawn(bin, [...common(name), '--chain', chain, '--alice', '--validator', '--force-authoring'], { env, stdio: ['ignore', log, log] });
 }
 async function stopNodes() {
   const exits = Object.values(procs).map((p) => new Promise((r) => (p.exitCode !== null ? r() : p.once('exit', r))));
@@ -140,7 +148,7 @@ async function upgrade(wasmPath, label) {
   return r.height;
 }
 async function chainMoves(label, from) {
-  const moved = await waitFor(async () => (await best()) >= from + 10 && (await finalized()) >= from + 5, 1200, `${label}: blocks and finality`);
+  const moved = await waitFor(async () => (await best()) >= from + 10 && (await finalized()) >= from + 5 && (await best(apiB)) >= from + 5, 1200, `${label}: blocks and finality`);
   check(`${label}: blocks are produced and finalized again`, moved, `best #${await best()}, finalized #${await finalized()}, B best #${await best(apiB)}`);
 }
 
@@ -179,25 +187,28 @@ const build = spawnSync(bin, ['build-spec', '--chain', 'dev', '--raw', '--disabl
 const chainSpec = JSON.parse(build.stdout.toString());
 const plainSpecPath = `${work}/spec-plain.json`;
 writeFileSync(plainSpecPath, JSON.stringify(chainSpec));
-chainSpec.codeSubstitutes = { [String(haltFinalized)]: u8aToHex(substitute) };
+const substituteKey = haltBest + 1;
+chainSpec.codeSubstitutes = { [String(substituteKey)]: u8aToHex(substitute) };
 const substituteSpecPath = `${work}/spec-substitute.json`;
 writeFileSync(substituteSpecPath, JSON.stringify(chainSpec));
-info('substitute', `block #${haltFinalized}, ${substitute.length} bytes, blake2 ${blake2AsHex(substitute)}`);
+info('substitute', `from block #${substituteKey} (halt best #${haltBest} + 1), ${substitute.length} bytes, blake2 ${blake2AsHex(substitute)}`);
 
-let resumeFrom = haltBest;
-// 3a. Negative check: the unmodified 125 artifact as a substitute is ignored while 126 is on chain.
+const resumeFrom = haltBest;
+// 3a. Negative check on a throwaway copy of A's database (the real chain gets no blocks from it): the unmodified
+// 125 artifact as a substitute is ignored while 126 is on chain.
 {
   const wrong = JSON.parse(JSON.stringify(chainSpec));
-  wrong.codeSubstitutes = { [String(haltFinalized)]: u8aToHex(readFileSync(plain125Path)) };
+  wrong.codeSubstitutes = { [String(substituteKey)]: u8aToHex(readFileSync(plain125Path)) };
   const wrongPath = `${work}/spec-plain125-substitute.json`;
   writeFileSync(wrongPath, JSON.stringify(wrong));
-  startNodes(wrongPath);
-  await connectAll();
-  await waitFor(async () => (await best()) > haltBest, 300, 'a block with the plain 125 substitute');
-  check('step 3a: the plain 125 code as a substitute is ignored (spec 125 != on-chain 126)', (await spec()) === 126 && (await hasPqcPallet()), `best #${await best()}`);
-  resumeFrom = await best();
-  await disconnectAll();
+  cpSync(`${work}/A.preserved`, `${work}/E`, { recursive: true });
+  startCopyMiner('E', wrongPath);
+  const apiE = await connectTo('E');
+  await waitFor(async () => (await best(apiE)) > haltBest, 300, 'a block with the plain 125 substitute');
+  check('step 3a: the plain 125 code as a substitute is ignored (spec 125 != on-chain 126)', (await best(apiE)) > haltBest && (await spec(apiE)) === 126 && (await hasPqcPallet(apiE)), `copy best #${await best(apiE)}`);
+  await apiE.disconnect().catch(() => {});
   await stopNodes();
+  rmSync(`${work}/E`, { recursive: true, force: true });
 }
 
 startNodes(substituteSpecPath);
@@ -234,14 +245,14 @@ check('step 5: chain continues on 127 without the substitute', (await spec()) ==
 {
   const target = await finalized();
   const targetHash = (await api.rpc.chain.getBlockHash(target)).toHex();
-  const insideHash = (await api.rpc.chain.getBlockHash(resumeFrom + 5)).toHex();
+  const insideHash = (await api.rpc.chain.getBlockHash(substituteKey + 5)).toHex();
   startFollower('C', substituteSpecPath);
   const apiC = await connectTo('C');
   const synced = await waitFor(async () => (await best(apiC)) >= target, 1800, 'node C sync');
   const sameTarget = synced && (await apiC.rpc.chain.getBlockHash(target)).toHex() === targetHash;
-  const sameInside = synced && (await apiC.rpc.chain.getBlockHash(resumeFrom + 5)).toHex() === insideHash;
+  const sameInside = synced && (await apiC.rpc.chain.getBlockHash(substituteKey + 5)).toHex() === insideHash;
   check('step 6: a new node with the substitute spec syncs from genesis past the recovery', synced && sameTarget && sameInside,
-    `C best #${await best(apiC)}, target #${target} ${sameTarget ? 'same hash' : 'DIFFERENT'}, #${resumeFrom + 5} in the substituted range ${sameInside ? 'same hash' : 'DIFFERENT'}`);
+    `C best #${await best(apiC)}, target #${target} ${sameTarget ? 'same hash' : 'DIFFERENT'}, #${substituteKey + 5} in the substituted range ${sameInside ? 'same hash' : 'DIFFERENT'}`);
   check('step 6: the new node runs 127', (await spec(apiC)) === 127);
   await apiC.disconnect().catch(() => {});
   startFollower('D', plainSpecPath);
@@ -249,7 +260,7 @@ check('step 5: chain continues on 127 without the substitute', (await spec()) ==
   const dSynced = await waitFor(async () => (await best(apiD)) >= target, 600, 'node D sync (no substitute)');
   info('step 6: a new node WITHOUT the substitute', dSynced
     ? `also synced to #${await best(apiD)} (the substituted blocks gave the same state with the 126 code)`
-    : `stopped at #${await best(apiD)} (substituted range starts after #${haltFinalized}): the substitute must stay in the published spec`);
+    : `stopped at #${await best(apiD)} (substituted range starts at #${substituteKey}): the substitute must stay in the published spec`);
   await apiD.disconnect().catch(() => {});
 }
 check('the base 125 code was the genesis code', code125Hash !== blake2AsHex(code126), code125Hash.slice(0, 18));
