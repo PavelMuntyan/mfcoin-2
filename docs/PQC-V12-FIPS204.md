@@ -135,13 +135,28 @@ The normal rollback (127 through 2-of-3 and 28,800 blocks) needs block productio
 1. **Stop and notify.** The owner decides and announces the halt of the test; Claude runs the technical steps.
 2. **Preserve state.** Stop the four Testnet 2 validators and the archive node; copy their databases and the
    last finalized block hash before any change.
-3. **Recover without governance.** Restart the nodes with a `codeSubstitutes` entry in the Testnet 2 chain spec
-   keyed by the number of the stuck block and holding the runtime 125 code (`f315c2ad…`), so blocks are produced again with the old
-   logic; then schedule the regular upgrade to 127 through governance and remove the substitute once 127 is active.
+3. **Recover without governance.** Restart the nodes with a `codeSubstitutes` entry in the Testnet 2 chain spec,
+   keyed by the last finalized block, holding an **emergency runtime: the runtime 125 code rebuilt with
+   `spec_version` 126**. Substrate applies a substitute only while the on-chain `spec_version` equals the
+   substitute's own (sc-service 0.56 `WasmSubstitutes` is keyed by spec version), so the plain 125 artifact
+   (`f315c2ad…`, spec 125) would be ignored while 126 is on chain. *Correction of 2026-12-16: the first version
+   of this section named the plain 125 code.* Blocks are then produced with the old logic; governance
+   schedules the regular upgrade to 127, after which the substitute no longer matches and is removed.
 4. **Fallback.** If the substitute does not restore block production, Testnet 2 is relaunched from a state export
    of the last finalized block before 126, and the incident is published.
 
-Step 3 is rehearsed on a devnet before the vote (not yet done; it is a condition of the vote, not of the 11.2 decision).
+Before the vote, the emergency runtime is built reproducibly from the 125 source with only `spec_version`
+changed, its hash is published, and it is placed on the Testnet 2 nodes with a ready chain spec, so step 3
+takes minutes.
+
+**Rehearsal (CI run 49713436894, `scripts/pqc-devnet-halt.mjs`, source `pqc-on-125-v12` `3d82b4f`):
+20/20 checks, `HALT_RECOVERY_OK`.** Two nodes on a dev chain (devnet-fast-governance): governance upgrade 125 → 126;
+both nodes stopped at best #90, finalized #88, and their databases copied; a substitute with the plain 125 code
+is ignored (the chain stays on 126 with the PqcKeys pallet); with the 125-as-126 substitute keyed at #88 the
+same genesis restarts, blocks and finality continue (best #101, finalized #99 on both nodes), the executed
+runtime has no PqcKeys pallet while the on-chain `:code` is still 126, and a legacy transfer goes through;
+governance upgrade to 127 from the substitute (executed at #184), both nodes on 127 with the on-chain code
+of 127; restart without the substitute, the chain continues on 127 (finalized #200).
 
 ### 4.4 Rollback after hybrid accounts exist (K-02)
 
@@ -170,6 +185,7 @@ resort that needs its own decision and user notice. This is a condition for step
 | 49643778974 | Weights (EPYC 9V74) | `6f8f128` | success |
 | 49573086270 | cargo audit (runtime branch) | `666c01d` | red by design, triage §3 |
 | 49572907857 | Wallet module repro (lab) | `pqc-lab-v12` | two Linux builds equal, `c96b067e…` |
+| 49713436894 | Halt recovery rehearsal (codeSubstitutes) | `pqc-on-125-v12` | 20/20, `HALT_RECOVERY_OK` (§4.3) |
 | 49572908147 | cargo audit (lab) | `pqc-lab-v12` | red by design (PQClean only), §3 |
 
 Testnet 2 is on runtime 125 since block 88,947 (2026-12-15 21:22 UTC, post-check `TESTNET2_R125_DONE`), the base this
