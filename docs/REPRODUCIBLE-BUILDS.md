@@ -4,9 +4,11 @@
 
 Use Rust 1.88.0 with the `wasm32-unknown-unknown` target, LLVM/libclang and `protoc`. Node-based verification scripts require `@polkadot/api` 16.4.4; install it locally without changing the repository manifest with `npm install --no-save --package-lock=false @polkadot/api@16.4.4`.
 
-The WASM embeds absolute source paths, so the hash below is reproduced only in the directory used by the original build, `/home/runner/work/mf-life/mf-life` on a GitHub-hosted `ubuntu-latest` runner:
+The WASM embeds absolute paths, so the hash below is reproduced only with the layout of the original build on a GitHub-hosted `ubuntu-latest` runner. The source path alone is not enough: the WASM also carries paths into the cargo registry and the toolchain (runtime 126 has 172 strings under `/home/runner/.cargo/registry/` and 131 under `/home/runner/.rustup/toolchains/`). Set all three, as the second PQC reviewer found when reproducing runtimes 125 and 126 on their own server on 2026-12-16 (with `CARGO_HOME` and `RUSTUP_HOME` in another home directory the hash differed):
 
 ```sh
+export CARGO_HOME=/home/runner/.cargo RUSTUP_HOME=/home/runner/.rustup
+rustup toolchain install 1.88.0 --profile minimal --component rustfmt,clippy,rust-src --target wasm32-unknown-unknown
 git clone https://github.com/PavelMuntyan/mfcoin-2.git /home/runner/work/mf-life/mf-life
 cd /home/runner/work/mf-life/mf-life
 git checkout 7cf7e48a30eb084c14e51325839e3ea5bfc8f0c1
