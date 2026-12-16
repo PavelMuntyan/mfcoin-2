@@ -136,7 +136,10 @@ The normal rollback (127 through 2-of-3 and 28,800 blocks) needs block productio
 2. **Preserve state.** Stop the four Testnet 2 validators and the archive node; copy their databases and the
    last finalized block hash before any change.
 3. **Recover without governance.** Restart the nodes with a `codeSubstitutes` entry in the Testnet 2 chain spec,
-   keyed by **the first block that will be built with it (the best block of the chain kept at the halt + 1)**,
+   keyed by **the first block that will be built with it: the highest best block over all Testnet 2 nodes at the
+   halt + 1** (PoW forks at the tip can leave the nodes at different heights; any canonical block at or above the
+   key that was executed by 126 would make a syncing node with the substitute diverge). Before the restart, check
+   that every node resumes from a block below the key,
    holding an **emergency runtime: the runtime 125 code rebuilt with
    `spec_version` 126**. Substrate applies a substitute only while the on-chain `spec_version` equals the
    substitute's own (sc-service 0.56 `WasmSubstitutes` is keyed by spec version), so the plain 125 artifact
@@ -153,6 +156,10 @@ The normal rollback (127 through 2-of-3 and 28,800 blocks) needs block productio
      126 has 2). A client that read the version before the key keeps signing with 2 and gets "bad signature",
      because spec_version did not change. The relayer, the faucet, operator scripts and wallets are restarted or
      reconnected right after the substitute takes over, and again after 127.
+   - *Metadata caches.* Explorers, indexers and wallets usually cache metadata by spec_version. Two runtimes now
+     share spec 126, so the cached 126 metadata must be dropped when the substitute takes over (restart the
+     explorer indexer and API; blocks of the substituted range are decoded with the substitute's metadata, read at
+     those blocks). After 127 nothing extra is needed: spec_version is new.
 4. **Fallback.** If the substitute does not restore block production, Testnet 2 is relaunched from a state export
    of the last finalized block before 126, and the incident is published.
 

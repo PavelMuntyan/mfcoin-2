@@ -228,7 +228,7 @@ check('step 3: reported spec stays 126, on-chain :code is still 126', (await spe
   await connectAll();
   const freshTx = api.runtimeVersion.transactionVersion.toNumber();
   info('step 3: transaction_version', `client connected before the key: ${staleTx} (${stale.ok ? 'accepted' : stale.error}); after reconnecting: ${freshTx}`);
-  check('step 3: after reconnecting, the client uses the substitute\'s transaction_version', freshTx !== 2 || staleTx === freshTx, `tx ${freshTx}`);
+  check('step 3: after reconnecting, the client uses the substitute\'s transaction_version (1, as runtime 125)', freshTx === 1, `tx ${freshTx}`);
   const r = await submit(api, api.tx.balances.transferKeepAlive(ferdie.address, 10n ** 12n), dave);
   check('step 3: a legacy transfer goes through on the substitute', r.ok, r.error ?? `#${r.height}`);
 }
