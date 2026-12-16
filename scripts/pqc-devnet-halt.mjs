@@ -110,7 +110,8 @@ async function governanceCall(call, label) {
 }
 async function upgrade(wasmPath, label) {
   const code = readFileSync(wasmPath);
-  const executeAt = (await best()) + 10 + 5;
+  // Early dev blocks come fast (low starting difficulty), so leave room for the two multisig approvals.
+  const executeAt = (await best()) + 10 + 40;
   const call = api.tx.mfcGovernance.setCode(u8aToHex(code), executeAt);
   const proposalId = blake2AsHex(call.method.toU8a().slice(1));
   await governanceCall(call, `schedule ${label}`);
@@ -133,7 +134,7 @@ const substitute = readFileSync(substitutePath);
 // 1. Runtime 125 -> 126.
 startNodes('dev');
 await connectAll();
-await waitFor(async () => (await finalized()) >= 3, 900, 'initial finality');
+await waitFor(async () => (await finalized()) >= 20, 1800, 'initial finality');
 const genesis = (await api.rpc.chain.getBlockHash(0)).toHex();
 const code125Hash = await onChainCodeHash();
 check('chain starts on runtime 125', (await spec()) === 125, `spec ${await spec()}, genesis ${genesis.slice(0, 10)}…`);
