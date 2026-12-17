@@ -229,6 +229,13 @@ verifier bug becomes a runtime upgrade that replaces `verify()` and keeps the bi
 `libcrux-ml-dsa` verify-only as a tested hot spare behind the same interface); 127 that clears the keys stays a last
 resort that needs its own decision and user notice. This is a condition for step 2, not for step 1.
 
+### 4.5 Owner decisions of 2026-12-17
+
+- **Fee (11.5): full tariff, no discount.** A hybrid transaction pays the full length fee for its post-quantum
+  signature and the new weight; both reviews found no reason for a discount (the weight change adds about
+  0.0023 % to the reference hybrid fee). This settles the item the delta package README still listed as pending.
+- **Signers:** the owner confirms two of the three governance signers for the Testnet 2 vote.
+
 ## 5. Documents
 
 - PQC-KEYS-11.4 §9: the derivation runs `hkdf` inside the Wasm module, not WebCrypto `deriveBits` (L03). Changed
