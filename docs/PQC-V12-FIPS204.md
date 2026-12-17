@@ -234,7 +234,8 @@ resort that needs its own decision and user notice. This is a condition for step
 - **Fee (11.5): full tariff, no discount.** A hybrid transaction pays the full length fee for its post-quantum
   signature and the new weight; both reviews found no reason for a discount (the weight change adds about
   0.0023 % to the reference hybrid fee). This settles the item the delta package README still listed as pending.
-- **Signers:** the owner confirms two of the three governance signers for the Testnet 2 vote.
+- **Signers:** the owner provides two of the three governance signers; their availability is checked before the
+  Testnet 2 vote is scheduled (pending).
 
 ## 5. Documents
 
