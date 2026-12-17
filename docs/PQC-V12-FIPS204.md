@@ -192,8 +192,8 @@ Rust 1.88.0, `CARGO_HOME=/home/runner/.cargo`, `RUSTUP_HOME=/home/runner/.rustup
 (`/opt/t2/emergency-126/` on the GPU miner) holds the Wasm above, `README.txt` and `make-substitute-spec.py KEY [SPEC]`.
 The script and README are published byte for byte as `scripts/make-substitute-spec.py`
 (first version SHA-256 `d5fa9932…12f0`; after the key correction of 2026-12-16 only its usage text changed,
-new SHA-256 `958ccfb039f027d3760e0870c3704c49104e6d913d3df12bdbd845b0c3580512`; the copies staged on the nodes are
-replaced with it) and `scripts/emergency-126-README.txt`.
+then KEY ≥ 1 enforced (a typo guard suggested by the second reviewer), SHA-256
+`cfa3528bd9b17a13beb46514c83fe6f2b05222703958b997f15266592d657395`; the copies staged on the nodes are replaced with it) and `scripts/emergency-126-README.txt`.
 The script refuses a Wasm whose SHA-256 or Blake2-256 differs from the published values, a spec whose id is not
 `mfcoin2-testnet-2` and a spec that already has `codeSubstitutes`; it writes `<spec>.substitute-KEY.json` and prints
 its SHA-256. A trial run with KEY 999999 on a copy of the spec gave the same output hash on all five machines.

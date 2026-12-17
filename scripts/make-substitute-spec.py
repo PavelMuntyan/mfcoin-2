@@ -21,6 +21,8 @@ SPEC_ID = "mfcoin2-testnet-2"
 if len(sys.argv) not in (2, 3) or not sys.argv[1].isdigit():
     sys.exit(__doc__)
 key = int(sys.argv[1])
+if key < 1:
+    sys.exit("KEY must be >= 1: a substitute from genesis would replace every block (typo guard)")
 spec_path = sys.argv[2] if len(sys.argv) == 3 else "/opt/mfcoin-testnet2/chain-spec-raw.json"
 code = open(WASM, "rb").read()
 if hashlib.sha256(code).hexdigest() != SHA256 or "0x" + hashlib.blake2b(code, digest_size=32).hexdigest() != BLAKE2:
