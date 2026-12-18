@@ -304,7 +304,8 @@ const MAINNET_GENESIS: &str = "1a468127d7396489006914e0b82cbf7638f0447b044b41e0b
 const TESTNET2_GENESIS: &str = "fb9eb1e056d815df2090d33f049d1e823430eb7d700cc12eb6949acac470382a";
 /// First block mined under ASERT on each network. `None` until the height is announced.
 const MAINNET_ASERT_ACTIVATION: Option<u32> = None;
-const TESTNET2_ASERT_ACTIVATION: Option<u32> = None;
+/// Testnet 2: block 181,800, about 2026-12-22 10:00 UTC at the measured 6.08 s per block.
+const TESTNET2_ASERT_ACTIVATION: Option<u32> = Some(181_800);
 
 pub struct AsertState {
     activation: u32,
@@ -670,6 +671,9 @@ mod tests {
         let other = H256::repeat_byte(7);
         assert_eq!(asert_activation_with(mainnet, false, None), Ok(MAINNET_ASERT_ACTIVATION));
         assert_eq!(asert_activation_with(testnet2, false, None), Ok(TESTNET2_ASERT_ACTIVATION));
+        // Main Net keeps the 60-block retarget until its height is announced at least two weeks ahead.
+        assert_eq!(MAINNET_ASERT_ACTIVATION, None);
+        assert_eq!(TESTNET2_ASERT_ACTIVATION, Some(181_800));
         assert!(asert_activation_with(mainnet, true, Some("10".into())).is_err());
         assert!(asert_activation_with(testnet2, true, Some("10".into())).is_err());
         assert_eq!(asert_activation_with(other, false, None), Ok(None));
