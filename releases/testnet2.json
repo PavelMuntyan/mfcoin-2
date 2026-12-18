@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "release": "testnet2-genesis-2026-12-09",
+  "release": "testnet2-asert-2026-12-22",
   "network": {
     "id": "mfcoin2-testnet-2",
     "name": "MFCoin 2.0 Testnet 2",
@@ -9,17 +9,17 @@
   "source": {
     "repository": "https://github.com/PavelMuntyan/mfcoin-2",
     "consensusCommit": "fe62999030d7a2316e1bbd1b63d524fa2955ba4e",
-    "binaryCommit": "fe62999030d7a2316e1bbd1b63d524fa2955ba4e",
+    "binaryCommit": "4e7099b598e3a0b751a3aa6dcefd4bd428bb61c5",
     "toolchain": "1.88.0",
-    "note": "The Main Net release binary; see releases/mainnet.json."
+    "note": "Node 0.2.0 from branch difficulty-asert: ASERT difficulty (half-life 5 min) from block 181800 on Testnet 2; Main Net keeps the 60-block retarget."
   },
   "binary": {
     "name": "solochain-template-node",
     "platform": "linux-x86_64",
-    "sha256": "a5f92698f29ac3cb85a39b49421e4521d4ea2186862bf23e1b2d523b6f02c9b4",
-    "versionOutput": "0.1.0-unknown",
+    "sha256": "fd3d915eeae6eabe71317b065923bf94337d3de79077af2fe36cdb7804380120",
+    "versionOutput": "0.2.0-unknown",
     "reproduced": true,
-    "reproducedBy": "see releases/mainnet.json"
+    "reproducedBy": "mfcoin-2 reproduce-node-binary.yml: run 50290216709 built it, run 50310533472 rebuilt it byte-identical (Ubuntu 22.04, Rust 1.88.0, SKIP_WASM_BUILD=1, /opt/mfcoin-mainnet-1c602, -p solochain-template-node)"
   },
   "chainSpec": {
     "file": "infra/testnet2/chain-spec-raw.json",
@@ -32,13 +32,13 @@
       "genesis",
       "codeSubstitutes"
     ],
-    "genesisBuild": "Plain spec from infra/testnet2/production.testnet2.json (export-chain-spec --chain production), runtimeGenesis.code replaced with the Main Net runtime 117 code read from Main Net storage (Blake2-256 0xb7f166eb\u202678bf), freelandRecords.issuers removed (unknown to runtime 117), then export-chain-spec --raw with the release binary on Node 3."
+    "genesisBuild": "Plain spec from infra/testnet2/production.testnet2.json (export-chain-spec --chain production), runtimeGenesis.code replaced with the Main Net runtime 117 code read from Main Net storage (Blake2-256 0xb7f166eb…78bf), freelandRecords.issuers removed (unknown to runtime 117), then export-chain-spec --raw with the release binary on Node 3."
   },
   "runtime": {
     "specName": "solochain-template-runtime",
-    "specVersion": 117,
+    "specVersion": 125,
     "transactionVersion": 1,
-    "codeBlake2_256": "0xb7f166eb61484bc13749ce4ee03046eb9be2185b9c8c8eafd45367dd319378bf"
+    "codeBlake2_256": "0xf315c2ad2b7c2b9ba5707929a4a0ce63be411a4a9b0860c3c13023924b7440ff"
   },
   "environment": {
     "MFCOIN_GRANDPA_JUSTIFICATION_PERIOD": "1"
@@ -81,5 +81,10 @@
       "hash": "0x7273aa88c5bb649824976569f0dd286062c5b48b05903be10fb3c0d329f06cf4",
       "note": "Finalized on all four validators on 2026-12-09, after reward activation at block 100"
     }
-  ]
+  ],
+  "asert": {
+    "activationBlock": 181800,
+    "halfLifeSeconds": 300,
+    "previousBinary": "a5f92698f29ac3cb85a39b49421e4521d4ea2186862bf23e1b2d523b6f02c9b4"
+  }
 }
