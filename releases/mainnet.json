@@ -48,17 +48,28 @@
   },
   "runtime": {
     "specName": "solochain-template-runtime",
-    "specVersion": 122,
+    "specVersion": 125,
     "transactionVersion": 1,
-    "codeHash": "0xf31800e2ce2d6c1260b697606fff31ef669189a12e8a52c8bf0f75c9448b6d5b",
+    "codeHash": "0xf315c2ad2b7c2b9ba5707929a4a0ce63be411a4a9b0860c3c13023924b7440ff",
     "codeHashAlgorithm": "blake2-256 of the :code storage value (state_getStorageHash 0x3a636f6465)",
+    "source": {
+      "repository": "https://github.com/PavelMuntyan/mfcoin-2",
+      "commit": "3be879c",
+      "build": "GitHub Actions run 49045170467 (build-runtime-123.yml; base 122 reproduced 0xf31800e2…6d5b), 563,499 bytes compressed"
+    },
     "upgrade": {
+      "proposal": "0x30190aa0f48586703b9724c68650ed00ce7efe14a2802ac51dacaae274041828",
+      "executedAtBlock": 312347,
+      "executeAt": 312342,
+      "date": "2026-12-19",
+      "previousSpecVersion": 122,
+      "note": "Approved by 2-of-3 governance on 2026-12-17, executed after the 28,800-block timelock; post-upgrade check passed (MfcRewards storage version 1, reward totals RPC ok). Adds pallet Utility (batch, batch_all), the C-02/H-01/M-05 reward fixes and MinimumPeriod 1000 ms."
+    },
+    "previous": {
+      "specVersion": 122,
+      "codeHash": "0xf31800e2ce2d6c1260b697606fff31ef669189a12e8a52c8bf0f75c9448b6d5b",
       "proposal": "0x20ffadd62a88e00b8f8e666ca8fc4384405e6c31ff64fe079488b9711f77fbb5",
-      "executedAtBlock": 228300,
-      "migrationBlock": 228301,
-      "date": "2026-12-14",
-      "previousSpecVersion": 117,
-      "note": "Approved by 2-of-3 governance on 2026-12-11, executed after the 28,800-block timelock; post-upgrade check passed (MfcRewards storage version 1, reward totals RPC ok). Compensation not started."
+      "executedAtBlock": 228300
     }
   },
   "environment": {
@@ -94,6 +105,16 @@
       "number": 230000,
       "hash": "0x505354c240b6a0ef0360c2b6a407752ecd8f6244752d6b7e1a3614ae1291520c",
       "note": "Finalized under runtime 122; same hash on validators 1 and 4"
+    },
+    {
+      "number": 312347,
+      "hash": "0xf2b7be0924d7bf8588fafc21bca66f08d0d4e3d806795aab59bd98a9cae46e27",
+      "note": "Governance executed the runtime 125 upgrade"
+    },
+    {
+      "number": 312348,
+      "hash": "0x4df1e21eb8e45045d4cf72420b6780f0fa052a9685142dd7531c268205875d1d",
+      "note": "First block on runtime 125"
     }
   ],
   "rejectedBinaries": [
@@ -104,12 +125,12 @@
   ],
   "testnetGate": {
     "status": "passed",
-    "runtime": 122,
+    "runtime": 125,
     "network": "Testnet 2",
     "testnetGenesisHash": "0xfb9eb1e056d815df2090d33f049d1e823430eb7d700cc12eb6949acac470382a",
-    "upgradeBlock": 30223,
-    "upgradeDate": "2026-12-11",
+    "upgradeBlock": 88947,
+    "upgradeDate": "2026-12-15",
     "rollbackRehearsed": "2026-12-13",
-    "note": "Runtime 122 executed on Testnet 2 at block 30,223 and passed the post-upgrade check; the rollback to the on-chain 117 code (runtime 124) executed at block 59,443. The node binary itself predates the gate and is unchanged."
+    "note": "Runtime 125 (124 to 125) executed on Testnet 2 at block 88,947 and passed the post-upgrade check; Utility checked live there (batch_all ok, governance calls through it refused). Rollback rehearsed on a devnet (122 to 125, then runtime 122 code as spec 126): CI run 49045170308, 28/28. The node binary is unchanged."
   }
 }
