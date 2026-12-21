@@ -19,7 +19,11 @@ permissions:
 
 jobs:
   rotation:
-    runs-on: ubuntu-latest
+    # The shared ubuntu-dependencies action keys on matrix.os.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
