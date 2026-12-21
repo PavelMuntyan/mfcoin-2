@@ -210,6 +210,7 @@ pub fn run() -> sc_cli::Result<()> {
 			let disable_pow_mining = cli.disable_pow_mining;
 			let pow_payout_account = cli.pow_payout_account.clone();
 			let pow_mining_threads = cli.pow_mining_threads;
+			let enable_pow_rpc = cli.enable_pow_rpc;
 			let runtime_heap_pages = cli.runtime_heap_pages;
 			runner.run_node_until_exit(|config| async move {
 				let mut config = config;
@@ -220,10 +221,10 @@ pub fn run() -> sc_cli::Result<()> {
 							solochain_template_runtime::opaque::Block,
 							<solochain_template_runtime::opaque::Block as sp_runtime::traits::Block>::Hash,
 						>,
-					>(config, disable_pow_mining, pow_payout_account, pow_mining_threads)
+					>(config, disable_pow_mining, pow_payout_account, pow_mining_threads, enable_pow_rpc)
 					.map_err(sc_cli::Error::Service),
 					sc_network::config::NetworkBackendType::Litep2p =>
-						service::new_full::<sc_network::Litep2pNetworkBackend>(config, disable_pow_mining, pow_payout_account, pow_mining_threads)
+						service::new_full::<sc_network::Litep2pNetworkBackend>(config, disable_pow_mining, pow_payout_account, pow_mining_threads, enable_pow_rpc)
 							.map_err(sc_cli::Error::Service),
 				}
 			})

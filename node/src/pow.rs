@@ -468,6 +468,13 @@ where
 	}
 }
 
+/// L-05: whether to serve `mfc_powWork` / `mfc_submitPowSeal`. Allowed when the operator
+/// asks for it, or when every RPC listener is a loopback address (the setup of a mining
+/// node with a local pool or GPU miner). `None` means the default localhost listener.
+pub fn pow_rpc_allowed(enable_pow_rpc: bool, rpc_listen: Option<&[std::net::SocketAddr]>) -> bool {
+	enable_pow_rpc || rpc_listen.map_or(true, |addrs| addrs.iter().all(|addr| addr.ip().is_loopback()))
+}
+
 #[rpc(server, namespace = "mfc")]
 pub trait PowMining {
 	#[method(name = "powWork")]
@@ -526,6 +533,18 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pow_rpc_only_on_loopback_or_explicit_flag() {
+        let local: std::net::SocketAddr = "127.0.0.1:9944".parse().unwrap();
+        let local6: std::net::SocketAddr = "[::1]:9944".parse().unwrap();
+        let public: std::net::SocketAddr = "0.0.0.0:9944".parse().unwrap();
+        assert!(pow_rpc_allowed(false, None));
+        assert!(pow_rpc_allowed(false, Some(&[local, local6])));
+        assert!(!pow_rpc_allowed(false, Some(&[public])));
+        assert!(!pow_rpc_allowed(false, Some(&[local, public])));
+        assert!(pow_rpc_allowed(true, Some(&[public])));
+    }
 
     #[test]
     fn accepts_seal_when_target_is_maximum() {

@@ -1,0 +1,41 @@
+name: GRANDPA rotation and PoW RPC gate
+
+# H-01: the node must apply GRANDPA authority-set changes. On a local copy of the Testnet 2
+# genesis with a pending change {Alice} -> {Bob} at block 5, the voter must move to set 1 and
+# keep finalizing. L-05: mfc_powWork / mfc_submitPowSeal only on a localhost-only RPC server
+# or with --enable-pow-rpc. See tools/grandpa-rotation/check.sh.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [node-grandpa-import]
+    paths:
+      - .github/workflows/grandpa-rotation.yml
+      - node/src/**
+      - tools/grandpa-rotation/**
+
+permissions:
+  contents: read
+
+jobs:
+  rotation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: ./.github/actions/free-disk-space
+      - uses: ./.github/actions/ubuntu-dependencies
+      - name: Build the node
+        timeout-minutes: 90
+        run: SKIP_WASM_BUILD=1 cargo +1.88.0 build --release --locked -p solochain-template-node
+      - name: Node unit tests
+        run: SKIP_WASM_BUILD=1 cargo +1.88.0 test --release --locked -p solochain-template-node pow
+      - name: Rotation and RPC gate
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          curl -fsS https://mf.life/api/community/chain-spec -o t2-raw.json
+          python3 -I -c 'import json; assert json.load(open("t2-raw.json"))["id"] == "mfcoin2-testnet-2"'
+          bash tools/grandpa-rotation/check.sh target/release/solochain-template-node t2-raw.json /tmp/grot
+      - if: failure()
+        run: tail -60 /tmp/grot/node.log || true

@@ -20,6 +20,11 @@ pub struct Cli {
 	#[arg(long, default_value_t = 1)]
 	pub pow_mining_threads: usize,
 
+	/// Serve `mfc_powWork` / `mfc_submitPowSeal` even when the RPC server listens on a
+	/// non-loopback address (L-05). A node whose RPC is only on localhost serves them anyway.
+	#[arg(long)]
+	pub enable_pow_rpc: bool,
+
 	/// Override the number of 64 KiB pages allocated to the runtime.
 	#[arg(long)]
 	pub runtime_heap_pages: Option<u64>,
