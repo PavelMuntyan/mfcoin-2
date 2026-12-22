@@ -38,6 +38,14 @@ pub enum Proposal<AccountId, BlockNumber> {
         new: AccountId,
         execute_at: BlockNumber,
     },
+    /// Finality recovery (runtime 127): a forced change to a subset of the current GRANDPA set, allowed
+    /// only while finality is stalled, after `NoteStalledDelay` instead of `RotateGrandpaDelay`.
+    EmergencyRotateGrandpa {
+        next_authorities: GovernanceAuthorities,
+        delay: BlockNumber,
+        best_finalized_block_number: BlockNumber,
+        execute_at: BlockNumber,
+    },
 }
 
 impl<AccountId: Encode, BlockNumber: Encode> Proposal<AccountId, BlockNumber> {
@@ -50,8 +58,21 @@ impl<AccountId: Encode, BlockNumber: Encode> Proposal<AccountId, BlockNumber> {
             Self::SetCode { execute_at, .. } |
             Self::NoteStalled { execute_at, .. } |
             Self::RotateGrandpa { execute_at, .. } |
-            Self::SetGovernanceAccount { execute_at, .. } => execute_at,
+            Self::SetGovernanceAccount { execute_at, .. } |
+            Self::EmergencyRotateGrandpa { execute_at, .. } => execute_at,
         }
+    }
+}
+
+/// The newest block whose finality the chain itself has verified (GRANDPA commits checked on chain,
+/// for example by validator reward evidence). Emergency finality recovery is allowed only when it is old.
+pub trait ProvenFinality<BlockNumber> {
+    fn latest_proven_finalized() -> Option<BlockNumber>;
+}
+
+impl<BlockNumber> ProvenFinality<BlockNumber> for () {
+    fn latest_proven_finalized() -> Option<BlockNumber> {
+        None
     }
 }
 
@@ -72,11 +93,17 @@ pub mod pallet {
     #[pallet::config]
     pub trait Config: frame_system::Config + pallet_grandpa::Config {
         type SetCodeDelay: Get<BlockNumberFor<Self>>;
+        /// Delay of finality recovery: `note_stalled` and `emergency_rotate_grandpa`.
         type NoteStalledDelay: Get<BlockNumberFor<Self>>;
         type RotateGrandpaDelay: Get<BlockNumberFor<Self>>;
         type SetGovernanceAccountDelay: Get<BlockNumberFor<Self>>;
         type ExecutionWindow: Get<BlockNumberFor<Self>>;
         type MaxScheduleAhead: Get<BlockNumberFor<Self>>;
+        /// Finality counts as stalled when the newest block proven final on chain is at least this old.
+        type FinalityStallBlocks: Get<BlockNumberFor<Self>>;
+        /// Longest wait between signalling a forced change and enacting it.
+        type MaxForcedDelay: Get<BlockNumberFor<Self>>;
+        type ProvenFinality: ProvenFinality<BlockNumberFor<Self>>;
     }
 
     #[pallet::pallet]
@@ -125,6 +152,8 @@ pub mod pallet {
         ProposalScheduled { proposal_id: H256, execute_at: BlockNumberFor<T>, expires_at: BlockNumberFor<T> },
         ProposalCancelled { proposal_id: H256 },
         ProposalExecuted { proposal_id: H256 },
+        /// A GRANDPA set change was scheduled; `set_id` is the new set's id.
+        GrandpaChangeScheduled { set_id: u64, delay: BlockNumberFor<T>, forced: Option<BlockNumberFor<T>> },
     }
 
     #[pallet::error]
@@ -138,6 +167,19 @@ pub mod pallet {
         ProposalExpired,
         StaleProposal,
         EmptyAuthorities,
+        DuplicateAuthority,
+        ZeroWeightAuthority,
+        /// Emergency recovery may only remove validators: every new authority must be in the current set
+        /// with the same weight.
+        NotASubset,
+        /// Emergency recovery must keep at least half of the current set.
+        TooFewAuthorities,
+        /// Finality is not stalled: a block at most `FinalityStallBlocks` old is proven final on chain.
+        FinalityNotStalled,
+        /// The forced change must start from a block at least as new as the one proven final on chain.
+        FinalizedBelowProof,
+        FinalizedInFuture,
+        ForcedDelayTooLong,
     }
 
     #[pallet::call]
@@ -162,6 +204,9 @@ pub mod pallet {
             execute_at: BlockNumberFor<T>,
         ) -> DispatchResult {
             Self::ensure_governance(origin)?;
+            // Runtime 127: a forced change to the current set (in 125 this only wrote Grandpa::Stalled,
+            // which nothing reads without a session pallet).
+            Self::check_emergency(&Self::current_authorities()?, delay, best_finalized_block_number)?;
             Self::schedule(Proposal::NoteStalled { delay, best_finalized_block_number, execute_at })
         }
 
@@ -175,7 +220,7 @@ pub mod pallet {
             execute_at: BlockNumberFor<T>,
         ) -> DispatchResult {
             Self::ensure_governance(origin)?;
-            ensure!(!next_authorities.is_empty(), Error::<T>::EmptyAuthorities);
+            Self::check_authorities(&next_authorities)?;
             Self::schedule(Proposal::RotateGrandpa { next_authorities, in_blocks, forced, execute_at })
         }
 
@@ -208,10 +253,17 @@ pub mod pallet {
                     frame_system::Call::<T>::set_code { code: code.into_inner() }.dispatch_bypass_filter(RawOrigin::Root.into()).map_err(|error| error.error)?;
                 },
                 Proposal::NoteStalled { delay, best_finalized_block_number, .. } => {
-                    pallet_grandpa::Call::<T>::note_stalled { delay, best_finalized_block_number }.dispatch_bypass_filter(RawOrigin::Root.into()).map_err(|error| error.error)?;
+                    let current = Self::current_authorities()?;
+                    Self::check_emergency(&current, delay, best_finalized_block_number)?;
+                    Self::schedule_grandpa_change(current, delay, Some(best_finalized_block_number))?;
                 },
                 Proposal::RotateGrandpa { next_authorities, in_blocks, forced, .. } => {
-                    pallet_grandpa::Pallet::<T>::schedule_change(next_authorities.into_inner(), in_blocks, forced)?;
+                    Self::check_authorities(&next_authorities)?;
+                    Self::schedule_grandpa_change(next_authorities, in_blocks, forced)?;
+                },
+                Proposal::EmergencyRotateGrandpa { next_authorities, delay, best_finalized_block_number, .. } => {
+                    Self::check_emergency(&next_authorities, delay, best_finalized_block_number)?;
+                    Self::schedule_grandpa_change(next_authorities, delay, Some(best_finalized_block_number))?;
                 },
                 Proposal::SetGovernanceAccount { new, .. } => {
                     GovernanceAccount::<T>::put(new);
@@ -232,6 +284,23 @@ pub mod pallet {
             Self::deposit_event(Event::ProposalCancelled { proposal_id });
             Ok(())
         }
+
+        /// Finality recovery: while finality is stalled, replace the GRANDPA set with a subset of it
+        /// (at least half, same weights) through a forced change that starts from
+        /// `best_finalized_block_number`, after `NoteStalledDelay` blocks.
+        #[pallet::call_index(6)]
+        #[pallet::weight(Pallet::<T>::schedule_weight(0))]
+        pub fn emergency_rotate_grandpa(
+            origin: OriginFor<T>,
+            next_authorities: GovernanceAuthorities,
+            delay: BlockNumberFor<T>,
+            best_finalized_block_number: BlockNumberFor<T>,
+            execute_at: BlockNumberFor<T>,
+        ) -> DispatchResult {
+            Self::ensure_governance(origin)?;
+            Self::check_emergency(&next_authorities, delay, best_finalized_block_number)?;
+            Self::schedule(Proposal::EmergencyRotateGrandpa { next_authorities, delay, best_finalized_block_number, execute_at })
+        }
     }
 
     impl<T: Config> Pallet<T> {
@@ -247,7 +316,7 @@ pub mod pallet {
             let execute_at = *proposal.execute_at();
             let delay = match &proposal {
                 Proposal::SetCode { .. } => T::SetCodeDelay::get(),
-                Proposal::NoteStalled { .. } => T::NoteStalledDelay::get(),
+                Proposal::NoteStalled { .. } | Proposal::EmergencyRotateGrandpa { .. } => T::NoteStalledDelay::get(),
                 Proposal::RotateGrandpa { .. } => T::RotateGrandpaDelay::get(),
                 Proposal::SetGovernanceAccount { .. } => T::SetGovernanceAccountDelay::get(),
             };
@@ -261,6 +330,57 @@ pub mod pallet {
             ProposalEpochs::<T>::insert(proposal_id, GovernanceEpoch::<T>::get());
             ProposalExpiries::<T>::insert(proposal_id, expires_at);
             Self::deposit_event(Event::ProposalScheduled { proposal_id, execute_at, expires_at });
+            Ok(())
+        }
+
+        fn current_authorities() -> Result<GovernanceAuthorities, DispatchError> {
+            GovernanceAuthorities::try_from(pallet_grandpa::Pallet::<T>::grandpa_authorities())
+                .map_err(|_| Error::<T>::TooFewAuthorities.into())
+        }
+
+        /// L-04: a set the GRANDPA voter can use: not empty, no key twice, no zero weight.
+        pub(crate) fn check_authorities(authorities: &GovernanceAuthorities) -> DispatchResult {
+            ensure!(!authorities.is_empty(), Error::<T>::EmptyAuthorities);
+            for (index, (key, weight)) in authorities.iter().enumerate() {
+                ensure!(*weight > 0, Error::<T>::ZeroWeightAuthority);
+                ensure!(!authorities[..index].iter().any(|(other, _)| other == key), Error::<T>::DuplicateAuthority);
+            }
+            Ok(())
+        }
+
+        /// Checked when an emergency change is scheduled and again when it executes.
+        pub(crate) fn check_emergency(
+            next: &GovernanceAuthorities,
+            delay: BlockNumberFor<T>,
+            best_finalized: BlockNumberFor<T>,
+        ) -> DispatchResult {
+            Self::check_authorities(next)?;
+            let current = pallet_grandpa::Pallet::<T>::grandpa_authorities();
+            ensure!(next.iter().all(|entry| current.contains(entry)), Error::<T>::NotASubset);
+            ensure!(next.len().saturating_mul(2) >= current.len(), Error::<T>::TooFewAuthorities);
+            ensure!(delay <= T::MaxForcedDelay::get(), Error::<T>::ForcedDelayTooLong);
+            let now = frame_system::Pallet::<T>::block_number();
+            let proven = T::ProvenFinality::latest_proven_finalized().ok_or(Error::<T>::FinalityNotStalled)?;
+            ensure!(now >= proven.saturating_add(T::FinalityStallBlocks::get()), Error::<T>::FinalityNotStalled);
+            ensure!(best_finalized >= proven, Error::<T>::FinalizedBelowProof);
+            ensure!(best_finalized < now, Error::<T>::FinalizedInFuture);
+            Ok(())
+        }
+
+        /// H-02: pallet-grandpa raises `CurrentSetId` only in its session handler, and this runtime has
+        /// no sessions, so the set id stayed 0 after every change. It is raised here, when the change is
+        /// scheduled, as the session handler does (mfc-rewards keeps the old set while `PendingChange` exists).
+        fn schedule_grandpa_change(
+            next: GovernanceAuthorities,
+            delay: BlockNumberFor<T>,
+            forced: Option<BlockNumberFor<T>>,
+        ) -> DispatchResult {
+            pallet_grandpa::Pallet::<T>::schedule_change(next.into_inner(), delay, forced)?;
+            let set_id = pallet_grandpa::CurrentSetId::<T>::mutate(|id| {
+                *id = id.saturating_add(1);
+                *id
+            });
+            Self::deposit_event(Event::GrandpaChangeScheduled { set_id, delay, forced });
             Ok(())
         }
 
@@ -278,12 +398,19 @@ pub mod pallet {
         pub(crate) fn execute_weight(proposal_id: H256) -> Weight {
             let code_len = Proposals::<T>::get(proposal_id)
                 .map(|proposal| match proposal {
-                    Proposal::SetCode { code, .. } => code.len(),
-                    _ => 0,
+                    Proposal::SetCode { code, .. } => Some(code.len()),
+                    _ => None,
                 })
-                .unwrap_or(0);
-            Weight::from_parts(200_000_000, 1024)
-                .saturating_add(Weight::from_parts(code_len as u64 * 1_000, code_len as u64))
+                .unwrap_or(None);
+            let base = Weight::from_parts(200_000_000, 1024);
+            match code_len {
+                // L-03: set_code decompresses the new runtime and reads its version: use frame-system's
+                // benchmarked weight, not 1 ns per byte.
+                Some(len) => base
+                    .saturating_add(<<T as frame_system::Config>::SystemWeightInfo as frame_system::WeightInfo>::set_code())
+                    .saturating_add(Weight::from_parts(len as u64 * 1_000, len as u64)),
+                None => base,
+            }
         }
     }
 }

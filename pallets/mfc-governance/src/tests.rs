@@ -1,4 +1,4 @@
-use crate::{mock::{new_test_ext, MfcGovernance, RuntimeOrigin, System, Test}, Error, GovernanceAuthorities, Proposal, Proposals, RuntimeCode};
+use crate::{mock::{new_test_ext, set_proven_finalized, MfcGovernance, RuntimeOrigin, System, Test}, Error, GovernanceAuthorities, Proposal, Proposals, RuntimeCode};
 use frame_support::{assert_noop, assert_ok};
 use sp_core::crypto::AccountId32;
 use sp_keyring::Ed25519Keyring;
@@ -194,10 +194,99 @@ fn proposals_cannot_be_scheduled_beyond_the_allowed_horizon() {
 #[test]
 fn recovery_has_a_shorter_delay_than_runtime_upgrades() {
     new_test_ext().execute_with(|| {
-        let proposal: Proposal<AccountId32, u64> = Proposal::NoteStalled { delay: 1, best_finalized_block_number: 1, execute_at: 2 };
+        // Finality stalled: block 5 is the newest proven final, now 40 (FinalityStallBlocks = 30).
+        System::set_block_number(40);
+        set_proven_finalized(Some(5));
+        let proposal: Proposal<AccountId32, u64> = Proposal::NoteStalled { delay: 1, best_finalized_block_number: 5, execute_at: 42 };
         let proposal_id = proposal.id();
-        assert_ok!(MfcGovernance::note_stalled(RuntimeOrigin::signed(governance()), 1, 1, 2));
-        System::set_block_number(2);
+        assert_ok!(MfcGovernance::note_stalled(RuntimeOrigin::signed(governance()), 1, 5, 42));
+        System::set_block_number(42);
         assert_ok!(MfcGovernance::execute(RuntimeOrigin::signed(governance()), proposal_id));
+        // H-02: in 125 note_stalled only wrote Grandpa::Stalled. Now it forces the current set again.
+        let change = pallet_grandpa::PendingChange::<Test>::get().expect("a forced change");
+        assert_eq!(change.forced, Some(5));
+        assert_eq!(change.next_authorities.into_inner(), pallet_grandpa::Pallet::<Test>::grandpa_authorities());
+        assert_eq!(pallet_grandpa::CurrentSetId::<Test>::get(), 1);
+    });
+}
+
+fn set(keys: &[Ed25519Keyring]) -> GovernanceAuthorities {
+    GovernanceAuthorities::try_from(keys.iter().map(|k| (k.public().into(), 1)).collect::<Vec<_>>()).unwrap()
+}
+
+#[test]
+fn h02_every_executed_change_raises_the_grandpa_set_id() {
+    new_test_ext().execute_with(|| {
+        assert_eq!(pallet_grandpa::CurrentSetId::<Test>::get(), 0);
+        let next = authorities();
+        let proposal_id = Proposal::<AccountId32, u64>::RotateGrandpa { next_authorities: next.clone(), in_blocks: 5, forced: None, execute_at: 10 }.id();
+        assert_ok!(MfcGovernance::rotate_grandpa(RuntimeOrigin::signed(governance()), next, 5, None, 10));
+        assert_eq!(pallet_grandpa::CurrentSetId::<Test>::get(), 0, "scheduling the proposal changes nothing yet");
+        System::set_block_number(10);
+        assert_ok!(MfcGovernance::execute(RuntimeOrigin::signed(governance()), proposal_id));
+        assert_eq!(pallet_grandpa::CurrentSetId::<Test>::get(), 1);
+        System::assert_has_event(crate::Event::<Test>::GrandpaChangeScheduled { set_id: 1, delay: 5, forced: None }.into());
+    });
+}
+
+#[test]
+fn l04_duplicate_and_zero_weight_authorities_are_rejected() {
+    new_test_ext().execute_with(|| {
+        let alice: pallet_grandpa::AuthorityId = Ed25519Keyring::Alice.public().into();
+        let duplicate = GovernanceAuthorities::try_from(vec![(alice.clone(), 1), (alice.clone(), 1)]).unwrap();
+        let zero = GovernanceAuthorities::try_from(vec![(alice, 0)]).unwrap();
+        assert_noop!(MfcGovernance::rotate_grandpa(RuntimeOrigin::signed(governance()), duplicate, 5, None, 10), Error::<Test>::DuplicateAuthority);
+        assert_noop!(MfcGovernance::rotate_grandpa(RuntimeOrigin::signed(governance()), zero, 5, None, 10), Error::<Test>::ZeroWeightAuthority);
+    });
+}
+
+#[test]
+fn emergency_rotation_needs_a_stall_and_a_subset() {
+    use Ed25519Keyring::*;
+    new_test_ext().execute_with(|| {
+        let gov = || RuntimeOrigin::signed(governance());
+        System::set_block_number(40);
+        // No finality proven on chain yet, or a recent one: not stalled.
+        assert_noop!(MfcGovernance::emergency_rotate_grandpa(gov(), set(&[Alice, Bob]), 0, 20, 60), Error::<Test>::FinalityNotStalled);
+        set_proven_finalized(Some(20));
+        assert_noop!(MfcGovernance::emergency_rotate_grandpa(gov(), set(&[Alice, Bob]), 0, 20, 60), Error::<Test>::FinalityNotStalled);
+        set_proven_finalized(Some(10));
+        // Only removing validators, at least half of them, same weights.
+        assert_noop!(MfcGovernance::emergency_rotate_grandpa(gov(), set(&[Alice, Eve]), 0, 10, 60), Error::<Test>::NotASubset);
+        let heavier = GovernanceAuthorities::try_from(vec![(Alice.public().into(), 2), (Bob.public().into(), 1)]).unwrap();
+        assert_noop!(MfcGovernance::emergency_rotate_grandpa(gov(), heavier, 0, 10, 60), Error::<Test>::NotASubset);
+        assert_noop!(MfcGovernance::emergency_rotate_grandpa(gov(), set(&[Alice]), 0, 10, 60), Error::<Test>::TooFewAuthorities);
+        assert_noop!(MfcGovernance::emergency_rotate_grandpa(gov(), set(&[Alice, Bob]), 0, 9, 60), Error::<Test>::FinalizedBelowProof);
+        assert_noop!(MfcGovernance::emergency_rotate_grandpa(gov(), set(&[Alice, Bob]), 0, 40, 60), Error::<Test>::FinalizedInFuture);
+        assert_noop!(MfcGovernance::emergency_rotate_grandpa(gov(), set(&[Alice, Bob]), 6, 12, 60), Error::<Test>::ForcedDelayTooLong);
+        // The 2-day delay does not apply: NoteStalledDelay (2 blocks in the mock).
+        assert_noop!(MfcGovernance::emergency_rotate_grandpa(gov(), set(&[Alice, Bob]), 0, 12, 41), Error::<Test>::DelayTooShort);
+
+        let next = set(&[Alice, Bob]);
+        let proposal_id = Proposal::<AccountId32, u64>::EmergencyRotateGrandpa { next_authorities: next.clone(), delay: 0, best_finalized_block_number: 12, execute_at: 42 }.id();
+        assert_ok!(MfcGovernance::emergency_rotate_grandpa(gov(), next.clone(), 0, 12, 42));
+        System::set_block_number(42);
+        assert_ok!(MfcGovernance::execute(gov(), proposal_id));
+        let change = pallet_grandpa::PendingChange::<Test>::get().expect("a forced change");
+        assert_eq!((change.delay, change.forced), (0, Some(12)));
+        assert_eq!(change.next_authorities.into_inner(), next.into_inner());
+        assert_eq!(pallet_grandpa::CurrentSetId::<Test>::get(), 1);
+    });
+}
+
+#[test]
+fn emergency_rotation_is_refused_if_finality_came_back_before_execution() {
+    use Ed25519Keyring::*;
+    new_test_ext().execute_with(|| {
+        System::set_block_number(40);
+        set_proven_finalized(Some(10));
+        let next = set(&[Alice, Bob, Charlie]);
+        let proposal_id = Proposal::<AccountId32, u64>::EmergencyRotateGrandpa { next_authorities: next.clone(), delay: 0, best_finalized_block_number: 10, execute_at: 42 }.id();
+        assert_ok!(MfcGovernance::emergency_rotate_grandpa(RuntimeOrigin::signed(governance()), next, 0, 10, 42));
+        System::set_block_number(42);
+        set_proven_finalized(Some(39));
+        assert_noop!(MfcGovernance::execute(RuntimeOrigin::signed(governance()), proposal_id), Error::<Test>::FinalityNotStalled);
+        assert!(pallet_grandpa::PendingChange::<Test>::get().is_none());
+        assert_eq!(pallet_grandpa::CurrentSetId::<Test>::get(), 0);
     });
 }

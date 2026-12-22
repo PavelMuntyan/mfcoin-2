@@ -58,6 +58,25 @@ impl pallet_mfc_governance::Config for Test {
     type SetGovernanceAccountDelay = ConstU64<10>;
     type ExecutionWindow = ConstU64<20>;
     type MaxScheduleAhead = ConstU64<40>;
+    type FinalityStallBlocks = ConstU64<30>;
+    type MaxForcedDelay = ConstU64<5>;
+    type ProvenFinality = TestProvenFinality;
+}
+
+std::thread_local! {
+    pub static PROVEN_FINALIZED: core::cell::Cell<Option<u64>> = const { core::cell::Cell::new(None) };
+}
+
+pub struct TestProvenFinality;
+
+impl crate::ProvenFinality<u64> for TestProvenFinality {
+    fn latest_proven_finalized() -> Option<u64> {
+        PROVEN_FINALIZED.with(|value| value.get())
+    }
+}
+
+pub fn set_proven_finalized(block: Option<u64>) {
+    PROVEN_FINALIZED.with(|value| value.set(block));
 }
 
 pub fn new_test_ext() -> sp_io::TestExternalities {
@@ -68,6 +87,8 @@ pub fn new_test_ext() -> sp_io::TestExternalities {
         authorities: vec![
             (Ed25519Keyring::Alice.public().into(), 1),
             (Ed25519Keyring::Bob.public().into(), 1),
+            (Ed25519Keyring::Charlie.public().into(), 1),
+            (Ed25519Keyring::Dave.public().into(), 1),
         ],
         _config: Default::default(),
     }
@@ -78,5 +99,6 @@ pub fn new_test_ext() -> sp_io::TestExternalities {
     }
     .assimilate_storage(&mut storage)
     .unwrap();
+    set_proven_finalized(None);
     storage.into()
 }
