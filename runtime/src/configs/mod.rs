@@ -208,6 +208,9 @@ impl pallet_freeland_records::Config for Runtime {
 	type MaxRecordsPerBlock = ConstU32<64>;
 	// M-03 (runtime 127): an issuer can write passport and citizen records, so changing issuers waits
 	// as long as a runtime upgrade (it was 20 blocks).
+	#[cfg(feature = "devnet-fast-governance")]
+	type GovernanceDelay = ConstU32<10>;
+	#[cfg(not(feature = "devnet-fast-governance"))]
 	type GovernanceDelay = ConstU32<{ 2 * DAYS }>;
 	type GovernanceAccount = pallet_mfc_governance::RuntimeGovernanceAccount<Runtime>;
 	type GovernanceEpoch = pallet_mfc_governance::RuntimeGovernanceEpoch<Runtime>;
@@ -246,14 +249,24 @@ impl pallet_utility::Config for Runtime {
 }
 
 impl pallet_mfc_governance::Config for Runtime {
+	// Devnet rehearsals only (feature devnet-fast-governance): 10-block delays. Never enable for a release.
+	#[cfg(feature = "devnet-fast-governance")]
+	type SetCodeDelay = ConstU32<10>;
+	#[cfg(not(feature = "devnet-fast-governance"))]
 	type SetCodeDelay = ConstU32<{ 2 * DAYS }>;
 	type NoteStalledDelay = ConstU32<20>;
+	#[cfg(feature = "devnet-fast-governance")]
+	type RotateGrandpaDelay = ConstU32<10>;
+	#[cfg(not(feature = "devnet-fast-governance"))]
 	type RotateGrandpaDelay = ConstU32<{ 2 * DAYS }>;
 	type SetGovernanceAccountDelay = ConstU32<{ 2 * DAYS }>;
 	type ExecutionWindow = ConstU32<{ DAYS / 4 }>;
 	type MaxScheduleAhead = ConstU32<{ 7 * DAYS }>;
 	// Runtime 127 finality recovery: allowed when no block of the last 30 minutes is proven final on
 	// chain (reward evidence), enacted at most 20 blocks after the forced change is signalled.
+	#[cfg(feature = "devnet-fast-governance")]
+	type FinalityStallBlocks = ConstU32<{ 3 * MINUTES }>;
+	#[cfg(not(feature = "devnet-fast-governance"))]
 	type FinalityStallBlocks = ConstU32<{ 30 * MINUTES }>;
 	type MaxForcedDelay = ConstU32<20>;
 	type ProvenFinality = RewardsProvenFinality;

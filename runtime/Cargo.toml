@@ -59,6 +59,8 @@ substrate-wasm-builder = { optional = true, workspace = true, default-features =
 
 [features]
 default = ["std"]
+# Devnet rehearsals only: governance, rotation and issuer delays of 10 blocks, a 3-minute finality stall.
+devnet-fast-governance = []
 std = [
 	"codec/std",
 	"frame-benchmarking?/std",
