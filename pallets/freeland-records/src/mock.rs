@@ -57,6 +57,9 @@ impl pallet_mfc_governance::Config for Test {
 	type SetGovernanceAccountDelay = ConstU64<10>;
 	type ExecutionWindow = ConstU64<20>;
 	type MaxScheduleAhead = ConstU64<40>;
+	type FinalityStallBlocks = ConstU64<30>;
+	type MaxForcedDelay = ConstU64<5>;
+	type ProvenFinality = ();
 }
 
 impl pallet_freeland_records::Config for Test {
@@ -64,6 +67,8 @@ impl pallet_freeland_records::Config for Test {
 	type MaxRecordsPerBlock = ConstU32<64>;
 	type GovernanceDelay = ConstU32<2>;
 	type GovernanceAccount = pallet_mfc_governance::RuntimeGovernanceAccount<Test>;
+	type GovernanceEpoch = pallet_mfc_governance::RuntimeGovernanceEpoch<Test>;
+	type IssuerChangeWindow = ConstU32<5>;
 	type WeightInfo = pallet_freeland_records::weights::SubstrateWeight<Test>;
 }
 

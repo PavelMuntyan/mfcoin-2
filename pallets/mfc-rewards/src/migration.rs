@@ -1,5 +1,5 @@
 use crate::{
-    Config, LegacyValidatorUnissuedTotal, Pallet, ValidatorAccrued, ValidatorCreditTotal,
+    Config, LatestProvenFinalized, LegacyValidatorUnissuedTotal, Pallet, ValidatorAccrued, ValidatorCreditTotal,
     ValidatorObligations, ValidatorPaid, ValidatorReleases,
 };
 use core::marker::PhantomData;
@@ -34,5 +34,30 @@ impl<T: Config> OnRuntimeUpgrade for MigrateToV1<T> {
 		LegacyValidatorUnissuedTotal::<T>::mutate(|total| *total = legacy.saturated_into());
 		StorageVersion::new(1).put::<Pallet<T>>();
 		T::DbWeight::get().reads_writes(reads, 2)
+	}
+}
+
+/// Runtime 127: starts `LatestProvenFinalized` from the releases still in storage, so emergency
+/// finality recovery does not have to wait for the first release after the upgrade. Every released
+/// target was proven final by a GRANDPA commit at or above it. Idempotent.
+pub struct SeedProvenFinality<T>(PhantomData<T>);
+
+impl<T: Config> OnRuntimeUpgrade for SeedProvenFinality<T> {
+	fn on_runtime_upgrade() -> Weight {
+		if LatestProvenFinalized::<T>::exists() {
+			return T::DbWeight::get().reads(1);
+		}
+		let mut reads = 1u64;
+		let mut latest = None;
+		for block in ValidatorReleases::<T>::iter_keys() {
+			reads = reads.saturating_add(1);
+			if latest.map_or(true, |known| block > known) {
+				latest = Some(block);
+			}
+		}
+		if let Some(block) = latest {
+			LatestProvenFinalized::<T>::put(block);
+		}
+		T::DbWeight::get().reads_writes(reads, 1)
 	}
 }

@@ -42,7 +42,7 @@ use sp_version::RuntimeVersion;
 use super::{
 	AccountId, Balance, Balances, Block, BlockNumber, Hash, Nonce, PalletInfo, Runtime,
 	RuntimeCall, RuntimeEvent, RuntimeFreezeReason, RuntimeHoldReason, RuntimeOrigin, RuntimeTask,
-	OriginCaller, System, DAYS, EXISTENTIAL_DEPOSIT, MICRO_UNIT, UNIT, VERSION,
+	OriginCaller, System, DAYS, EXISTENTIAL_DEPOSIT, MICRO_UNIT, MINUTES, UNIT, VERSION,
 };
 
 const NORMAL_DISPATCH_RATIO: Perbill = Perbill::from_percent(75);
@@ -206,8 +206,12 @@ impl pallet_transaction_payment::Config for Runtime {
 impl pallet_freeland_records::Config for Runtime {
 	type RuntimeEvent = RuntimeEvent;
 	type MaxRecordsPerBlock = ConstU32<64>;
-	type GovernanceDelay = ConstU32<20>;
+	// M-03 (runtime 127): an issuer can write passport and citizen records, so changing issuers waits
+	// as long as a runtime upgrade (it was 20 blocks).
+	type GovernanceDelay = ConstU32<{ 2 * DAYS }>;
 	type GovernanceAccount = pallet_mfc_governance::RuntimeGovernanceAccount<Runtime>;
+	type GovernanceEpoch = pallet_mfc_governance::RuntimeGovernanceEpoch<Runtime>;
+	type IssuerChangeWindow = ConstU32<{ DAYS / 4 }>;
 	type WeightInfo = pallet_freeland_records::weights::SubstrateWeight<Runtime>;
 }
 
@@ -248,6 +252,20 @@ impl pallet_mfc_governance::Config for Runtime {
 	type SetGovernanceAccountDelay = ConstU32<{ 2 * DAYS }>;
 	type ExecutionWindow = ConstU32<{ DAYS / 4 }>;
 	type MaxScheduleAhead = ConstU32<{ 7 * DAYS }>;
+	// Runtime 127 finality recovery: allowed when no block of the last 30 minutes is proven final on
+	// chain (reward evidence), enacted at most 20 blocks after the forced change is signalled.
+	type FinalityStallBlocks = ConstU32<{ 30 * MINUTES }>;
+	type MaxForcedDelay = ConstU32<20>;
+	type ProvenFinality = RewardsProvenFinality;
+}
+
+/// The newest block whose GRANDPA commit mfc-rewards has verified on chain.
+pub struct RewardsProvenFinality;
+
+impl pallet_mfc_governance::ProvenFinality<BlockNumber> for RewardsProvenFinality {
+	fn latest_proven_finalized() -> Option<BlockNumber> {
+		pallet_mfc_rewards::LatestProvenFinalized::<Runtime>::get()
+	}
 }
 
 

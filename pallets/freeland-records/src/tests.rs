@@ -350,3 +350,99 @@ fn synthetic_33k_registry_and_proofs() {
 		println!("33K registry populated and verified in {:?}", started.elapsed());
 	});
 }
+
+#[test]
+fn m03_an_older_issuer_change_cannot_override_a_newer_one() {
+	new_test_ext().execute_with(|| {
+		System::set_block_number(1);
+		let allow_id = issuer_change_id(RecordKind::Passport, 7u64, true, 3);
+		assert_ok!(FreelandRecords::set_issuer(RuntimeOrigin::signed(1), RecordKind::Passport, 7, true));
+		System::set_block_number(2);
+		let disallow_id = issuer_change_id(RecordKind::Passport, 7u64, false, 4);
+		assert_ok!(FreelandRecords::set_issuer(RuntimeOrigin::signed(1), RecordKind::Passport, 7, false));
+		System::set_block_number(4);
+		// In 125 anyone could run the newer disallow first and then the stale allow.
+		assert_noop!(FreelandRecords::execute_issuer_change(RuntimeOrigin::signed(99), allow_id), Error::<Test>::StaleProposal);
+		assert_ok!(FreelandRecords::execute_issuer_change(RuntimeOrigin::signed(99), disallow_id));
+		assert!(!IssuerPermissions::<Test>::get(RecordKind::Passport, 7));
+	});
+}
+
+#[test]
+fn m03_issuer_changes_expire_and_can_be_cancelled() {
+	new_test_ext().execute_with(|| {
+		System::set_block_number(1);
+		let id = issuer_change_id(RecordKind::Passport, 7u64, true, 3);
+		assert_ok!(FreelandRecords::set_issuer(RuntimeOrigin::signed(1), RecordKind::Passport, 7, true));
+		// IssuerChangeWindow = 5 in the mock: executable at blocks 3..=8.
+		System::set_block_number(9);
+		assert_noop!(FreelandRecords::execute_issuer_change(RuntimeOrigin::signed(99), id), Error::<Test>::ProposalExpired);
+		assert_noop!(FreelandRecords::cancel_issuer_change(RuntimeOrigin::signed(2), id), Error::<Test>::UnauthorizedGovernance);
+		assert_ok!(FreelandRecords::cancel_issuer_change(RuntimeOrigin::signed(1), id));
+		assert!(crate::PendingIssuerChanges::<Test>::get(id).is_none());
+		System::assert_last_event(Event::IssuerChangeCancelled { proposal_id: id }.into());
+	});
+}
+
+#[test]
+fn m03_changes_of_a_replaced_governance_account_are_stale() {
+	new_test_ext().execute_with(|| {
+		System::set_block_number(1);
+		let id = issuer_change_id(RecordKind::Passport, 7u64, true, 3);
+		assert_ok!(FreelandRecords::set_issuer(RuntimeOrigin::signed(1), RecordKind::Passport, 7, true));
+		pallet_mfc_governance::GovernanceEpoch::<Test>::put(1);
+		System::set_block_number(3);
+		assert_noop!(FreelandRecords::execute_issuer_change(RuntimeOrigin::signed(99), id), Error::<Test>::StaleProposal);
+	});
+}
+
+#[test]
+fn l01_only_the_issuer_of_a_record_can_change_it() {
+	new_test_ext().execute_with(|| {
+		allow(RecordKind::Passport, 1);
+		allow(RecordKind::Passport, 2);
+		let subject = hash(77);
+		// A history starts with Issue.
+		assert_noop!(submit_subject(1, RecordKind::Passport, RecordAction::Revoke, subject, 0), Error::<Test>::InvalidTransition);
+		assert_ok!(submit_subject(1, RecordKind::Passport, RecordAction::Issue, subject, 0));
+		// Another issuer of the same kind can neither revoke nor replace it.
+		assert_noop!(submit_subject(2, RecordKind::Passport, RecordAction::Revoke, subject, 0), Error::<Test>::NotRecordIssuer);
+		assert_noop!(submit_subject(2, RecordKind::Passport, RecordAction::Issue, subject, 0), Error::<Test>::NotRecordIssuer);
+		// Its own issuer can re-issue (as on Main Net), update and revoke.
+		assert_ok!(submit_subject(1, RecordKind::Passport, RecordAction::Issue, subject, 1));
+		assert_ok!(submit_subject(1, RecordKind::Passport, RecordAction::Update, subject, 2));
+		assert_ok!(submit_subject(1, RecordKind::Passport, RecordAction::Revoke, subject, 3));
+		// After a revocation only a new Issue.
+		assert_noop!(submit_subject(1, RecordKind::Passport, RecordAction::Renew, subject, 4), Error::<Test>::InvalidTransition);
+		assert_ok!(submit_subject(1, RecordKind::Passport, RecordAction::Issue, subject, 4));
+		assert_eq!(LatestRecords::<Test>::get(RecordKind::Passport, subject).unwrap().issuer, 1);
+	});
+}
+
+#[test]
+fn l01_elections_start_with_open() {
+	new_test_ext().execute_with(|| {
+		allow(RecordKind::Election, 1);
+		assert_noop!(submit_subject(1, RecordKind::Election, RecordAction::Commit, hash(5), 0), Error::<Test>::InvalidTransition);
+		assert_ok!(submit_subject(1, RecordKind::Election, RecordAction::Open, hash(5), 0));
+		assert_ok!(submit_subject(1, RecordKind::Election, RecordAction::Commit, hash(5), 1));
+	});
+}
+
+#[test]
+fn migration_moves_pending_issuer_changes_to_v1() {
+	use frame_support::traits::{OnRuntimeUpgrade, StorageVersion};
+	new_test_ext().execute_with(|| {
+		StorageVersion::new(0).put::<FreelandRecords>();
+		let id = issuer_change_id(RecordKind::Document, 7u64, true, 40);
+		let key = crate::PendingIssuerChanges::<Test>::hashed_key_for(id);
+		sp_io::storage::set(&key, &(RecordKind::Document, 7u64, true, 40u32).encode());
+		let _ = crate::migration::MigrateIssuerChangesToV1::<Test>::on_runtime_upgrade();
+		let change = crate::PendingIssuerChanges::<Test>::get(id).expect("kept");
+		assert_eq!((change.execute_at, change.expires_at, change.sequence, change.epoch), (40, 45, 1, 0));
+		assert_eq!(StorageVersion::get::<FreelandRecords>(), StorageVersion::new(1));
+		// Runs once.
+		let _ = crate::migration::MigrateIssuerChangesToV1::<Test>::on_runtime_upgrade();
+		assert_eq!(crate::IssuerChangeSequence::<Test>::get(RecordKind::Document, 7), 1);
+	});
+}

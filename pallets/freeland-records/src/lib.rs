@@ -18,6 +18,7 @@ mod tests;
 #[cfg(feature = "runtime-benchmarks")]
 mod benchmarking;
 pub mod weights;
+pub mod migration;
 pub use weights::*;
 
 pub const RECORD_VERSION: u16 = 1;
@@ -68,6 +69,14 @@ pub enum RecordAction {
 }
 
 impl RecordKind {
+	/// L-01 (runtime 127): the action that starts a subject's history.
+	fn opening(self) -> RecordAction {
+		match self {
+			Self::Election => RecordAction::Open,
+			_ => RecordAction::Issue,
+		}
+	}
+
 	fn supports(self, action: RecordAction) -> bool {
 		match self {
 			Self::Passport | Self::Citizen => matches!(
@@ -164,6 +173,21 @@ pub struct IssuerChange<AccountId> {
 	pub issuer: AccountId,
 	pub allowed: bool,
 	pub execute_at: u32,
+	/// M-03 (runtime 127): the change belongs to the governance account that scheduled it.
+	pub epoch: u64,
+	/// Last block at which the change can still be executed.
+	pub expires_at: u32,
+	/// Per (kind, issuer): only the newest scheduled change can be executed.
+	pub sequence: u64,
+}
+
+/// The pending issuer change as stored up to runtime 125.
+#[derive(Decode)]
+pub struct IssuerChangeV0<AccountId> {
+	pub kind: RecordKind,
+	pub issuer: AccountId,
+	pub allowed: bool,
+	pub execute_at: u32,
 }
 
 pub fn issuer_change_id<AccountId: Encode>(
@@ -233,7 +257,11 @@ pub mod pallet {
 	use frame_system::pallet_prelude::*;
 	use sp_runtime::{generic::DigestItem, traits::{SaturatedConversion, Saturating}};
 
+	/// 1: pending issuer changes carry epoch, expiry and sequence (runtime 127).
+	pub const STORAGE_VERSION: StorageVersion = StorageVersion::new(1);
+
 	#[pallet::pallet]
+	#[pallet::storage_version(STORAGE_VERSION)]
 	pub struct Pallet<T>(_);
 
 	#[pallet::config]
@@ -243,6 +271,11 @@ pub mod pallet {
 		type MaxRecordsPerBlock: Get<u32>;
 		type GovernanceDelay: Get<u32>;
 		type GovernanceAccount: Get<Option<Self::AccountId>>;
+		/// The governance epoch (mfc-governance): changes scheduled by a replaced governance account
+		/// cannot be executed.
+		type GovernanceEpoch: Get<u64>;
+		/// How long after `execute_at` an issuer change can still be executed.
+		type IssuerChangeWindow: Get<u32>;
 		type WeightInfo: WeightInfo;
 	}
 
@@ -305,6 +338,11 @@ pub mod pallet {
 	pub type PendingIssuerChanges<T: Config> =
 		StorageMap<_, Blake2_128Concat, H256, IssuerChange<T::AccountId>, OptionQuery>;
 
+	/// The newest scheduled issuer change per (kind, issuer).
+	#[pallet::storage]
+	pub type IssuerChangeSequence<T: Config> =
+		StorageDoubleMap<_, Blake2_128Concat, RecordKind, Blake2_128Concat, T::AccountId, u64, ValueQuery>;
+
 	#[pallet::storage]
 	pub type NextNonce<T: Config> = StorageMap<_, Blake2_128Concat, T::AccountId, u64, ValueQuery>;
 
@@ -363,6 +401,7 @@ pub mod pallet {
 			execute_at: u32,
 		},
 		IssuerUpdated { kind: RecordKind, issuer: T::AccountId, allowed: bool },
+		IssuerChangeCancelled { proposal_id: H256 },
 		RecordSubmitted {
 			record_id: H256,
 			kind: RecordKind,
@@ -388,6 +427,14 @@ pub mod pallet {
 		ProposalAlreadyExists,
 		ProposalNotFound,
 		ProposalNotReady,
+		ProposalExpired,
+		/// Scheduled by a former governance account, or replaced by a newer change for the same
+		/// kind and issuer.
+		StaleProposal,
+		/// L-01: only the issuer of a subject's record can change it.
+		NotRecordIssuer,
+		/// L-01: the subject has no record yet (or it was revoked) and the action does not start one.
+		InvalidTransition,
 	}
 
 	#[pallet::hooks]
@@ -464,9 +511,19 @@ pub mod pallet {
 				.saturated_into::<u32>();
 			let proposal_id = issuer_change_id(kind, issuer.clone(), allowed, execute_at);
 			ensure!(!PendingIssuerChanges::<T>::contains_key(proposal_id), Error::<T>::ProposalAlreadyExists);
+			let sequence = IssuerChangeSequence::<T>::get(kind, &issuer).saturating_add(1);
+			IssuerChangeSequence::<T>::insert(kind, &issuer, sequence);
 			PendingIssuerChanges::<T>::set(
 				proposal_id,
-				Some(IssuerChange { kind, issuer: issuer.clone(), allowed, execute_at }),
+				Some(IssuerChange {
+					kind,
+					issuer: issuer.clone(),
+					allowed,
+					execute_at,
+					epoch: T::GovernanceEpoch::get(),
+					expires_at: execute_at.saturating_add(T::IssuerChangeWindow::get()),
+					sequence,
+				}),
 			);
 			Self::deposit_event(Event::IssuerChangeScheduled { proposal_id, kind, issuer, allowed, execute_at });
 			Ok(())
@@ -477,9 +534,13 @@ pub mod pallet {
 		pub fn execute_issuer_change(origin: OriginFor<T>, proposal_id: H256) -> DispatchResult {
 			let _ = ensure_signed(origin)?;
 			let change = PendingIssuerChanges::<T>::get(proposal_id).ok_or(Error::<T>::ProposalNotFound)?;
+			let now = frame_system::Pallet::<T>::block_number().saturated_into::<u32>();
+			ensure!(now >= change.execute_at, Error::<T>::ProposalNotReady);
+			ensure!(now <= change.expires_at, Error::<T>::ProposalExpired);
 			ensure!(
-				frame_system::Pallet::<T>::block_number().saturated_into::<u32>() >= change.execute_at,
-				Error::<T>::ProposalNotReady
+				change.epoch == T::GovernanceEpoch::get()
+					&& change.sequence == IssuerChangeSequence::<T>::get(change.kind, &change.issuer),
+				Error::<T>::StaleProposal
 			);
 			PendingIssuerChanges::<T>::remove(proposal_id);
 			IssuerPermissions::<T>::set(change.kind, change.issuer.clone(), change.allowed);
@@ -488,6 +549,18 @@ pub mod pallet {
 				issuer: change.issuer,
 				allowed: change.allowed,
 			});
+			Ok(())
+		}
+
+		/// M-03: governance can withdraw a scheduled issuer change.
+		#[pallet::call_index(3)]
+		#[pallet::weight(T::WeightInfo::set_issuer())]
+		pub fn cancel_issuer_change(origin: OriginFor<T>, proposal_id: H256) -> DispatchResult {
+			let who = ensure_signed(origin)?;
+			ensure!(T::GovernanceAccount::get() == Some(who), Error::<T>::UnauthorizedGovernance);
+			ensure!(PendingIssuerChanges::<T>::contains_key(proposal_id), Error::<T>::ProposalNotFound);
+			PendingIssuerChanges::<T>::remove(proposal_id);
+			Self::deposit_event(Event::IssuerChangeCancelled { proposal_id });
 			Ok(())
 		}
 
@@ -505,6 +578,18 @@ pub mod pallet {
 			let issuer = ensure_signed(origin)?;
 			ensure!(IssuerPermissions::<T>::get(kind, &issuer), Error::<T>::UnauthorizedIssuer);
 			ensure!(kind.supports(action), Error::<T>::InvalidAction);
+			// L-01: a subject's record belongs to its issuer, and a history starts with its opening
+			// action (Issue, or Open for elections), also after a revocation.
+			match LatestRecords::<T>::get(kind, subject_commitment) {
+				Some(existing) => {
+					ensure!(existing.issuer == issuer, Error::<T>::NotRecordIssuer);
+					ensure!(
+						existing.action != RecordAction::Revoke || action == kind.opening(),
+						Error::<T>::InvalidTransition
+					);
+				},
+				None => ensure!(action == kind.opening(), Error::<T>::InvalidTransition),
+			}
 			ensure!(NextNonce::<T>::get(&issuer) == nonce, Error::<T>::InvalidNonce);
 			let next_nonce = nonce.checked_add(1).ok_or(Error::<T>::NonceOverflow)?;
 			let next_total = TotalRecords::<T>::get()

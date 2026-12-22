@@ -37,6 +37,30 @@ mod runtime {
 
 	#[runtime::pallet_index(3)]
 	pub type Grandpa = pallet_grandpa::Pallet<Test>;
+
+	#[runtime::pallet_index(4)]
+	pub type MfcGovernance = pallet_mfc_governance::Pallet<Test>;
+}
+
+// Runtime 127: governance and rewards together, wired as in the runtime, so that a GRANDPA change
+// scheduled by governance is followed by reward evidence of the new set.
+impl pallet_mfc_governance::Config for Test {
+	type SetCodeDelay = ConstU64<1>;
+	type NoteStalledDelay = ConstU64<1>;
+	type RotateGrandpaDelay = ConstU64<1>;
+	type SetGovernanceAccountDelay = ConstU64<1>;
+	type ExecutionWindow = ConstU64<10>;
+	type MaxScheduleAhead = ConstU64<100>;
+	type FinalityStallBlocks = ConstU64<5>;
+	type MaxForcedDelay = ConstU64<3>;
+	type ProvenFinality = RewardsProvenFinality;
+}
+
+pub struct RewardsProvenFinality;
+impl pallet_mfc_governance::ProvenFinality<u64> for RewardsProvenFinality {
+	fn latest_proven_finalized() -> Option<u64> {
+		pallet_mfc_rewards::LatestProvenFinalized::<Test>::get()
+	}
 }
 
 #[derive_impl(frame_system::config_preludes::TestDefaultConfig)]

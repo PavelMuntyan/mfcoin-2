@@ -30,6 +30,7 @@ sp-runtime.workspace = true
 
 [dev-dependencies]
 sp-keyring.workspace = true
+pallet-mfc-governance = { workspace = true, features = ["std"] }
 
 [features]
 default = ["std"]

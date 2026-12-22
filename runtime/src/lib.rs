@@ -68,7 +68,7 @@ pub const VERSION: RuntimeVersion = RuntimeVersion {
 	//   `spec_version`, and `authoring_version` are the same between Wasm and native.
 	// This value is set to 100 to notify Polkadot-JS App (https://polkadot.js.org/apps) to use
 	//   the compatible custom types.
-	spec_version: 125,
+	spec_version: 127,
 	impl_version: 1,
 	apis: apis::RUNTIME_API_VERSIONS,
 	transaction_version: 1,
@@ -176,7 +176,15 @@ pub type Executive = frame_executive::Executive<
 	frame_system::ChainContext<Runtime>,
 	Runtime,
 	AllPalletsWithSystem,
+	Migrations,
 >;
+
+/// Runtime 127: seed the proven-finality mark used by emergency finality recovery; move pending
+/// Freeland issuer changes to the epoch/expiry/sequence format (M-03).
+pub type Migrations = (
+	pallet_mfc_rewards::migration::SeedProvenFinality<Runtime>,
+	pallet_freeland_records::migration::MigrateIssuerChangesToV1<Runtime>,
+);
 
 // Create the runtime by composing the FRAME pallets that were previously configured.
 #[frame_support::runtime]

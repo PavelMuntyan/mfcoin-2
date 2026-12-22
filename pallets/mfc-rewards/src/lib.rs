@@ -211,6 +211,12 @@ pub mod pallet {
 	#[pallet::storage]
 	pub type LatestValidatorSetId<T: Config> = StorageValue<_, SetId, OptionQuery>;
 
+	/// The newest block proven final on chain: the highest GRANDPA commit target accepted by
+	/// `release_validator_reward` (runtime 127). mfc-governance allows emergency finality
+	/// recovery only when it is old.
+	#[pallet::storage]
+	pub type LatestProvenFinalized<T: Config> = StorageValue<_, BlockNumberFor<T>, OptionQuery>;
+
 	#[pallet::storage]
 	pub type ScheduledTotal<T: Config> = StorageValue<_, BalanceOf<T>, ValueQuery>;
 
@@ -512,6 +518,12 @@ pub mod pallet {
 				treasury_remainder: treasury_remainder.saturated_into(),
 			};
 			ValidatorReleases::<T>::insert(target, release);
+			LatestProvenFinalized::<T>::mutate(|latest| {
+				let target_number = justification.commit.target_number;
+				if latest.map_or(true, |known| target_number > known) {
+					*latest = Some(target_number);
+				}
+			});
 			Self::deposit_event(Event::ValidatorRewardReleased {
 				block: target,
 				round: justification.round,

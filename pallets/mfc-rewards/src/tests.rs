@@ -5,7 +5,7 @@ use frame_support::{assert_noop, assert_ok, traits::Hooks};
 use sp_consensus_grandpa::{
 	localized_payload, AuthorityId, AuthoritySignature, GrandpaJustification,
 };
-use sp_core::{Pair, H256};
+use sp_core::{crypto::AccountId32, Pair, H256};
 use sp_keyring::Ed25519Keyring;
 use sp_runtime::{generic::DigestItem, traits::Header as _, DispatchResult};
 
@@ -833,5 +833,100 @@ fn repeated_and_unused_ancestry_headers_are_rejected() {
 			Error::<Test>::UnusedAncestryHeaders
 		);
 		assert_ok!(release(2, justification_with_votes(2, 7, &votes, vec![child])));
+	});
+}
+
+fn governance_set(keys: &[Ed25519Keyring]) -> pallet_mfc_governance::GovernanceAuthorities {
+	pallet_mfc_governance::GovernanceAuthorities::try_from(keys.iter().map(|key| (authority(*key), 1)).collect::<Vec<_>>()).unwrap()
+}
+
+// Audit H-02: the earlier transition test set CurrentSetId by hand. Here governance schedules the
+// change, the runtime raises the set id itself, and the reward evidence follows the new set.
+#[test]
+fn h02_governance_rotation_moves_reward_evidence_to_the_new_set() {
+	use Ed25519Keyring::*;
+	new_test_ext(true).execute_with(|| {
+		pallet_mfc_governance::GovernanceAccount::<Test>::put(account(42));
+		finalize(1, 42);
+		let next = governance_set(&[Charlie]);
+		assert_ok!(MfcGovernance::rotate_grandpa(RuntimeOrigin::signed(account(42)), next.clone(), 1, None, 2));
+		let id = pallet_mfc_governance::Proposal::<AccountId32, u64>::RotateGrandpa { next_authorities: next, in_blocks: 1, forced: None, execute_at: 2 }.id();
+		finalize(2, 42);
+		assert_ok!(MfcGovernance::execute(RuntimeOrigin::signed(account(7)), id));
+		assert_eq!(pallet_grandpa::CurrentSetId::<Test>::get(), 1);
+		for block in 3..=6 {
+			finalize(block, 42);
+		}
+		// Scheduled at 2, enacted at 3: block 3 is still finalized by the old set, 4 by the new one.
+		assert_eq!(ValidatorObligations::<Test>::get(3).unwrap().set_id, 0);
+		assert_eq!(ValidatorObligations::<Test>::get(4).unwrap().set_id, 1);
+		assert_ok!(release(3, justification_for_set(3, 1, 0, &[Alice, Bob])));
+		assert_noop!(release(4, justification_for_set(4, 1, 0, &[Alice, Bob])), Error::<Test>::UnknownValidator);
+		assert_ok!(release(4, justification_for_set(4, 1, 1, &[Charlie])));
+		assert_eq!(LatestProvenFinalized::<Test>::get(), Some(4));
+		assert_emission_invariant();
+	});
+}
+
+#[test]
+fn emergency_recovery_follows_a_stall_seen_in_reward_evidence() {
+	use Ed25519Keyring::*;
+	new_test_ext_with_authorities(true, &[Alice, Bob, Charlie, Dave]).execute_with(|| {
+		pallet_mfc_governance::GovernanceAccount::<Test>::put(account(42));
+		let gov = || RuntimeOrigin::signed(account(42));
+		for block in 1..=4 {
+			finalize(block, 42);
+		}
+		assert_ok!(release(2, justification(2, 1, &[Alice, Bob, Charlie])));
+		assert_eq!(LatestProvenFinalized::<Test>::get(), Some(2));
+		// Two validators are gone: no new evidence. FinalityStallBlocks = 5 in the mock.
+		for block in 5..=6 {
+			finalize(block, 42);
+		}
+		assert_noop!(
+			MfcGovernance::emergency_rotate_grandpa(gov(), governance_set(&[Alice, Bob]), 0, 2, 8),
+			pallet_mfc_governance::Error::<Test>::FinalityNotStalled
+		);
+		finalize(7, 42);
+		assert_ok!(MfcGovernance::emergency_rotate_grandpa(gov(), governance_set(&[Alice, Bob]), 1, 2, 8));
+		let id = pallet_mfc_governance::Proposal::<AccountId32, u64>::EmergencyRotateGrandpa {
+			next_authorities: governance_set(&[Alice, Bob]),
+			delay: 1,
+			best_finalized_block_number: 2,
+			execute_at: 8,
+		}.id();
+		finalize(8, 42);
+		assert_ok!(MfcGovernance::execute(RuntimeOrigin::signed(account(7)), id));
+		let change = pallet_grandpa::PendingChange::<Test>::get().unwrap();
+		assert_eq!(change.forced, Some(2));
+		for block in 9..=12 {
+			finalize(block, 42);
+		}
+		assert_eq!(pallet_grandpa::CurrentSetId::<Test>::get(), 1);
+		assert_eq!(pallet_grandpa::Authorities::<Test>::get().to_vec(), governance_set(&[Alice, Bob]).into_inner());
+		// Enacted at 9; from block 10 the two remaining validators finalize alone with the new set id.
+		assert_eq!(ValidatorObligations::<Test>::get(10).unwrap().set_id, 1);
+		assert_ok!(release(10, justification_for_set(10, 1, 1, &[Alice, Bob])));
+		assert_eq!(LatestProvenFinalized::<Test>::get(), Some(10));
+		assert_emission_invariant();
+	});
+}
+
+#[test]
+fn proven_finality_is_seeded_from_existing_releases() {
+	use frame_support::traits::OnRuntimeUpgrade;
+	new_test_ext(true).execute_with(|| {
+		for block in 1..=4 {
+			finalize(block, 42);
+		}
+		assert_ok!(release(2, justification(2, 1, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob])));
+		finalize(5, 42);
+		assert_ok!(release(3, justification(3, 1, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob])));
+		LatestProvenFinalized::<Test>::kill();
+		let _ = crate::migration::SeedProvenFinality::<Test>::on_runtime_upgrade();
+		assert_eq!(LatestProvenFinalized::<Test>::get(), Some(3));
+		LatestProvenFinalized::<Test>::put(5);
+		let _ = crate::migration::SeedProvenFinality::<Test>::on_runtime_upgrade();
+		assert_eq!(LatestProvenFinalized::<Test>::get(), Some(5), "runs only once");
 	});
 }

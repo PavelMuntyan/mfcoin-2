@@ -76,6 +76,15 @@ impl<BlockNumber> ProvenFinality<BlockNumber> for () {
     }
 }
 
+/// The governance epoch: raised whenever the governance account is replaced.
+pub struct RuntimeGovernanceEpoch<T>(core::marker::PhantomData<T>);
+
+impl<T: Config> frame_support::traits::Get<u64> for RuntimeGovernanceEpoch<T> {
+    fn get() -> u64 {
+        GovernanceEpoch::<T>::get()
+    }
+}
+
 pub struct RuntimeGovernanceAccount<T>(core::marker::PhantomData<T>);
 
 impl<T: Config> frame_support::traits::Get<Option<T::AccountId>> for RuntimeGovernanceAccount<T> {
