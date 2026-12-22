@@ -173,7 +173,17 @@ pub struct IssuerChange<AccountId> {
 	pub issuer: AccountId,
 	pub allowed: bool,
 	pub execute_at: u32,
-	/// M-03 (runtime 127): the change belongs to the governance account that scheduled it.
+}
+
+/// A pending issuer change as stored from runtime 127 (M-03). The runtime API keeps returning
+/// `IssuerChange`, whose layout nodes built for runtime 125 decode.
+#[derive(Clone, Decode, Encode, Eq, MaxEncodedLen, PartialEq, RuntimeDebug, TypeInfo)]
+pub struct ScheduledIssuerChange<AccountId> {
+	pub kind: RecordKind,
+	pub issuer: AccountId,
+	pub allowed: bool,
+	pub execute_at: u32,
+	/// The change belongs to the governance account that scheduled it.
 	pub epoch: u64,
 	/// Last block at which the change can still be executed.
 	pub expires_at: u32,
@@ -181,13 +191,10 @@ pub struct IssuerChange<AccountId> {
 	pub sequence: u64,
 }
 
-/// The pending issuer change as stored up to runtime 125.
-#[derive(Decode)]
-pub struct IssuerChangeV0<AccountId> {
-	pub kind: RecordKind,
-	pub issuer: AccountId,
-	pub allowed: bool,
-	pub execute_at: u32,
+impl<AccountId> From<ScheduledIssuerChange<AccountId>> for IssuerChange<AccountId> {
+	fn from(change: ScheduledIssuerChange<AccountId>) -> Self {
+		IssuerChange { kind: change.kind, issuer: change.issuer, allowed: change.allowed, execute_at: change.execute_at }
+	}
 }
 
 pub fn issuer_change_id<AccountId: Encode>(
@@ -336,7 +343,7 @@ pub mod pallet {
 
 	#[pallet::storage]
 	pub type PendingIssuerChanges<T: Config> =
-		StorageMap<_, Blake2_128Concat, H256, IssuerChange<T::AccountId>, OptionQuery>;
+		StorageMap<_, Blake2_128Concat, H256, ScheduledIssuerChange<T::AccountId>, OptionQuery>;
 
 	/// The newest scheduled issuer change per (kind, issuer).
 	#[pallet::storage]
@@ -515,7 +522,7 @@ pub mod pallet {
 			IssuerChangeSequence::<T>::insert(kind, &issuer, sequence);
 			PendingIssuerChanges::<T>::set(
 				proposal_id,
-				Some(IssuerChange {
+				Some(ScheduledIssuerChange {
 					kind,
 					issuer: issuer.clone(),
 					allowed,
