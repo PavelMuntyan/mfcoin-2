@@ -6410,6 +6410,7 @@ dependencies = [
  "frame-system",
  "pallet-balances",
  "pallet-grandpa",
+ "pallet-mfc-governance",
  "parity-scale-codec",
  "scale-info",
  "sp-api",
