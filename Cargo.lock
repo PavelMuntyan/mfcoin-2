@@ -10225,7 +10225,7 @@ dependencies = [
 
 [[package]]
 name = "solochain-template-node"
-version = "0.1.0"
+version = "0.2.1"
 dependencies = [
  "clap",
  "frame-benchmarking-cli",
@@ -10234,7 +10234,6 @@ dependencies = [
  "futures",
  "futures-timer",
  "jsonrpsee",
- "mfcoin-address",
  "pallet-freeland-records",
  "pallet-mfc-rewards",
  "pallet-multisig",
