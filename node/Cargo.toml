@@ -1,7 +1,7 @@
 [package]
 name = "solochain-template-node"
 description = "A solochain node template built with Substrate, part of Polkadot Sdk."
-version = "0.1.0"
+version = "0.2.1"
 license = "Unlicense"
 authors.workspace = true
 homepage.workspace = true
@@ -30,8 +30,6 @@ futures = { features = ["thread-pool"], workspace = true }
 futures-timer.workspace = true
 sp-crypto-hashing.workspace = true
 jsonrpsee = { features = ["server"], workspace = true }
-mfcoin-address.default-features = true
-mfcoin-address.workspace = true
 pallet-freeland-records.default-features = true
 pallet-freeland-records.workspace = true
 pallet-mfc-rewards.default-features = true
