@@ -25,11 +25,13 @@ env:
 
 jobs:
   rehearsal:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
+        # ubuntu-dependencies installs clang and the toolchain only when matrix.os names ubuntu.
+        os: [ubuntu-latest]
         scenario: [upgrade, sets]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
