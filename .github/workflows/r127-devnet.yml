@@ -69,10 +69,11 @@ jobs:
           if [ "${{ matrix.scenario }}" = upgrade ]; then
             (cd ../base && cargo +1.88.0 build --release --locked -p solochain-template-node --features solochain-template-runtime/devnet-fast-governance)
             cp "$CARGO_TARGET_DIR/release/solochain-template-node" "$out/node-125"
-            (cd ../rollback && cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance)
-            cp "$wasm" "$out/runtime-128-rollback.wasm"
-            cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance
-            cp "$wasm" "$out/runtime-127.wasm"
+            # Each runtime tree gets its own target: a shared wbuild project mixes pallets from the other tree.
+            (cd ../rollback && CARGO_TARGET_DIR=$GITHUB_WORKSPACE/../target-rollback cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance)
+            cp "${wasm/\/target\//\/target-rollback\/}" "$out/runtime-128-rollback.wasm"
+            CARGO_TARGET_DIR=$GITHUB_WORKSPACE/../target-127 cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance
+            cp "${wasm/\/target\//\/target-127\/}" "$out/runtime-127.wasm"
           else
             (cd ../nodetree && cargo +1.88.0 build --release --locked -p solochain-template-node --features solochain-template-runtime/devnet-fast-governance)
             cp "$CARGO_TARGET_DIR/release/solochain-template-node" "$out/node-021-r127"
