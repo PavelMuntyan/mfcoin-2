@@ -361,7 +361,7 @@ impl_runtime_apis! {
 		}
 
 		fn pending_issuer_changes() -> Vec<(sp_core::H256, IssuerChange<AccountId>)> {
-			pallet_freeland_records::PendingIssuerChanges::<Runtime>::iter().collect()
+			pallet_freeland_records::PendingIssuerChanges::<Runtime>::iter().map(|(id, change)| (id, change.into())).collect()
 		}
 	}
 
