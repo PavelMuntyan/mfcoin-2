@@ -36,6 +36,22 @@ struct Queue {
     bootstrap_complete: bool,
     #[serde(default)]
     next_batch_at: u32,
+    /// (justified descendant, validator set id) pairs the runtime has rejected as evidence.
+    /// The same proof checked against the same set fails again, so such targets are skipped
+    /// without paying for another failing release (e.g. blocks left unfinalized by a set that an
+    /// emergency GRANDPA change replaced: only the new set signs their descendants).
+    #[serde(default)]
+    rejected_sources: Vec<(u32, u64)>,
+}
+
+const MAX_REJECTED_SOURCES: usize = 64;
+
+fn remember_rejected(queue: &mut Queue, source: u32, set_id: u64) {
+    if !queue.rejected_sources.contains(&(source, set_id)) {
+        queue.rejected_sources.push((source, set_id));
+        let excess = queue.rejected_sources.len().saturating_sub(MAX_REJECTED_SOURCES);
+        queue.rejected_sources.drain(..excess);
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -182,6 +198,7 @@ async fn submit_releases(
     http: &jsonrpsee::http_client::HttpClient,
     signer: &Keypair,
     pending: &[PendingProof],
+    rejected: &mut Vec<(u32, u64)>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let account_id = <Keypair as subxt::tx::Signer<PolkadotConfig>>::account_id(signer);
     // The pool-aware next index: the runtime API answers at the finalized block, which on Main Net
@@ -238,9 +255,12 @@ async fn submit_releases(
                     println!("validator_relay_expired_skipped=true target={target}");
                 } else if obligation["released"].is_null() && source.is_some() {
                     // A descendant signed by a later validator set cannot release this target.
+                    let source = source.unwrap_or_default();
+                    if let Some(set_id) = obligation["setId"].as_u64() {
+                        rejected.push((source, set_id));
+                    }
                     println!(
-                        "validator_relay_descendant_rejected=true target={target} source={} error={error}",
-                        source.unwrap_or_default()
+                        "validator_relay_descendant_rejected=true target={target} source={source} error={error}"
                     );
                 } else if obligation["released"].is_null() {
                     finalization_error = Some((target, error));
@@ -349,6 +369,24 @@ mod tests {
         assert!(!super::should_retry("Inability to pay some fees"));
         assert!(!super::should_retry("Connection refused"));
     }
+
+    #[test]
+    fn rejected_sources_are_bounded_and_unique() {
+        let mut queue = super::Queue::default();
+        super::remember_rejected(&mut queue, 10, 3);
+        super::remember_rejected(&mut queue, 10, 3);
+        assert_eq!(queue.rejected_sources, vec![(10, 3)]);
+        for source in 0..(super::MAX_REJECTED_SOURCES as u32 + 5) {
+            super::remember_rejected(&mut queue, 100 + source, 4);
+        }
+        assert_eq!(queue.rejected_sources.len(), super::MAX_REJECTED_SOURCES);
+        assert!(!queue.rejected_sources.contains(&(10, 3)));
+        // An old queue file without the field still loads.
+        let old: super::Queue =
+            serde_json::from_str(r#"{"next_target":5,"pending":[],"bootstrap_complete":true,"next_batch_at":0}"#)
+                .unwrap();
+        assert!(old.rejected_sources.is_empty());
+    }
 }
 
 async fn flush_pending(
@@ -360,7 +398,12 @@ async fn flush_pending(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let pending = std::mem::take(&mut queue.pending);
     for (index, chunk) in pending.chunks(RELEASE_BATCH_SIZE).enumerate() {
-        if let Err(error) = submit_releases(api, http, signer, chunk).await {
+        let mut rejected = Vec::new();
+        let result = submit_releases(api, http, signer, chunk, &mut rejected).await;
+        for (source, set_id) in rejected {
+            remember_rejected(queue, source, set_id);
+        }
+        if let Err(error) = result {
             queue
                 .pending
                 .extend_from_slice(&pending[index * RELEASE_BATCH_SIZE..]);
@@ -545,6 +588,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         )
                         .await?
                         {
+                            Some((source, _))
+                                if obligation["setId"].as_u64().is_some_and(|set_id| {
+                                    queue.rejected_sources.contains(&(source, set_id))
+                                }) =>
+                            {
+                                println!(
+                                    "validator_relay_rejected_source_skipped=true target={target} source={source}"
+                                );
+                                queue.next_target += 1;
+                                save_queue(&queue_path, &queue)?;
+                                continue;
+                            }
                             Some((source, proof)) => {
                                 println!(
                                     "validator_relay_descendant_evidence=true target={target} source={source}"
