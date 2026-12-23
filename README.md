@@ -4,7 +4,7 @@ Public development repository for the new MFCoin blockchain architecture.
 
 ## Status
 
-Main Net and the public Testnet 2 run runtime 117 with GRANDPA finality, native rewards, governance upgrades and community assets. Testnets 112, 115 and 116 are retired. Runtime 122 (branch `runtime-122-compensation`) is tested on Testnet 2 first and reaches Main Net only through the 2-of-3 governance proposal and its 48-hour timelock; until its execution is announced at `https://mf.life/alerts/`, runtime 117 is the active Main Net runtime. Main Net supports public SHA-256 PoW mining with separately registered Founder 01–04 payouts for the current four authorities. The public mining guide is available at `https://mf.life/mining/`.
+Main Net and the public Testnet 2 run runtime 125 with GRANDPA finality, native rewards, governance upgrades and community assets. Testnets 112, 115 and 116 are retired. Runtime 122 (validator compensation) executed on Main Net at block 228,300 on 2026-12-14, and runtime 125 (shares of validators absent from a commit go to the Treasury) at block 312,347 on 2026-12-19. Every runtime is tested on Testnet 2 first and reaches Main Net only through the 2-of-3 governance proposal and its 48-hour timelock; executions are announced at `https://mf.life/alerts/`. Main Net supports public SHA-256 PoW mining with separately registered Founder 01–04 payouts for the current four authorities. The public mining guide is available at `https://mf.life/mining/`.
 
 The current workspace is based on the standalone Polkadot SDK Solochain Template, branch `update-template/stable2512`, upstream commit `1adedaffe70df1dab07e34e6a57c19e732ececb9`.
 
@@ -40,7 +40,7 @@ Validator obligations and releases are pruned after 1,200 blocks, within the can
 
 A GRANDPA Ed25519 public key is not treated as a spendable Sr25519 account. Validators register a payout account with an Ed25519 signature over a domain-separated payload containing genesis hash, set id, authority, payout and a replay-protected nonce. If no payout is registered, the share becomes an unclaimed credit and is not minted until `claim_validator_credit`.
 
-Runtime 114 offered no reward-storage migration from runtime 112; existing public networks received no retroactive obligations. Runtime 117 adds the asset pallet, initializes its next ID when absent and sets it to 1 in production genesis. The [public review summary](docs/AUDIT.md) records completed hardening and the remaining launch gates: runtime-117 execution on Testnet 115 followed by post-upgrade verification.
+Runtime 114 offered no reward-storage migration from runtime 112; existing public networks received no retroactive obligations. Runtime 117 adds the asset pallet, initializes its next ID when absent and sets it to 1 in production genesis. The [public review summary](docs/AUDIT.md) records completed hardening.
 
 Read-only `mfc_rewardTotals`, `mfc_rewardObligation`, `mfc_validatorReward`, `mfc_validatorCredit`, `mfc_validatorPayout` and `mfc_validatorPayoutNonce` expose accounting for independent verification. Amounts and nonces are strings where JavaScript precision could be lost.
 
