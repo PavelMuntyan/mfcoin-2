@@ -153,15 +153,23 @@ await waitFor(async () => (await finalized()) > at + 8, 180, 'finality on set 2'
 check('5 -> 4: finality continues without Alice', (await finalized()) > at + 8, `#${await finalized()}`);
 check('5 -> 4: the nodes finalize in set 2: reward release signed by set 2', await releaseAfter(at + 10, 2));
 
-// 3. Charlie and Dave stop: 2 of 4 cannot finalize.
+// 3. While finality is healthy and the proven mark is recent, an emergency change is refused.
+// FinalityStallBlocks is 3 minutes of 6-second blocks (30), but devnet PoW blocks come about
+// once a second, so this check runs before the stall, not during it.
+const pair = ['Bob', 'Eve'].map((n) => [gran[n], 1]);
+await waitFor(async () => {
+  const mark = (await api.query.mfcRewards.latestProvenFinalized()).unwrapOr(null);
+  return mark !== null && (await best()) < mark.toNumber() + 20;
+}, 300, 'a recent proven-finality mark');
+let refused = '';
+try { await governanceCall(api.tx.mfcGovernance.emergencyRotateGrandpa(pair, 1, await finalized(), (await best()) + 40), 'early emergency'); } catch (e) { refused = e.message; }
+check('emergency recovery is refused while finality runs', /FinalityNotStalled/.test(refused), refused);
+
+// 4. Charlie and Dave stop: 2 of 4 cannot finalize.
 procs.charlie.kill('SIGKILL'); procs.dave.kill('SIGKILL');
 const stalledAt = await finalized();
 await sleep(30000);
 check('two of four gone: finality stops', (await finalized()) <= stalledAt + 2, `finalized #${await finalized()}, best #${await best()}`);
-const pair = ['Bob', 'Eve'].map((n) => [gran[n], 1]);
-let refused = '';
-try { await governanceCall(api.tx.mfcGovernance.emergencyRotateGrandpa(pair, 1, await finalized(), (await best()) + 40), 'early emergency'); } catch (e) { refused = e.message; }
-check('emergency recovery waits for the stall threshold', /FinalityNotStalled/.test(refused), refused);
 refused = '';
 try { await governanceCall(api.tx.mfcGovernance.emergencyRotateGrandpa([[gran.Bob, 1]], 1, await finalized(), (await best()) + 40), 'one validator'); } catch (e) { refused = e.message; }
 check('emergency recovery keeps at least half of the set', /TooFewAuthorities|FinalityNotStalled/.test(refused), refused);
