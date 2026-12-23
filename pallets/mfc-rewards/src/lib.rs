@@ -121,6 +121,7 @@ pub fn validator_payout_payload<AccountId: Encode, Hash: Encode>(
 pub mod pallet {
 	use super::*;
 	use crate::weights::WeightInfo as RewardWeightInfo;
+	use frame_support::dispatch::{DispatchErrorWithPostInfo, PostDispatchInfo};
 	use frame_support::pallet_prelude::*;
 	use frame_system::pallet_prelude::*;
 
@@ -407,49 +408,61 @@ pub mod pallet {
 			BlockNumberFor<T>: finality_grandpa::BlockNumberOps,
 		{
 			let _relayer = ensure_signed(origin)?;
-			ensure!(Enabled::<T>::get(), Error::<T>::RewardsDisabled);
+			// Audit L-02: the declared weight is mostly signature checks (signer_count). A release
+			// rejected before any signature is checked is charged only the work it caused, so junk
+			// evidence with inflated counts can no longer fill a block for a fraction of an MFC.
+			// Decoding is bounded by one benchmarked ancestry header per started 128 bytes.
+			let early_weight = <T as Config>::WeightInfo::release_validator_reward(
+				0,
+				u32::try_from(encoded_justification.len().div_ceil(128)).unwrap_or(u32::MAX),
+			);
+			let reject = |error: Error<T>| DispatchErrorWithPostInfo {
+				post_info: PostDispatchInfo { actual_weight: Some(early_weight), pays_fee: Pays::Yes },
+				error: error.into(),
+			};
+			ensure!(Enabled::<T>::get(), reject(Error::<T>::RewardsDisabled));
 			ensure!(
 				!ValidatorReleases::<T>::contains_key(target),
-				Error::<T>::AlreadyReleased
+				reject(Error::<T>::AlreadyReleased)
 			);
 			ensure!(
 				encoded_justification.len() <= T::MaxEncodedEvidence::get() as usize,
-				Error::<T>::EvidenceTooLarge
+				reject(Error::<T>::EvidenceTooLarge)
 			);
 			let obligation = ValidatorObligations::<T>::get(target)
-				.ok_or(Error::<T>::UnknownValidatorObligation)?;
+				.ok_or_else(|| reject(Error::<T>::UnknownValidatorObligation))?;
 			let current = frame_system::Pallet::<T>::block_number();
 			ensure!(
 				current >= target.saturating_add(T::RewardMaturation::get()),
-				Error::<T>::RewardNotMature
+				reject(Error::<T>::RewardNotMature)
 			);
             let justification =
                 sp_consensus_grandpa::GrandpaJustification::<HeaderOf<T>>::decode_all(
 				&mut &encoded_justification[..],
 			)
-			.map_err(|_| Error::<T>::InvalidEvidenceEncoding)?;
+			.map_err(|_| reject(Error::<T>::InvalidEvidenceEncoding))?;
 			ensure!(
 				justification.commit.precommits.len() as u32 == signer_count
 					&& justification.votes_ancestries.len() as u32 == ancestry_count,
-				Error::<T>::EvidenceWeightMismatch
+				reject(Error::<T>::EvidenceWeightMismatch)
 			);
 			ensure!(
 				justification.commit.target_number >= target,
-				Error::<T>::TargetMismatch
+				reject(Error::<T>::TargetMismatch)
 			);
 			ensure!(
 				justification.votes_ancestries.len() <= 64
 					&& justification.commit.precommits.len()
 						<= <T as pallet_grandpa::Config>::MaxAuthorities::get() as usize,
-				Error::<T>::EvidenceTooLarge
+				reject(Error::<T>::EvidenceTooLarge)
 			);
 			ensure!(
 				frame_system::Pallet::<T>::block_hash(justification.commit.target_number)
 					== justification.commit.target_hash,
-				Error::<T>::NonCanonicalTarget
+				reject(Error::<T>::NonCanonicalTarget)
 			);
 			let authorities = ValidatorSets::<T>::get(obligation.set_id)
-				.ok_or(Error::<T>::UnknownValidatorSet)?;
+				.ok_or_else(|| reject(Error::<T>::UnknownValidatorSet))?;
 			let signers = evidence::verify_justification::<T>(
 				&justification,
 				obligation.set_id,
