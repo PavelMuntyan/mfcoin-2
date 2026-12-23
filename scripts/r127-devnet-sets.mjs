@@ -53,9 +53,11 @@ const ed = new Keyring({ type: 'ed25519' });
 const [alice, bob, charlie, dave] = ['Alice', 'Bob', 'Charlie', 'Dave'].map((n) => sr.addFromUri(`//${n}`));
 const gran = Object.fromEntries(['Alice', 'Bob', 'Charlie', 'Dave', 'Eve'].map((n) => [n, u8aToHex(ed.addFromUri(`//${n}`).publicKey)]));
 const best = async (a = api) => (await a.rpc.chain.getHeader()).number.toNumber();
+// The node has no grandpa_roundState RPC. A release with set id N after the change proves the
+// nodes finalize in set N: GRANDPA precommit signatures include the set id, and the runtime
+// verifies them against set N (H-01).
 const finalized = async (a = apiB) => (await a.rpc.chain.getHeader(await a.rpc.chain.getFinalizedHead())).number.toNumber();
 const setId = async () => (await api.query.grandpa.currentSetId()).toNumber();
-const nodeSetId = async (a = apiB) => (await a.rpc.grandpa.roundState()).setId.toNumber();
 const authorities = async () => (await api.query.grandpa.authorities()).map(([k]) => k.toHex());
 async function waitFor(fn, seconds, what) {
   for (let i = 0; i < seconds; i++) { if (await fn()) return true; await sleep(1000); }
@@ -135,11 +137,9 @@ const five = ['Alice', 'Bob', 'Charlie', 'Dave', 'Eve'].map((n) => [gran[n], 1])
 let at = await propose(api.tx.mfcGovernance.rotateGrandpa(five, 5, null, (await best()) + 30), 10, '4 -> 5');
 check('4 -> 5: runtime set id 1 at once (H-02)', (await setId()) === 1, await setId());
 await waitFor(async () => (await authorities()).length === 5, 120, 'five authorities');
-await waitFor(async () => (await nodeSetId()) === 1, 180, 'the node on set 1');
-check('4 -> 5: the node votes in set 1 (H-01)', (await nodeSetId()) === 1, await nodeSetId());
 await waitFor(async () => (await finalized()) > at + 8, 180, 'finality on set 1');
 check('4 -> 5: finality continues', (await finalized()) > at + 8, `#${await finalized()}`);
-check('4 -> 5: reward release signed by set 1', await releaseAfter(at, 1));
+check('4 -> 5: the nodes finalize in set 1 (H-01): reward release signed by set 1', await releaseAfter(at + 10, 1));
 const carried = await api.query.mfcRewards.validatorPayouts(1, gran.Bob);
 check('4 -> 5: Bob\'s payout account carried to set 1', carried.isSome && carried.unwrap().toString() === bobPayout, carried.toString());
 const paidBefore = await bobBalance();
@@ -149,11 +149,9 @@ check('4 -> 5: Bob paid on set 1 without registering again', await waitFor(async
 const withoutAlice = ['Bob', 'Charlie', 'Dave', 'Eve'].map((n) => [gran[n], 1]);
 at = await propose(api.tx.mfcGovernance.rotateGrandpa(withoutAlice, 5, null, (await best()) + 30), 10, '5 -> 4');
 check('5 -> 4: runtime set id 2', (await setId()) === 2, await setId());
-await waitFor(async () => (await nodeSetId()) === 2, 180, 'the node on set 2');
-check('5 -> 4: the node votes in set 2', (await nodeSetId()) === 2, await nodeSetId());
 await waitFor(async () => (await finalized()) > at + 8, 180, 'finality on set 2');
 check('5 -> 4: finality continues without Alice', (await finalized()) > at + 8, `#${await finalized()}`);
-check('5 -> 4: reward release signed by set 2', await releaseAfter(at, 2));
+check('5 -> 4: the nodes finalize in set 2: reward release signed by set 2', await releaseAfter(at + 10, 2));
 
 // 3. Charlie and Dave stop: 2 of 4 cannot finalize.
 procs.charlie.kill('SIGKILL'); procs.dave.kill('SIGKILL');
@@ -175,11 +173,9 @@ await waitFor(async () => {
 const lastFinal = await finalized();
 at = await propose(api.tx.mfcGovernance.emergencyRotateGrandpa(pair, 1, lastFinal, (await best()) + 40), 20, 'emergency recovery');
 check('emergency: runtime set id 3', (await setId()) === 3, await setId());
-await waitFor(async () => (await nodeSetId()) === 3, 300, 'the node on set 3');
-check('emergency: the node votes in set 3', (await nodeSetId()) === 3, await nodeSetId());
 await waitFor(async () => (await finalized()) > at + 5, 300, 'finality after recovery');
 check('emergency: finality resumes with Bob and Eve', (await finalized()) > at + 5, `finalized #${await finalized()}, best #${await best()}`);
-check('emergency: reward release signed by set 3', await releaseAfter(at, 3));
+check('emergency: the nodes finalize in set 3: reward release signed by set 3', await releaseAfter(at + 25, 3));
 const mark = (await api.query.mfcRewards.latestProvenFinalized()).unwrap().toNumber();
 check('emergency: the proven-finality mark moves again', mark > at, `#${mark}`);
 check('the relayer never stopped with a fatal error', !/fatal|panicked/i.test(readFileSync(relayerLog, 'utf8')));
