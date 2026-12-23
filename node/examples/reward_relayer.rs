@@ -74,6 +74,39 @@ async fn spec_version(
         .ok_or_else(|| "Missing specVersion".into())
 }
 
+/// GRANDPA `CurrentSetId` at the best block.
+async fn current_set_id(
+    http: &jsonrpsee::http_client::HttpClient,
+) -> Result<u64, Box<dyn std::error::Error>> {
+    let key = [
+        sp_core::hashing::twox_128(b"Grandpa"),
+        sp_core::hashing::twox_128(b"CurrentSetId"),
+    ]
+    .concat();
+    let value = http
+        .request::<Option<String>, _>(
+            "state_getStorage",
+            rpc_params![format!(
+                "0x{}",
+                key.iter().map(|b| format!("{b:02x}")).collect::<String>()
+            )],
+        )
+        .await?;
+    let Some(value) = value else { return Ok(0) };
+    let hex = value.trim_start_matches("0x");
+    let hex = hex.get(..16).ok_or("Short CurrentSetId")?;
+    Ok(u64::from_str_radix(hex, 16)?.swap_bytes())
+}
+
+/// A target recorded for set `obligation_set` whose own justification the runtime rejects as
+/// signed by other validators: an emergency (forced) change after a finality stall lets the new
+/// set finalize the stalled blocks, which stay owed to the old set. Such a target can never be
+/// released; skipping it is safe and its obligation expires.
+fn finalized_by_later_set(error: &str, obligation_set: Option<u64>, current_set: u64) -> bool {
+    error.contains("InvalidValidatorSignature")
+        && obligation_set.is_some_and(|set| set < current_set)
+}
+
 async fn block_justification(
     http: &jsonrpsee::http_client::HttpClient,
     number: u32,
@@ -262,6 +295,17 @@ async fn submit_releases(
                     println!(
                         "validator_relay_descendant_rejected=true target={target} source={source} error={error}"
                     );
+                } else if obligation["released"].is_null()
+                    && finalized_by_later_set(
+                        &error.to_string(),
+                        obligation["setId"].as_u64(),
+                        current_set_id(http).await?,
+                    )
+                {
+                    println!(
+                        "validator_relay_later_set_skipped=true target={target} set={} error={error}",
+                        obligation["setId"]
+                    );
                 } else if obligation["released"].is_null() {
                     finalization_error = Some((target, error));
                     break;
@@ -368,6 +412,19 @@ mod tests {
         assert!(super::should_retry("Priority is too low"));
         assert!(!super::should_retry("Inability to pay some fees"));
         assert!(!super::should_retry("Connection refused"));
+    }
+
+    #[test]
+    fn only_old_set_signature_rejections_are_skipped() {
+        let error = "Runtime error: Pallet error: MfcRewards::InvalidValidatorSignature";
+        assert!(super::finalized_by_later_set(error, Some(2), 3));
+        assert!(!super::finalized_by_later_set(error, Some(3), 3));
+        assert!(!super::finalized_by_later_set(error, None, 3));
+        assert!(!super::finalized_by_later_set(
+            "Runtime error: Pallet error: MfcRewards::InvalidJustification",
+            Some(2),
+            3
+        ));
     }
 
     #[test]
