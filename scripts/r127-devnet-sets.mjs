@@ -132,7 +132,7 @@ const bobBalance = async () => (await api.query.system.account(bobPayout)).data.
 
 // 1. Four to five: Eve joins.
 const five = ['Alice', 'Bob', 'Charlie', 'Dave', 'Eve'].map((n) => [gran[n], 1]);
-let at = await propose(api.tx.mfcGovernance.rotateGrandpa(five, 5, null, (await best()) + 12), 10, '4 -> 5');
+let at = await propose(api.tx.mfcGovernance.rotateGrandpa(five, 5, null, (await best()) + 30), 10, '4 -> 5');
 check('4 -> 5: runtime set id 1 at once (H-02)', (await setId()) === 1, await setId());
 await waitFor(async () => (await authorities()).length === 5, 120, 'five authorities');
 await waitFor(async () => (await nodeSetId()) === 1, 180, 'the node on set 1');
@@ -147,7 +147,7 @@ check('4 -> 5: Bob paid on set 1 without registering again', await waitFor(async
 
 // 2. Five to four: Alice leaves (her node keeps mining).
 const withoutAlice = ['Bob', 'Charlie', 'Dave', 'Eve'].map((n) => [gran[n], 1]);
-at = await propose(api.tx.mfcGovernance.rotateGrandpa(withoutAlice, 5, null, (await best()) + 12), 10, '5 -> 4');
+at = await propose(api.tx.mfcGovernance.rotateGrandpa(withoutAlice, 5, null, (await best()) + 30), 10, '5 -> 4');
 check('5 -> 4: runtime set id 2', (await setId()) === 2, await setId());
 await waitFor(async () => (await nodeSetId()) === 2, 180, 'the node on set 2');
 check('5 -> 4: the node votes in set 2', (await nodeSetId()) === 2, await nodeSetId());
@@ -162,10 +162,10 @@ await sleep(30000);
 check('two of four gone: finality stops', (await finalized()) <= stalledAt + 2, `finalized #${await finalized()}, best #${await best()}`);
 const pair = ['Bob', 'Eve'].map((n) => [gran[n], 1]);
 let refused = '';
-try { await governanceCall(api.tx.mfcGovernance.emergencyRotateGrandpa(pair, 1, await finalized(), (await best()) + 22), 'early emergency'); } catch (e) { refused = e.message; }
+try { await governanceCall(api.tx.mfcGovernance.emergencyRotateGrandpa(pair, 1, await finalized(), (await best()) + 40), 'early emergency'); } catch (e) { refused = e.message; }
 check('emergency recovery waits for the stall threshold', /FinalityNotStalled/.test(refused), refused);
 refused = '';
-try { await governanceCall(api.tx.mfcGovernance.emergencyRotateGrandpa([[gran.Bob, 1]], 1, await finalized(), (await best()) + 22), 'one validator'); } catch (e) { refused = e.message; }
+try { await governanceCall(api.tx.mfcGovernance.emergencyRotateGrandpa([[gran.Bob, 1]], 1, await finalized(), (await best()) + 40), 'one validator'); } catch (e) { refused = e.message; }
 check('emergency recovery keeps at least half of the set', /TooFewAuthorities|FinalityNotStalled/.test(refused), refused);
 // FinalityStallBlocks = 3 minutes of blocks after the newest block proven final on chain.
 await waitFor(async () => {
@@ -173,7 +173,7 @@ await waitFor(async () => {
   return mark !== null && (await best()) >= mark.toNumber() + 31;
 }, 900, 'the stall threshold');
 const lastFinal = await finalized();
-at = await propose(api.tx.mfcGovernance.emergencyRotateGrandpa(pair, 1, lastFinal, (await best()) + 22), 20, 'emergency recovery');
+at = await propose(api.tx.mfcGovernance.emergencyRotateGrandpa(pair, 1, lastFinal, (await best()) + 40), 20, 'emergency recovery');
 check('emergency: runtime set id 3', (await setId()) === 3, await setId());
 await waitFor(async () => (await nodeSetId()) === 3, 300, 'the node on set 3');
 check('emergency: the node votes in set 3', (await nodeSetId()) === 3, await nodeSetId());
