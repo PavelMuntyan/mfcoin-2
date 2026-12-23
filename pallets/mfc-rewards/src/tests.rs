@@ -196,7 +196,7 @@ fn validator_release_pays_actual_signers_once() {
 				justification(1, 7, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob]),
 				2,
 				0
-			),
+			).map_err(|error| error.error),
 			Error::<Test>::AlreadyReleased
 		);
 		assert_emission_invariant();
@@ -292,7 +292,7 @@ fn forged_signature_and_noncanonical_target_are_rejected() {
 				encoded.clone(),
 				1,
 				0
-			),
+			).map_err(|error| error.error),
 			Error::<Test>::EvidenceWeightMismatch
 		);
         let mut proof =
@@ -995,5 +995,35 @@ fn shares_below_existential_deposit_are_not_counted_as_paid() {
 		assert_ok!(MfcRewards::claim_validator_credit(RuntimeOrigin::signed(account(1)), 2, authority(Bob)));
 		assert_eq!(Balances::free_balance(account(201)), bob_credit);
 		assert_emission_invariant();
+	});
+}
+
+// Audit L-02: junk evidence with inflated counts used to be charged (and to occupy) the declared
+// weight of 32 signature checks. Rejected before any signature check, it now costs only the work done.
+#[test]
+fn junk_release_is_charged_only_the_work_done() {
+	new_test_ext(true).execute_with(|| {
+		for block in 1..=4 {
+			finalize(block, 42);
+		}
+		let declared = <crate::weights::SubstrateWeight<Test> as crate::weights::WeightInfo>::release_validator_reward(32, 64);
+		let junk = vec![0u8; 200];
+		let error = MfcRewards::release_validator_reward(RuntimeOrigin::signed(account(1)), 2, junk, 32, 64)
+			.unwrap_err();
+		assert_eq!(error.error, Error::<Test>::InvalidEvidenceEncoding.into());
+		let actual = error.post_info.actual_weight.expect("refunded weight");
+		assert_eq!(actual, <crate::weights::SubstrateWeight<Test> as crate::weights::WeightInfo>::release_validator_reward(0, 2));
+		assert!(actual.ref_time() * 10 < declared.ref_time(), "{actual:?} vs {declared:?}");
+		assert_eq!(error.post_info.pays_fee, frame_support::dispatch::Pays::Yes);
+
+		// Valid encoding, wrong counts: also rejected before signature checks.
+		let proof = justification(2, 1, &[Ed25519Keyring::Alice, Ed25519Keyring::Bob]);
+		let error = MfcRewards::release_validator_reward(RuntimeOrigin::signed(account(1)), 2, proof.clone(), 32, 64)
+			.unwrap_err();
+		assert_eq!(error.error, Error::<Test>::EvidenceWeightMismatch.into());
+		assert!(error.post_info.actual_weight.unwrap().ref_time() * 10 < declared.ref_time());
+
+		// The honest release still succeeds and is free.
+		assert_ok!(release(2, proof));
 	});
 }

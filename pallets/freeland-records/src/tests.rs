@@ -446,3 +446,12 @@ fn migration_moves_pending_issuer_changes_to_v1() {
 		assert_eq!(crate::IssuerChangeSequence::<Test>::get(RecordKind::Document, 7), 1);
 	});
 }
+
+// Audit I-03: the root alone does not fix the number of records; records_count does.
+#[test]
+fn records_root_needs_records_count() {
+	let three = [hash(1), hash(2), hash(3)];
+	let four = [hash(1), hash(2), hash(3), hash(3)];
+	assert_eq!(records_root(&three), records_root(&four));
+	assert_ne!(three.len(), four.len());
+}

@@ -210,6 +210,7 @@ pub fn issuer_change_id<AccountId: Encode>(
 pub struct FreelandBlockInfo {
 	pub version: u16,
 	pub previous_info_root: H256,
+	/// See [`records_root`]: check it together with `records_count`.
 	pub records_root: H256,
 	pub registry_root: H256,
 	pub governance_root: H256,
@@ -249,6 +250,12 @@ fn merkle_root(mut level: Vec<H256>, empty_domain: &[u8], node_domain: &[u8]) ->
 	level[0]
 }
 
+/// Root of the record ids written in one block.
+///
+/// An odd last node is paired with itself, so `[a, b, c]` and `[a, b, c, c]` share a root (audit
+/// I-03, the CVE-2012-2459 pattern). A verifier must also compare `records_count` from the same
+/// `FreelandBlockInfo`; it is committed in the block info root. The formula is not changed because
+/// published roots and proofs of existing records depend on it.
 pub fn records_root(record_ids: &[H256]) -> H256 {
 	let leaves = record_ids
 		.iter()
