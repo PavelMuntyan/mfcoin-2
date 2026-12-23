@@ -120,6 +120,16 @@ info('start', `spec ${(await api.rpc.state.getRuntimeVersion()).specVersion}, be
 check('runtime 127 with four validators', (await authorities()).length === 4);
 check('set 0: a reward release', await releaseAfter(0, 0));
 
+// Bob registers a payout account for set 0 only; it must carry over to the next sets he stays in.
+const bobPayout = sr.addFromUri('//BobPayout').address;
+const genesis = api.genesisHash.toHex();
+const payload = api.createType('(Bytes, H256, u64, [u8;32], AccountId, u64)',
+  ['mfc:validator-payout:v0', genesis, 0, gran.Bob, bobPayout, 0]).toU8a();
+const bobGrandpa = ed.addFromUri('//Bob');
+const reg = await submit(api, api.tx.mfcRewards.registerValidatorPayout(0, gran.Bob, bobPayout, 0, u8aToHex(bobGrandpa.sign(payload))), charlie);
+check('set 0: Bob registered a payout account', reg.ok, reg.ok ? `block #${reg.height}` : reg.error);
+const bobBalance = async () => (await api.query.system.account(bobPayout)).data.free.toBigInt();
+
 // 1. Four to five: Eve joins.
 const five = ['Alice', 'Bob', 'Charlie', 'Dave', 'Eve'].map((n) => [gran[n], 1]);
 let at = await propose(api.tx.mfcGovernance.rotateGrandpa(five, 5, null, (await best()) + 12), 10, '4 -> 5');
@@ -130,6 +140,10 @@ check('4 -> 5: the node votes in set 1 (H-01)', (await nodeSetId()) === 1, await
 await waitFor(async () => (await finalized()) > at + 8, 180, 'finality on set 1');
 check('4 -> 5: finality continues', (await finalized()) > at + 8, `#${await finalized()}`);
 check('4 -> 5: reward release signed by set 1', await releaseAfter(at, 1));
+const carried = await api.query.mfcRewards.validatorPayouts(1, gran.Bob);
+check('4 -> 5: Bob\'s payout account carried to set 1', carried.isSome && carried.unwrap().toString() === bobPayout, carried.toString());
+const paidBefore = await bobBalance();
+check('4 -> 5: Bob paid on set 1 without registering again', await waitFor(async () => (await bobBalance()) > paidBefore, 300, 'a set-1 payment to Bob'));
 
 // 2. Five to four: Alice leaves (her node keeps mining).
 const withoutAlice = ['Bob', 'Charlie', 'Dave', 'Eve'].map((n) => [gran[n], 1]);

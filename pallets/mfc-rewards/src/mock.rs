@@ -9,6 +9,11 @@ use sp_runtime::BuildStorage;
 
 type Block = frame_system::mocking::MockBlock<Test>;
 
+frame_support::parameter_types! {
+	/// Per-test (thread-local) so the audit I-02 tests can raise it.
+	pub static ExistentialDeposit: u64 = 1;
+}
+
 #[frame_support::runtime]
 mod runtime {
 	#[runtime::runtime]
@@ -77,7 +82,7 @@ impl pallet_balances::Config for Test {
 	type ReserveIdentifier = [u8; 8];
 	type Balance = u64;
 	type DustRemoval = ();
-	type ExistentialDeposit = ConstU64<1>;
+	type ExistentialDeposit = ExistentialDeposit;
 	type AccountStore = System;
 	type WeightInfo = ();
 	type RuntimeEvent = RuntimeEvent;

@@ -22,6 +22,8 @@ env:
   FAST_FEATURE_122: d324d12c319069daf97817ae8e6077dceadca6aa
   NODE_BRANCH: r127-node021
   RELAYER_BRANCH: relayer-follow-upgrades
+  # sets: the relayer that skips descendant proofs the runtime already rejected for a set.
+  RELAYER_NEXT_BRANCH: relayer-next-justification
 
 jobs:
   rehearsal:
@@ -42,8 +44,10 @@ jobs:
       - name: Check out the trees
         run: |
           set -euo pipefail
-          git fetch --no-tags origin "$NODE_BRANCH" "$RELAYER_BRANCH"
-          git worktree add -q ../relayer "$(git rev-parse "origin/$RELAYER_BRANCH")"
+          relayer_branch=$RELAYER_BRANCH
+          if [ "${{ matrix.scenario }}" = sets ]; then relayer_branch=$RELAYER_NEXT_BRANCH; fi
+          git fetch --no-tags origin "$NODE_BRANCH" "$relayer_branch"
+          git worktree add -q ../relayer "$(git rev-parse "origin/$relayer_branch")"
           if [ "${{ matrix.scenario }}" = upgrade ]; then
             git worktree add -q ../base "$BASE_125"
             git -C ../base -c user.name=ci -c user.email=ci@localhost cherry-pick "$FAST_FEATURE_122"

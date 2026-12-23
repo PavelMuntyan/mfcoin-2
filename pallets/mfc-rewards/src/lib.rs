@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use codec::{Decode, DecodeAll, Encode, MaxEncodedLen};
 use frame_support::{
 	pallet_prelude::{RuntimeDebug, TypeInfo},
-	traits::{Currency, Get},
+	traits::{Currency, Get, Imbalance},
 };
 use sp_consensus_grandpa::{AuthorityId, AuthoritySignature, SetId};
 use sp_core::ByteArray;
@@ -349,6 +349,12 @@ pub mod pallet {
         ValidatorCompensationStopped {
             tranches_paid: u32,
         },
+		/// A validator whose key stays in the next GRANDPA set keeps its payout account.
+		ValidatorPayoutCarried {
+			set_id: SetId,
+			authority: AuthorityId,
+			payout: T::AccountId,
+		},
 	}
 
 	#[pallet::error]
@@ -379,6 +385,8 @@ pub mod pallet {
         CompensationNotReady,
         InsufficientCompensationDebt,
         UnauthorizedGovernance,
+		/// The payout account does not exist and the amount is below the existential deposit.
+		PayoutBelowExistentialDeposit,
 	}
 
 	#[pallet::call]
@@ -461,6 +469,7 @@ pub mod pallet {
 			let mut distributed = 0u128;
 			let mut paid = 0u128;
 			let mut credited = 0u128;
+			let mut unminted = 0u128;
 			for (authority, weight) in signers {
 				let share = amount
 					.checked_mul(u128::from(weight))
@@ -471,10 +480,17 @@ pub mod pallet {
 					.ok_or(Error::<T>::ArithmeticOverflow)?;
 				let share_balance = share.saturated_into::<BalanceOf<T>>();
 				if let Some(payout) = ValidatorPayouts::<T>::get(obligation.set_id, &authority) {
-					drop(T::Currency::deposit_creating(&payout, share_balance));
+					// I-02: below the existential deposit a new account receives nothing; that share
+					// goes to the Treasury with the rounding remainder instead of being counted as paid.
+					let minted = T::Currency::deposit_creating(&payout, share_balance)
+						.peek()
+						.saturated_into::<u128>();
                     paid = paid
-                        .checked_add(share)
+                        .checked_add(minted)
                         .ok_or(Error::<T>::ArithmeticOverflow)?;
+					unminted = unminted
+						.checked_add(share - minted)
+						.ok_or(Error::<T>::ArithmeticOverflow)?;
 				} else if !share_balance.is_zero() {
 					ValidatorCredits::<T>::insert(
 						target,
@@ -489,7 +505,7 @@ pub mod pallet {
 						.ok_or(Error::<T>::ArithmeticOverflow)?;
 				}
 			}
-			let treasury_remainder = amount - distributed;
+			let treasury_remainder = amount - distributed + unminted;
 			let treasury = TreasuryAccount::<T>::get().expect("checked at genesis");
 			if treasury_remainder > 0 {
 				drop(T::Currency::deposit_creating(
@@ -596,11 +612,15 @@ pub mod pallet {
 			let amount = credit.amount;
 			let payout = ValidatorPayouts::<T>::get(credit.set_id, &authority)
 				.ok_or(Error::<T>::NoValidatorPayout)?;
+			// I-02: keep the credit when the payout account cannot receive it.
+			ensure!(
+				!T::Currency::deposit_creating(&payout, amount).peek().is_zero() || amount.is_zero(),
+				Error::<T>::PayoutBelowExistentialDeposit
+			);
 			ValidatorCredits::<T>::remove(target, &authority);
             ValidatorCreditTotal::<T>::mutate(|total| *total = total.saturating_sub(amount));
 			ValidatorPaid::<T>::mutate(|total| *total = total.saturating_add(amount));
 			MintedTotal::<T>::mutate(|total| *total = total.saturating_add(amount));
-			drop(T::Currency::deposit_creating(&payout, amount));
 			Self::deposit_event(Event::ValidatorCreditClaimed {
 				block: target,
 				authority,
@@ -664,6 +684,7 @@ pub mod pallet {
         fn on_initialize(block_number: BlockNumberFor<T>) -> Weight {
 			<T as Config>::WeightInfo::on_finalize()
                 .saturating_add(process_validator_compensation::<T>(block_number))
+				.saturating_add(carry_payouts_weight::<T>())
 		}
 
 		fn on_finalize(block_number: BlockNumberFor<T>) {
@@ -830,6 +851,7 @@ pub mod pallet {
 		};
 		if current_set_id > previous_set_id {
 			if !pallet_grandpa::PendingChange::<T>::exists() {
+				carry_payouts::<T>(previous_set_id, current_set_id, &current_authorities);
 				ValidatorSets::<T>::insert(current_set_id, current_authorities);
 				LatestValidatorSetId::<T>::put(current_set_id);
 			}
@@ -839,6 +861,38 @@ pub mod pallet {
 			ValidatorSets::<T>::insert(current_set_id, current_authorities);
 		}
 		current_set_id
+	}
+
+	/// Payout accounts are registered per set id. A validator whose key stays in the next set is the
+	/// same operator, so its account carries over; otherwise every reward after a rotation would
+	/// wait as a credit until each validator registered again. It can still register a new account
+	/// for the new set (nonce 0).
+	fn carry_payouts<T: Config>(from: SetId, to: SetId, next: &[(AuthorityId, u64)]) {
+		for (authority, _) in next {
+			if ValidatorPayouts::<T>::contains_key(to, authority) {
+				continue;
+			}
+			if let Some(payout) = ValidatorPayouts::<T>::get(from, authority) {
+				ValidatorPayouts::<T>::insert(to, authority, payout.clone());
+				Pallet::<T>::deposit_event(Event::ValidatorPayoutCarried {
+					set_id: to,
+					authority: authority.clone(),
+					payout,
+				});
+			}
+		}
+	}
+
+	/// Weight of `carry_payouts` in the block where a new set is recorded (rare); otherwise two reads.
+	fn carry_payouts_weight<T: Config>() -> frame_support::weights::Weight {
+		let reads = T::DbWeight::get().reads(2);
+		match LatestValidatorSetId::<T>::get() {
+			Some(previous) if pallet_grandpa::Pallet::<T>::current_set_id() > previous => {
+				let n = pallet_grandpa::Authorities::<T>::decode_len().unwrap_or(0) as u64;
+				reads.saturating_add(T::DbWeight::get().reads_writes(2 * n + 1, n))
+			}
+			_ => reads,
+		}
 	}
 
 	fn payout_from_digest<T: Config>() -> T::AccountId {
