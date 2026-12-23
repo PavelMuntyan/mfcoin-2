@@ -19,7 +19,7 @@ on:
       - .github/workflows/r123-devnet.yml
       - .github/workflows/r127-devnet.yml
       - scripts/r123-devnet-upgrade.mjs
-      - scripts/r127-devnet-upgrade.mjs
+      - scripts/r127-devnet-*.mjs
 
 permissions:
   contents: read

@@ -1,0 +1,111 @@
+name: Runtime 127 devnet rehearsals
+
+# 1. upgrade: runtime 125 -> 127 -> 128 (= runtime 125's code) through governance, with the node of the
+#    runtime 125 tree (no H-01 fix, like most Main Net nodes) and the deployed reward relayer.
+# 2. sets: GRANDPA set changes with node 0.2.1 (77800dbd) on the runtime 127 tree (branch r127-node021):
+#    4 -> 5, 5 -> 4 without Alice, then a stall and the emergency recovery of runtime 127.
+# Everything is built with the devnet-only feature `devnet-fast-governance`; never ship it.
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [runtime-127-h02]
+    paths:
+      - .github/workflows/r127-devnet.yml
+      - scripts/r127-devnet-*.mjs
+
+env:
+  BASE_125: 3be879c4df6797f84540dde8f78d95bdc069246e
+  FAST_FEATURE_122: d324d12c319069daf97817ae8e6077dceadca6aa
+  NODE_BRANCH: r127-node021
+  RELAYER_BRANCH: relayer-follow-upgrades
+  # sets: the relayer that skips descendant proofs the runtime already rejected for a set.
+  RELAYER_NEXT_BRANCH: relayer-next-justification
+
+jobs:
+  rehearsal:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        # ubuntu-dependencies installs clang and the toolchain only when matrix.os names ubuntu.
+        os: [ubuntu-latest]
+        scenario: [upgrade, sets]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/free-disk-space
+      - uses: ./.github/actions/ubuntu-dependencies
+      - name: Check out the trees
+        run: |
+          set -euo pipefail
+          relayer_branch=$RELAYER_BRANCH
+          if [ "${{ matrix.scenario }}" = sets ]; then relayer_branch=$RELAYER_NEXT_BRANCH; fi
+          git fetch --no-tags origin "$NODE_BRANCH" "$relayer_branch"
+          git worktree add -q ../relayer "$(git rev-parse "origin/$relayer_branch")"
+          if [ "${{ matrix.scenario }}" = upgrade ]; then
+            git worktree add -q ../base "$BASE_125"
+            git -C ../base -c user.name=ci -c user.email=ci@localhost cherry-pick "$FAST_FEATURE_122"
+            git worktree add -q ../rollback "$BASE_125"
+            git -C ../rollback -c user.name=ci -c user.email=ci@localhost cherry-pick "$FAST_FEATURE_122"
+            sed -i 's/spec_version: 125,/spec_version: 128,/' ../rollback/runtime/src/lib.rs
+            grep -q "spec_version: 128," ../rollback/runtime/src/lib.rs
+          else
+            git worktree add -q ../nodetree "$(git rev-parse "origin/$NODE_BRANCH")"
+            git -C ../nodetree log --oneline -1
+          fi
+          echo "127 $(git rev-parse HEAD), relayer $(git -C ../relayer rev-parse HEAD)" | tee sources.txt
+      - name: Build
+        timeout-minutes: 200
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/../target
+        run: |
+          set -euo pipefail
+          out=$GITHUB_WORKSPACE/../bin; mkdir -p "$out"
+          wasm=$CARGO_TARGET_DIR/release/wbuild/solochain-template-runtime/solochain_template_runtime.compact.compressed.wasm
+          (cd ../relayer && SKIP_WASM_BUILD=1 cargo +1.88.0 build --release --locked -p solochain-template-node --example reward_relayer)
+          cp "$CARGO_TARGET_DIR/release/examples/reward_relayer" "$out/relayer"
+          if [ "${{ matrix.scenario }}" = upgrade ]; then
+            (cd ../base && cargo +1.88.0 build --release --locked -p solochain-template-node --features solochain-template-runtime/devnet-fast-governance)
+            cp "$CARGO_TARGET_DIR/release/solochain-template-node" "$out/node-125"
+            # Each runtime tree gets its own target: a shared wbuild project mixes pallets from the other tree.
+            (cd ../rollback && CARGO_TARGET_DIR=$GITHUB_WORKSPACE/../target-rollback cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance)
+            cp "${wasm/\/target\//\/target-rollback\/}" "$out/runtime-128-rollback.wasm"
+            CARGO_TARGET_DIR=$GITHUB_WORKSPACE/../target-127 cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance
+            cp "${wasm/\/target\//\/target-127\/}" "$out/runtime-127.wasm"
+          else
+            (cd ../nodetree && cargo +1.88.0 build --release --locked -p solochain-template-node --features solochain-template-runtime/devnet-fast-governance)
+            cp "$CARGO_TARGET_DIR/release/solochain-template-node" "$out/node-021-r127"
+          fi
+          (cd "$out" && sha256sum * | tee "$GITHUB_WORKSPACE/artifacts.txt")
+      - name: Run
+        timeout-minutes: 60
+        run: |
+          set -euo pipefail
+          cd scripts
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund @polkadot/api@16.4.4 @polkadot/keyring@13.5.5 @polkadot/util@13.5.5 @polkadot/util-crypto@13.5.5 >/dev/null
+          b=$GITHUB_WORKSPACE/../bin
+          if [ "${{ matrix.scenario }}" = upgrade ]; then
+            node r127-devnet-upgrade.mjs "$b/node-125" "$b/runtime-127.wasm" "$b/runtime-128-rollback.wasm" /tmp/r127 "$b/relayer" 2>&1 | grep -v "API/INIT" | tee "$GITHUB_WORKSPACE/result.txt"
+            grep -q '^UPGRADE_OK' "$GITHUB_WORKSPACE/result.txt"
+          else
+            node r127-devnet-sets.mjs "$b/node-021-r127" /tmp/r127 "$b/relayer" 2>&1 | grep -v "API/INIT" | tee "$GITHUB_WORKSPACE/result.txt"
+            grep -q '^SETS_OK' "$GITHUB_WORKSPACE/result.txt"
+          fi
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p out
+          cp sources.txt artifacts.txt result.txt out/ 2>/dev/null || true
+          cp /tmp/r127/*.log out/ 2>/dev/null || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: r127-devnet-${{ matrix.scenario }}
+          path: out/

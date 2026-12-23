@@ -930,3 +930,70 @@ fn proven_finality_is_seeded_from_existing_releases() {
 		assert_eq!(LatestProvenFinalized::<Test>::get(), Some(5), "runs only once");
 	});
 }
+
+// After the first GRANDPA rotation every reward used to wait as a credit until each validator
+// registered its payout account again for the new set id.
+#[test]
+fn payout_carries_over_for_validators_staying_in_the_next_set() {
+	use Ed25519Keyring::*;
+	new_test_ext(true).execute_with(|| {
+		pallet_mfc_governance::GovernanceAccount::<Test>::put(account(42));
+		finalize(1, 42);
+		assert_ok!(register(Alice, 100, 0));
+		assert_ok!(register(Bob, 101, 0));
+		let next = governance_set(&[Alice, Charlie]);
+		assert_ok!(MfcGovernance::rotate_grandpa(RuntimeOrigin::signed(account(42)), next.clone(), 1, None, 2));
+		let id = pallet_mfc_governance::Proposal::<AccountId32, u64>::RotateGrandpa { next_authorities: next, in_blocks: 1, forced: None, execute_at: 2 }.id();
+		finalize(2, 42);
+		assert_ok!(MfcGovernance::execute(RuntimeOrigin::signed(account(7)), id));
+		for block in 3..=6 {
+			finalize(block, 42);
+		}
+		assert_eq!(ValidatorPayouts::<Test>::get(1, authority(Alice)), Some(account(100)));
+		assert_eq!(ValidatorPayouts::<Test>::get(1, authority(Bob)), None, "Bob left the set");
+		assert_eq!(ValidatorPayouts::<Test>::get(1, authority(Charlie)), None, "Charlie never registered");
+		assert!(System::events().iter().any(|record| matches!(
+			&record.event,
+			RuntimeEvent::MfcRewards(Event::ValidatorPayoutCarried { set_id: 1, authority: who, payout })
+				if *who == authority(Alice) && *payout == account(100)
+		)));
+		let before = Balances::free_balance(account(100));
+		assert_ok!(release(4, justification_for_set(4, 1, 1, &[Alice, Charlie])));
+		assert!(Balances::free_balance(account(100)) > before, "Alice is paid without registering again");
+		assert!(ValidatorCredits::<Test>::get(4, authority(Charlie)).is_some());
+		assert!(ValidatorCredits::<Test>::get(4, authority(Alice)).is_none());
+		assert_emission_invariant();
+	});
+}
+
+// Audit I-02: a share below the existential deposit for a new account mints nothing. It goes to the
+// Treasury instead of being counted as paid; a credit that cannot be paid stays claimable.
+#[test]
+fn shares_below_existential_deposit_are_not_counted_as_paid() {
+	use Ed25519Keyring::*;
+	new_test_ext(true).execute_with(|| {
+		for block in 1..=4 {
+			finalize(block, 42);
+		}
+		assert_ok!(register(Alice, 200, 0));
+		let obligation = ValidatorObligations::<Test>::get(2).unwrap();
+		let treasury_before = TreasuryPaid::<Test>::get();
+		ExistentialDeposit::set(obligation.amount);
+		assert_ok!(release(2, justification(2, 1, &[Alice, Bob])));
+		assert_eq!(Balances::free_balance(account(200)), 0);
+		assert_eq!(ValidatorPaid::<Test>::get(), 0);
+		let bob_credit = ValidatorCredits::<Test>::get(2, authority(Bob)).unwrap().amount;
+		assert_eq!(TreasuryPaid::<Test>::get() - treasury_before, obligation.amount - bob_credit);
+		assert_emission_invariant();
+
+		assert_ok!(register(Bob, 201, 0));
+		assert_noop!(
+			MfcRewards::claim_validator_credit(RuntimeOrigin::signed(account(1)), 2, authority(Bob)),
+			Error::<Test>::PayoutBelowExistentialDeposit
+		);
+		ExistentialDeposit::set(1);
+		assert_ok!(MfcRewards::claim_validator_credit(RuntimeOrigin::signed(account(1)), 2, authority(Bob)));
+		assert_eq!(Balances::free_balance(account(201)), bob_credit);
+		assert_emission_invariant();
+	});
+}
