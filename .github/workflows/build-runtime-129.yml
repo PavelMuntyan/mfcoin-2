@@ -17,6 +17,8 @@ on:
       - .github/workflows/build-runtime-122.yml
       - .github/workflows/build-runtime-123.yml
       - .github/workflows/build-runtime-127.yml
+      - .github/workflows/r129-devnet.yml
+      - scripts/pqc-devnet-*.mjs
       - .github/workflows/r123-devnet.yml
       - .github/workflows/r127-devnet.yml
       - scripts/r123-devnet-upgrade.mjs

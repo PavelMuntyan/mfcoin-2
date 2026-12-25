@@ -137,6 +137,46 @@ async function checkRelayer(label, block) {
   const unknown = /UnknownTransactionExtension|signed extension with the name CheckPqcSignature/.test(log);
   check(`${label}: the relayer finalizes reward releases for blocks after #${block}`, ok && !unknown, unknown ? 'UnknownTransactionExtension' : undefined);
 }
+/** moduleError name of a failed dispatch, for the runtime 127 checks. */
+const errName = (a, data) => {
+  try { if (data?.isModule) { const m = a.registry.findMetaError(data.asModule); return `${m.section}.${m.name}`; } } catch { /* fall through */ }
+  return String(data);
+};
+async function governanceRefusal(call, label) {
+  const others = (p) => governance.filter((x) => x !== p)
+    .sort((x, y) => Buffer.compare(Buffer.from(x.publicKey), Buffer.from(y.publicKey))).map((x) => x.address);
+  const maxWeight = { refTime: 200_000_000_000, proofSize: 6_000_000 };
+  const first = await submit(api, api.tx.multisig.asMulti(2, others(alice), null, call, maxWeight), alice);
+  if (!first.ok) return `first approval: ${first.error}`;
+  const second = await submit(api, api.tx.multisig.asMulti(2, others(bob), { height: first.height, index: first.index }, call, maxWeight), bob);
+  const executed = second.events?.find(({ event }) => api.events.multisig.MultisigExecuted.is(event));
+  if (!executed) return `not executed: ${second.error}`;
+  return executed.event.data[4].isErr ? errName(api, executed.event.data[4].asErr) : 'ok';
+}
+/** Runtime 127 features (R127_CHECKS=1): Freeland v1, proven-finality mark, emergency and duplicate refusals. */
+async function check127(label, after) {
+  if (process.env.R127_CHECKS !== '1') return;
+  const versionKey = xxhashAsHex('FreelandRecords', 128) + xxhashAsHex(':__STORAGE_VERSION__:', 128).slice(2);
+  const version = (await api.rpc.state.getStorage(versionKey)).toString();
+  check(`${label}: Freeland storage version 1`, version === '0x0100', version);
+  const rewardsKey = xxhashAsHex('MfcRewards', 128) + xxhashAsHex(':__STORAGE_VERSION__:', 128).slice(2);
+  info(`${label}: MfcRewards storage version`, (await api.rpc.state.getStorage(rewardsKey)).toString());
+  const mark = await api.query.mfcRewards.latestProvenFinalized();
+  check(`${label}: the proven-finality mark is set`, mark.isSome, mark.toString());
+  if (relayerBin && after !== undefined) {
+    await waitFor(async () => releasedAfter(after + 3) && (await api.query.mfcRewards.latestProvenFinalized()).unwrapOr(0).toNumber() > after, 900, 'the mark to pass the upgrade');
+    const m = (await api.query.mfcRewards.latestProvenFinalized()).unwrap().toNumber();
+    check(`${label}: the mark follows the releases`, m > after, `#${m}`);
+  }
+  check(`${label}: GRANDPA set id is still 0`, (await api.query.grandpa.currentSetId()).toNumber() === 0);
+  const authority = (await api.query.grandpa.authorities())[0];
+  const fin = await finalized();
+  const e = await governanceRefusal(api.tx.mfcGovernance.emergencyRotateGrandpa([[authority[0], 1]], 0, fin, (await best()) + 25), 'emergency');
+  check(`${label}: emergency recovery is refused while finality runs`, /FinalityNotStalled/.test(e), e);
+  const dup = await governanceRefusal(api.tx.mfcGovernance.rotateGrandpa([[authority[0], 1], [authority[0], 1]], 5, null, (await best()) + 20), 'duplicate');
+  check(`${label}: a rotation with a duplicate key is refused`, /DuplicateAuthority/.test(dup), dup);
+  check(`${label}: no governance proposal was stored`, (await api.query.mfcGovernance.proposals.entries()).length === 0);
+}
 console.log(`network up: spec ${await spec(api)}, best #${await best()}, finalized #${await finalized()}`);
 
 // 1. Runtime 122.
@@ -145,6 +185,7 @@ check('chain starts on runtime 122', (await spec(api)) === BASE_SPEC, `spec ${aw
   const r = await submit(api, api.tx.balances.transferKeepAlive(ferdie.address, 10n ** 12n), dave);
   check('122: legacy transfer', r.ok, r.error ?? `#${r.height}`);
   await checkRelayer('122', 0);
+  await check127('122');
   const f = await submit(api, api.tx.balances.transferKeepAlive(eve.address, 10n * 10n ** 12n), dave);
   if (!f.ok) throw new Error(`funding Eve: ${f.error}`);
 }
@@ -157,6 +198,7 @@ check('both nodes run 123 after the upgrade', (await spec(api)) === PQC_SPEC && 
 await waitFor(async () => (await finalized()) > upgradedAt + 2, 900, 'finality after the upgrade');
 check('finality continues after the upgrade', (await finalized()) > upgradedAt + 2, `finalized #${await finalized()}, B best #${await best(apiB)}`);
 await checkRelayer('123', upgradedAt);
+await check127('123', upgradedAt);
 if (oldRelayerBin) {
   const old = startRelayer(oldRelayerBin, 'old-relayer.log');
   await waitFor(async () => /signed extension with the name CheckPqcSignature|UnknownTransactionExtension/.test(readFileSync(`${work}/old-relayer.log`, 'utf8')), 60, 'the old relayer to fail');
@@ -306,6 +348,7 @@ check('both nodes run 124 after the rollback', (await spec(api)) === ROLLBACK_SP
 await waitFor(async () => (await finalized()) > rolledAt + 2, 900, 'finality after the rollback');
 check('finality continues after the rollback', (await finalized()) > rolledAt + 2, `finalized #${await finalized()}`);
 await checkRelayer('124', rolledAt);
+await check127('124', rolledAt);
 
 // 5. Runtime 124, with the cleanup migration.
 {
