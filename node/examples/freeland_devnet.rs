@@ -1,7 +1,10 @@
+#[path = "common/mfc_config.rs"]
+mod mfc_config;
+use mfc_config::MfcConfig;
 use jsonrpsee::{core::client::ClientT, http_client::HttpClientBuilder, rpc_params};
 use pallet_freeland_records::{verify_registry_proof, RegistryProof};
 use sp_core::H256;
-use subxt::{config::DefaultExtrinsicParamsBuilder, dynamic::Value, tx::TxStatus, OnlineClient, PolkadotConfig};
+use subxt::{dynamic::Value, tx::TxStatus, OnlineClient};
 use subxt_signer::sr25519::dev;
 
 #[tokio::main]
@@ -11,7 +14,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		return Err("This development example only connects to a local devnet".into());
 	}
 
-	let api = OnlineClient::<PolkadotConfig>::from_insecure_url(&url).await?;
+	let api = OnlineClient::<MfcConfig>::from_insecure_url(&url).await?;
 	let http = HttpClientBuilder::default().build(url.replace("ws://", "http://"))?;
 	let wait_for_finality = std::env::var("FREELAND_WAIT_FOR_FINALITY").unwrap_or_default() != "0";
 	let alice = dev::alice();
@@ -168,7 +171,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 			.await?;
 		println!("issuer_change_executed={:#x}", events.extrinsic_hash());
 	} else {
-		let params = DefaultExtrinsicParamsBuilder::default().nonce(1).build();
+		let params = mfc_config::params(1);
 		let mut transaction = api.tx().create_partial_offline(&execute, params)?;
 		let hash = transaction.sign(&alice).submit().await?;
 		println!("issuer_change_submitted={hash:#x}");
@@ -196,7 +199,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 			.await?;
 		println!("record_finalized={:#x}", events.extrinsic_hash());
 	} else {
-		let params = DefaultExtrinsicParamsBuilder::default().nonce(2).build();
+		let params = mfc_config::params(2);
 		let mut transaction = api.tx().create_partial_offline(&record, params)?;
 		let hash = transaction.sign(&alice).submit().await?;
 		println!("record_submitted={hash:#x}");

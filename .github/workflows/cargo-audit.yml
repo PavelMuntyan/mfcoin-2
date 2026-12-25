@@ -1,0 +1,44 @@
+name: cargo audit
+
+# PQC-11.2-L02 (audit 2026-12-15): check every Cargo.lock against the RustSec advisory database on
+# each push and weekly, so an advisory such as the fips204 ones of 2026-12-13 shows up without a
+# reviewer. The report is kept as an artifact.
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '**/Cargo.lock'
+      - '**/Cargo.toml'
+      - .github/workflows/cargo-audit.yml
+  schedule:
+    - cron: '17 5 * * 1'
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install cargo-audit
+        run: (cd /tmp && rustup toolchain install stable --profile minimal && cargo +stable install cargo-audit --locked --version 0.23.0)
+      - name: Audit every lockfile
+        run: |
+          set -u
+          status=0
+          mkdir -p audit-report
+          for lock in $(git ls-files '*Cargo.lock'); do
+            name=$(echo "$lock" | tr '/' '_')
+            echo "== $lock"
+            if ! cargo audit --file "$lock" --json > "audit-report/$name.json"; then status=1; fi
+            cargo audit --file "$lock" || true
+          done
+          exit $status
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: cargo-audit-report
+          path: audit-report

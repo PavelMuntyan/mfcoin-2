@@ -6,7 +6,11 @@ use std::{
     path::{Path, PathBuf},
     str::FromStr,
 };
-use subxt::{config::DefaultExtrinsicParamsBuilder, dynamic::Value, OnlineClient, PolkadotConfig};
+use subxt::{dynamic::Value, OnlineClient};
+
+#[path = "common/mfc_config.rs"]
+mod mfc_config;
+use mfc_config::MfcConfig;
 use subxt_signer::{
     sr25519::{self, Keypair},
     SecretUri,
@@ -178,12 +182,12 @@ async fn reward(
 }
 
 async fn submit_releases(
-    api: &OnlineClient<PolkadotConfig>,
+    api: &OnlineClient<MfcConfig>,
     http: &jsonrpsee::http_client::HttpClient,
     signer: &Keypair,
     pending: &[PendingProof],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let account_id = <Keypair as subxt::tx::Signer<PolkadotConfig>>::account_id(signer);
+    let account_id = <Keypair as subxt::tx::Signer<MfcConfig>>::account_id(signer);
     // The pool-aware next index: the runtime API answers at the finalized block, which on Main Net
     // trails the best block by ~15 blocks, so after a restart it returns nonces already used by
     // included-but-unfinalized releases and the pool rejects them as outdated (1010).
@@ -209,9 +213,7 @@ async fn submit_releases(
                 Value::u128(ancestry_count.into()),
             ],
         );
-        let params = DefaultExtrinsicParamsBuilder::default()
-            .nonce(nonce)
-            .build();
+        let params = mfc_config::params(nonce);
         match api
             .tx()
             .sign_and_submit_then_watch(&release, signer, params)
@@ -352,7 +354,7 @@ mod tests {
 }
 
 async fn flush_pending(
-    api: &OnlineClient<PolkadotConfig>,
+    api: &OnlineClient<MfcConfig>,
     http: &jsonrpsee::http_client::HttpClient,
     signer: &Keypair,
     queue_path: &Path,
@@ -376,12 +378,21 @@ async fn connect(
     url: &str,
 ) -> Result<
     (
-        OnlineClient<PolkadotConfig>,
+        OnlineClient<MfcConfig>,
         jsonrpsee::http_client::HttpClient,
     ),
     Box<dyn std::error::Error>,
 > {
-    let api = OnlineClient::<PolkadotConfig>::from_insecure_url(url).await?;
+    let api = OnlineClient::<MfcConfig>::from_insecure_url(url).await?;
+    // Follow runtime upgrades: without this, the client keeps the metadata, spec version and
+    // transaction extensions of the runtime it connected to, and every release after an upgrade
+    // fails until the process is restarted.
+    let updater = api.updater();
+    tokio::spawn(async move {
+        if let Err(error) = updater.perform_runtime_updates().await {
+            eprintln!("validator_relay_runtime_update_error=true error={error}");
+        }
+    });
     let http = HttpClientBuilder::default().build(url.replace("ws://", "http://"))?;
     Ok((api, http))
 }
@@ -464,6 +475,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut descendant_cache = DescendantCache::default();
 
     loop {
+        // The runtime version the client builds transactions for in this round.
+        let spec_at_start = api.runtime_version().spec_version;
         let result: Result<(), Box<dyn std::error::Error>> = async {
             let mut unreleased = Vec::new();
             for pending in &queue.pending {
@@ -581,6 +594,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await;
         if let Err(error) = result {
             let message = error_chain(error.as_ref());
+            // A runtime upgrade between building and submitting: the transaction was encoded for
+            // the old runtime (extensions, spec version). The updater task follows the upgrade;
+            // wait for it and build again.
+            let spec_now = spec_version(&http).await.ok();
+            if spec_now.is_some() && spec_now != Some(u64::from(spec_at_start)) {
+                eprintln!(
+                    "validator_relay_runtime_upgrade_retry=true from={spec_at_start} to={} error={error}",
+                    spec_now.unwrap_or_default()
+                );
+                tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+                continue;
+            }
             if should_retry(&message) {
                 eprintln!(
                     "validator_relay_nonce_retry=true endpoint={} error={error}",
