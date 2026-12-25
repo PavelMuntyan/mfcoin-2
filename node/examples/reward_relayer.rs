@@ -6,7 +6,11 @@ use std::{
     path::{Path, PathBuf},
     str::FromStr,
 };
-use subxt::{config::DefaultExtrinsicParamsBuilder, dynamic::Value, OnlineClient, PolkadotConfig};
+use subxt::{dynamic::Value, OnlineClient};
+
+#[path = "common/mfc_config.rs"]
+mod mfc_config;
+use mfc_config::MfcConfig;
 use subxt_signer::{
     sr25519::{self, Keypair},
     SecretUri,
@@ -227,13 +231,13 @@ async fn reward(
 }
 
 async fn submit_releases(
-    api: &OnlineClient<PolkadotConfig>,
+    api: &OnlineClient<MfcConfig>,
     http: &jsonrpsee::http_client::HttpClient,
     signer: &Keypair,
     pending: &[PendingProof],
     rejected: &mut Vec<(u32, u64)>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let account_id = <Keypair as subxt::tx::Signer<PolkadotConfig>>::account_id(signer);
+    let account_id = <Keypair as subxt::tx::Signer<MfcConfig>>::account_id(signer);
     // The pool-aware next index: the runtime API answers at the finalized block, which on Main Net
     // trails the best block by ~15 blocks, so after a restart it returns nonces already used by
     // included-but-unfinalized releases and the pool rejects them as outdated (1010).
@@ -259,9 +263,7 @@ async fn submit_releases(
                 Value::u128(ancestry_count.into()),
             ],
         );
-        let params = DefaultExtrinsicParamsBuilder::default()
-            .nonce(nonce)
-            .build();
+        let params = mfc_config::params(nonce);
         match api
             .tx()
             .sign_and_submit_then_watch(&release, signer, params)
@@ -447,7 +449,7 @@ mod tests {
 }
 
 async fn flush_pending(
-    api: &OnlineClient<PolkadotConfig>,
+    api: &OnlineClient<MfcConfig>,
     http: &jsonrpsee::http_client::HttpClient,
     signer: &Keypair,
     queue_path: &Path,
@@ -476,12 +478,12 @@ async fn connect(
     url: &str,
 ) -> Result<
     (
-        OnlineClient<PolkadotConfig>,
+        OnlineClient<MfcConfig>,
         jsonrpsee::http_client::HttpClient,
     ),
     Box<dyn std::error::Error>,
 > {
-    let api = OnlineClient::<PolkadotConfig>::from_insecure_url(url).await?;
+    let api = OnlineClient::<MfcConfig>::from_insecure_url(url).await?;
     // Follow runtime upgrades: without this, the client keeps the metadata, spec version and
     // transaction extensions of the runtime it connected to, and every release after an upgrade
     // fails until the process is restarted.
@@ -705,7 +707,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Err(error) = result {
             let message = error_chain(error.as_ref());
             // A runtime upgrade between building and submitting: the transaction was encoded for
-            // the old runtime (spec version, extensions). The updater task follows the upgrade;
+            // the old runtime (extensions, spec version). The updater task follows the upgrade;
             // wait for it and build again.
             let spec_now = spec_version(&http).await.ok();
             if spec_now.is_some() && spec_now != Some(u64::from(spec_at_start)) {
