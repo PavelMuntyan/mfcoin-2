@@ -101,6 +101,9 @@ pub mod pallet {
 
     #[pallet::config]
     pub trait Config: frame_system::Config + pallet_grandpa::Config {
+        /// Blocks between scheduling and executing a runtime upgrade. In the metadata so that a release
+        /// check can refuse a runtime built with the devnet delays (PQC review, finding L05).
+        #[pallet::constant]
         type SetCodeDelay: Get<BlockNumberFor<Self>>;
         /// Delay of finality recovery: `note_stalled` and `emergency_rotate_grandpa`.
         type NoteStalledDelay: Get<BlockNumberFor<Self>>;

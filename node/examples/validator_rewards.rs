@@ -1,10 +1,14 @@
+// The MFC chain configuration: with `CheckPqcSignature`, so it also works on PQC runtimes (L03).
+#[path = "common/mfc_config.rs"]
+mod mfc_config;
+use mfc_config::MfcConfig;
 use codec::DecodeAll;
 use jsonrpsee::{core::client::ClientT, http_client::HttpClientBuilder, rpc_params};
 use pallet_mfc_rewards::validator_payout_payload;
 use sp_consensus_grandpa::AuthorityId;
 use sp_core::{crypto::AccountId32, Pair, H256};
 use sp_keyring::Ed25519Keyring;
-use subxt::{dynamic::Value, OnlineClient, PolkadotConfig};
+use subxt::{dynamic::Value, OnlineClient};
 use subxt_signer::sr25519::dev;
 
 fn hex_hash(bytes: &[u8]) -> H256 {
@@ -52,7 +56,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 	if !url.starts_with("ws://127.0.0.1:") && !url.starts_with("ws://localhost:") {
 		return Err("This development example only connects to a local devnet".into());
 	}
-	let api = OnlineClient::<PolkadotConfig>::from_insecure_url(&url).await?;
+	let api = OnlineClient::<MfcConfig>::from_insecure_url(&url).await?;
 	let http = HttpClientBuilder::default().build(url.replace("ws://", "http://"))?;
 	let finalized_hash = http.request::<H256, _>("chain_getFinalizedHead", rpc_params![]).await?;
 	let finalized_header = http

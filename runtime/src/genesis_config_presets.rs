@@ -46,6 +46,9 @@ fn testnet_genesis(initial_authorities: Vec<GrandpaId>, endowed_accounts: Vec<Ac
 				.map(|x| (x.clone(), 1))
 				.collect::<Vec<_>>(),
 		},
+		// Development and local presets open PQC binding from genesis; live networks add the
+		// pallet by runtime upgrade, where binding starts closed.
+		pqc_keys: pallet_pqc_keys::GenesisConfig { binding_open: true, ..Default::default() },
 		mfc_governance: pallet_mfc_governance::GenesisConfig {
 			governance_account: Some(governance_account.clone()),
 			..Default::default()
