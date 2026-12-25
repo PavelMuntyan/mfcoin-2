@@ -1,0 +1,198 @@
+name: Build the fallback runtimes for 129 (rollback 130, emergency "127 as 129")
+
+# Runtime 129 = runtime 127 plus the post-quantum account work (branch pqc-on-127). Before 129 is proposed
+# anywhere, two fallback runtimes are built here from the 127 source, without devnet features, with the same
+# toolchain and absolute build path as runtimes 117, 122, 125, 127 and 129, so anyone can reproduce the hashes:
+#   base-127      c65b949 as is; must reproduce runtime 127 (Blake2-256 0x133b6356…18ec, run 51211200672)
+#   rollback-130  f5c9f0c (branch pqc-rehearsal-rollback-127): the 127 code as spec 130, transaction version 3,
+#                 a migration that releases PQC deposits and clears PqcKeys (pallet index 14). Proposed through
+#                 governance if 129 has to be withdrawn while the chain still runs.
+#   emergency-129 c65b949 with one change: spec_version 127 -> 129. Substrate keys codeSubstitutes by
+#                 spec_version, so if a chain stops producing blocks after runtime 129, the nodes can restart
+#                 with this runtime as a substitute (same procedure as the staged "125 as 126").
+# Each job reads spec_name, spec_version and transaction_version from the runtime_version section of the
+# built Wasm, and the last job checks that neither fallback imports a host function runtime 127 does not.
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [pqc-emergency-127-as-129]
+    paths:
+      - .github/workflows/build-fallbacks-129.yml
+
+env:
+  BASE_REF: c65b949035f044cd4d1b5c47db5a7a705e998471
+  ROLLBACK_REF: f5c9f0cd734bb8327dfb81ad9ccf9c9ac4ae52a7
+  BASE_BLAKE2: "0x133b6356a6a9d6c90974f6381531d354e7e8a41217a84bea06541959595018ec"
+  BUILD_DIR: /home/runner/work/mf-life/mf-life
+  WASM: target/release/wbuild/solochain-template-runtime/solochain_template_runtime.compact.compressed.wasm
+
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build: base-127
+            spec: 127
+            tx: 1
+          - build: rollback-130
+            spec: 130
+            tx: 3
+          - build: emergency-129
+            spec: 129
+            tx: 1
+    defaults:
+      run:
+        working-directory: /home/runner/work/mf-life/mf-life
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ matrix.build == 'rollback-130' && env.ROLLBACK_REF || env.BASE_REF }}
+          path: src
+          fetch-depth: 0
+      - name: Move the source to the original build directory
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "$BUILD_DIR")"
+          mv src "$BUILD_DIR"
+          git -C "$BUILD_DIR" log --oneline -1
+      - name: Check the source change against runtime 127
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          case "${{ matrix.build }}" in
+            base-127)
+              [[ "$(git rev-parse HEAD)" == "$BASE_REF" ]] ;;
+            rollback-130)
+              git diff --stat "$BASE_REF" HEAD -- . ':!scripts' ':!.github' | tee out/source.stat
+              changed="$(git diff --name-only "$BASE_REF" HEAD -- . ':!scripts' ':!.github' | sort | tr '\n' ' ')"
+              [[ "$changed" == "runtime/src/configs/mod.rs runtime/src/lib.rs runtime/src/pqc_cleanup.rs " ]] || { echo "unexpected source change: $changed" >&2; exit 1; }
+              git diff "$BASE_REF" HEAD -- runtime > out/source.diff ;;
+            emergency-129)
+              grep -c '	spec_version: 127,' runtime/src/lib.rs | grep -qx 1
+              sed -i 's/	spec_version: 127,/	spec_version: 129,/' runtime/src/lib.rs
+              git diff --numstat | tee /tmp/numstat
+              [[ "$(cat /tmp/numstat)" == "$(printf '1\t1\truntime/src/lib.rs')" ]] || { echo "unexpected source change" >&2; exit 1; }
+              git diff -U0 | grep '^[-+]	' | tee /tmp/changed
+              [[ "$(cat /tmp/changed)" == "$(printf -- '-\tspec_version: 127,\n+\tspec_version: 129,')" ]]
+              git diff > out/source.diff ;;
+          esac
+      - uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
+        with:
+          android: true
+          dotnet: false
+          haskell: false
+          large-packages: false
+          swap-storage: false
+      - name: Install Rust compilation prerequisites
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt update
+          sudo apt install -y protobuf-compiler llvm-dev libclang-dev clang zstd
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt,clippy,rust-src --target wasm32-unknown-unknown
+      - name: Build the runtime
+        timeout-minutes: 120
+        run: |
+          LIBCLANG_PATH="$(dirname "$(find /usr/lib/llvm* -name 'libclang.so*' -print -quit)")"; export LIBCLANG_PATH
+          cargo +1.88.0 build --locked --release
+      - name: Test the rollback migration
+        if: matrix.build == 'rollback-130'
+        run: |
+          LIBCLANG_PATH="$(dirname "$(find /usr/lib/llvm* -name 'libclang.so*' -print -quit)")"; export LIBCLANG_PATH
+          SKIP_WASM_BUILD=1 cargo +1.88.0 test --locked --release -p solochain-template-runtime
+      - name: Hash, read the runtime version and list host imports
+        run: |
+          set -euo pipefail
+          cp "$WASM" out/runtime.compact.compressed.wasm
+          git rev-parse HEAD > out/source-commit
+          python3 - "$WASM" out <<'PY'
+          import hashlib, subprocess, sys
+          path, out = sys.argv[1], sys.argv[2]
+          data = open(path, "rb").read()
+          blake2 = "0x" + hashlib.blake2b(data, digest_size=32).hexdigest()
+          sha256 = hashlib.sha256(data).hexdigest()
+          # compressed runtime = 8-byte magic + zstd stream
+          assert data[:8] == bytes([82, 188, 83, 118, 70, 219, 142, 5])
+          wasm = subprocess.run(["zstd", "-d", "-c"], input=data[8:], capture_output=True, check=True).stdout
+          def leb(b, i):
+              r = s = 0
+              while True:
+                  x = b[i]; i += 1; r |= (x & 0x7F) << s; s += 7
+                  if x < 0x80: return r, i
+          i, version, imports = 8, None, []
+          while i < len(wasm):
+              sid = wasm[i]; size, i = leb(wasm, i + 1); end = i + size
+              if sid == 0:
+                  n, j = leb(wasm, i)
+                  if wasm[j:j + n] == b"runtime_version": version = wasm[j + n:end]
+              elif sid == 2:
+                  count, j = leb(wasm, i)
+                  for _ in range(count):
+                      n, j = leb(wasm, j); module = wasm[j:j + n].decode(); j += n
+                      n, j = leb(wasm, j); name = wasm[j:j + n].decode(); j += n
+                      kind = wasm[j]; j += 1
+                      if kind == 0: _, j = leb(wasm, j)
+                      elif kind == 1: j += 1; flags, j = leb(wasm, j); _, j = leb(wasm, j); j = leb(wasm, j)[1] if flags & 1 else j
+                      elif kind == 2: flags, j = leb(wasm, j); _, j = leb(wasm, j); j = leb(wasm, j)[1] if flags & 1 else j
+                      else: j += 2
+                      imports.append(f"{module}.{name}")
+              i = end
+          def compact(b, i):
+              m = b[i] & 3
+              if m == 0: return b[i] >> 2, i + 1
+              if m == 1: return int.from_bytes(b[i:i + 2], "little") >> 2, i + 2
+              return int.from_bytes(b[i:i + 4], "little") >> 2, i + 4
+          n, j = compact(version, 0); spec_name = version[j:j + n].decode(); j += n
+          n, j = compact(version, j); j += n            # impl_name
+          j += 4                                        # authoring_version
+          spec_version = int.from_bytes(version[j:j + 4], "little"); j += 4
+          j += 4                                        # impl_version
+          n, j = compact(version, j); j += n * 12       # apis: [u8; 8] id + u32 version
+          transaction_version = int.from_bytes(version[j:j + 4], "little")
+          line = (f"{len(data)} bytes, blake2 {blake2}, sha256 {sha256}, spec_name {spec_name}, "
+                  f"spec_version {spec_version}, transaction_version {transaction_version}, {len(imports)} host imports")
+          print(line)
+          open(f"{out}/blake2", "w").write(blake2 + "\n")
+          open(f"{out}/sha256", "w").write(sha256 + "\n")
+          open(f"{out}/summary.txt", "w").write(line + "\n")
+          open(f"{out}/spec_version", "w").write(f"{spec_version}\n")
+          open(f"{out}/transaction_version", "w").write(f"{transaction_version}\n")
+          open(f"{out}/host-imports.txt", "w").write("\n".join(sorted(imports)) + "\n")
+          PY
+          [[ "$(cat out/spec_version)" == "${{ matrix.spec }}" ]] || { echo "spec_version $(cat out/spec_version), expected ${{ matrix.spec }}" >&2; exit 1; }
+          [[ "$(cat out/transaction_version)" == "${{ matrix.tx }}" ]] || { echo "transaction_version $(cat out/transaction_version), expected ${{ matrix.tx }}" >&2; exit 1; }
+          if [[ "${{ matrix.build }}" == base-127 ]]; then
+            [[ "$(cat out/blake2)" == "$BASE_BLAKE2" ]] || { echo "base build does not reproduce runtime 127" >&2; exit 1; }
+            echo "REPRODUCED runtime 127"
+          else
+            [[ "$(cat out/blake2)" != "$BASE_BLAKE2" ]]
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: runtime-${{ matrix.build }}
+          path: ${{ env.BUILD_DIR }}/out
+          retention-days: 90
+
+  compatibility:
+    needs: runtime
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          path: artifacts
+      - name: The fallbacks import no host function runtime 127 does not
+        run: |
+          set -euo pipefail
+          for b in rollback-130 emergency-129; do
+            cat "artifacts/runtime-$b/summary.txt"
+            new=$(comm -13 artifacts/runtime-base-127/host-imports.txt "artifacts/runtime-$b/host-imports.txt")
+            if [[ -n "$new" ]]; then echo "$b: new host imports:" >&2; echo "$new" >&2; exit 1; fi
+          done
+          echo "OK: both fallbacks import only host functions runtime 127 already uses"
