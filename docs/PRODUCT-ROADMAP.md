@@ -54,11 +54,11 @@ Implementation order: bridge threat model and limited devnet proofs, followed on
 
 ## 5. Multisender
 
-**Concept status:** wallet-side batch-transfer flow, not a deployed feature and not a new token contract.
+**Status:** shipped in MFCoin Wallet 0.7.29 (2026-12-25) as a wallet-side flow, "Send to many". It is not a new token contract and needs no runtime change: it uses `utility.batchAll`, available since runtime 125.
 
-Multisender would let a user prepare multiple native MFC or community-asset transfers in one reviewed workflow. Each recipient, asset ID, amount and decimals must be explicit before signing. The interface needs an aggregate fee cap, duplicate-recipient detection, nonce and mortality handling, and deterministic recovery for rejected, expired or partially finalized batches. Partial failures must never be presented as full success.
+One transaction pays up to 100 recipients in native MFC or in one community asset. Each recipient, asset and amount is explicit and checked before signing (address and network, existential deposit for new accounts, the asset minimum, balance and fee). The batch is all or nothing: if any payment cannot be made, no recipient is paid and only the fee is charged, so a partial result can never be shown as success. The network fee is capped at 1 MFC and checked again right before signing. A list can be pasted as CSV (`address,amount[,asset]`, amounts with a dot). A repeated address is flagged in the list and in the review but is not refused, because paying the same address twice can be intended.
 
-A safe implementation starts as a devnet wallet prototype using existing native calls. Only after reviewing fee behavior, reorgs, duplicate submissions and the complete error model should it be considered for a public testnet.
+It was checked with real batches on Testnet 2, including a batch that failed as a whole with only the fee charged. Vesting schedules with a linear unlock by block remain a separate, future flow.
 
 ## Delivery sequence
 
