@@ -1,0 +1,104 @@
+name: Runtime 129 (PQC) relayer compatibility
+
+# Which reward relayer keeps working on the PQC runtime 129. The PQC devnet rehearsal of pqc-on-127
+# (scripts/pqc-devnet-upgrade.mjs, 127 -> 129 -> 130 through governance on two nodes) runs with:
+# - RELAYER: relayer-next-justification-pqc (this branch's relayer: relayer-next-justification plus
+#   the CheckPqcSignature extension); it must finalize releases on 127, 129 and 130;
+# - OLD_RELAYER (matrix): a relayer without the extension, which must be refused on 129:
+#   relayer-follow-upgrades (source of the Main Net relayer binary) and relayer-next-justification.
+# All runtimes are built with the devnet-only feature `devnet-fast-governance`; every tree has its
+# own target dir.
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [r129-client-checks]
+    paths:
+      - .github/workflows/r129-relayers.yml
+      - node/examples/reward_relayer.rs
+      - node/examples/common/mfc_config.rs
+
+env:
+  BASE_REF: runtime-127-h02
+  ROLLBACK_REF: pqc-rehearsal-rollback-127
+  PQC_REF: pqc-on-127
+  PQC_SPECS: 127,129,130
+  ROLLBACK_TX: "3"
+  R127_CHECKS: "1"
+
+jobs:
+  relayers:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        # ubuntu-dependencies installs clang and the toolchain only when matrix.os names ubuntu.
+        os: [ubuntu-latest]
+        old: [relayer-follow-upgrades, relayer-next-justification]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/free-disk-space
+      - uses: ./.github/actions/ubuntu-dependencies
+      - name: Check out the trees
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_REF" "$ROLLBACK_REF" "$PQC_REF" "${{ matrix.old }}"
+          git worktree add -q ../base "$(git rev-parse "origin/$BASE_REF")"
+          git worktree add -q ../rollback "$(git rev-parse "origin/$ROLLBACK_REF")"
+          git worktree add -q ../pqc "$(git rev-parse "origin/$PQC_REF")"
+          git worktree add -q ../old "$(git rev-parse "origin/${{ matrix.old }}")"
+          grep -q "spec_version: 130," ../rollback/runtime/src/lib.rs
+          grep -q "spec_version: 129," ../pqc/runtime/src/lib.rs
+          echo "base $(git -C ../base rev-parse HEAD), rollback $(git -C ../rollback rev-parse HEAD), pqc $(git -C ../pqc rev-parse HEAD), old relayer ${{ matrix.old }} $(git -C ../old rev-parse HEAD), pqc relayer $(git rev-parse HEAD)" | tee rehearsal-sources.txt
+      - name: Build
+        timeout-minutes: 260
+        run: |
+          set -euo pipefail
+          out=$GITHUB_WORKSPACE/../bin; mkdir -p "$out"
+          t() { echo "$GITHUB_WORKSPACE/../target-$1"; }
+          wasm() { echo "$(t "$1")/release/wbuild/solochain-template-runtime/solochain_template_runtime.compact.compressed.wasm"; }
+          (cd ../base && CARGO_TARGET_DIR=$(t base) cargo +1.88.0 build --release --locked -p solochain-template-node --features solochain-template-runtime/devnet-fast-governance)
+          cp "$(t base)/release/solochain-template-node" "$out/node-127"
+          rm -rf "$(t base)"
+          (cd ../rollback && CARGO_TARGET_DIR=$(t rollback) cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance)
+          cp "$(wasm rollback)" "$out/runtime-130-rollback.wasm"
+          rm -rf "$(t rollback)"
+          (cd ../pqc && CARGO_TARGET_DIR=$(t pqc) cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance)
+          cp "$(wasm pqc)" "$out/runtime-129-pqc.wasm"
+          (cd ../pqc && SKIP_WASM_BUILD=1 CARGO_TARGET_DIR=$(t pqc) cargo +1.88.0 build --release --locked -p pallet-pqc-keys --example mldsa_sign)
+          cp "$(t pqc)/release/examples/mldsa_sign" "$out/"
+          rm -rf "$(t pqc)"
+          (cd ../old && SKIP_WASM_BUILD=1 CARGO_TARGET_DIR=$(t old) cargo +1.88.0 build --release --locked -p solochain-template-node --example reward_relayer)
+          cp "$(t old)/release/examples/reward_relayer" "$out/relayer-old"
+          rm -rf "$(t old)"
+          SKIP_WASM_BUILD=1 CARGO_TARGET_DIR=$(t new) cargo +1.88.0 build --release --locked -p solochain-template-node --example reward_relayer
+          cp "$(t new)/release/examples/reward_relayer" "$out/relayer-pqc"
+          (cd "$out" && sha256sum * | tee "$GITHUB_WORKSPACE/rehearsal-artifacts.txt")
+      - name: Run the rehearsal
+        timeout-minutes: 120
+        run: |
+          set -euo pipefail
+          cd ../pqc/scripts
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund @polkadot/api@16.4.4 @polkadot/keyring@13.5.5 @polkadot/util@13.5.5 @polkadot/util-crypto@13.5.5 >/dev/null
+          b=$GITHUB_WORKSPACE/../bin
+          node pqc-devnet-upgrade.mjs "$b/node-127" "$b/runtime-129-pqc.wasm" "$b/runtime-130-rollback.wasm" "$b/mldsa_sign" \
+            /tmp/pqc-upgrade "$b/relayer-pqc" "$b/relayer-old" 2>&1 | grep -v "API/INIT" | tee "$GITHUB_WORKSPACE/rehearsal.txt"
+          grep -q '^UPGRADE_OK' "$GITHUB_WORKSPACE/rehearsal.txt"
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p out
+          cp rehearsal-*.txt rehearsal.txt out/ 2>/dev/null || true
+          cp /tmp/pqc-upgrade/*.log out/ 2>/dev/null || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: r129-relayers-${{ matrix.old }}
+          path: out/
