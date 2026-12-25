@@ -67,6 +67,8 @@ parameter_types! {
 type SingleBlockMigrations = (
 	pallet_assets::migration::next_asset_id::SetNextAssetId<ConstU32<1>, Runtime>,
 	pallet_mfc_rewards::migration::MigrateToV1<Runtime>,
+	// Devnet rollback from the PQC runtime 129, where pqc-keys is pallet index 14.
+	crate::pqc_cleanup::ClearPqcKeys<14>,
 );
 
 /// The default types are being injected by [`derive_impl`](`frame_support::derive_impl`) from
