@@ -303,10 +303,10 @@ pub const DEV_ASERT_ACTIVATION_ENV: &str = "MFC_DEV_ASERT_ACTIVATION";
 const MAINNET_GENESIS: &str = "1a468127d7396489006914e0b82cbf7638f0447b044b41e0b64a456e1be2be7e";
 const TESTNET2_GENESIS: &str = "fb9eb1e056d815df2090d33f049d1e823430eb7d700cc12eb6949acac470382a";
 /// Main Net: first block mined under ASERT (the anchor is the block before it).
-/// TBD-owner: placeholder for 2027-01-05 12:00 UTC (measured 6.09 s per block over the 7 days
-/// to block 398,786 on 2026-12-26); re-measure and confirm before the release build.
+/// Owner date 2027-01-11 ~12:00 UTC (6.086 s per block over the 100,000 blocks to block
+/// 407,262 on 2026-12-26); re-measure before the release build.
 /// This is the only Main Net setting of the ASERT activation.
-const MAINNET_ASERT_ACTIVATION_HEIGHT: u32 = 547_400;
+const MAINNET_ASERT_ACTIVATION_HEIGHT: u32 = 632_700;
 const MAINNET_ASERT_ACTIVATION: Option<u32> = Some(MAINNET_ASERT_ACTIVATION_HEIGHT);
 /// Testnet 2: block 181,800, about 2026-12-22 10:00 UTC at the measured 6.08 s per block.
 const TESTNET2_ASERT_ACTIVATION: Option<u32> = Some(181_800);
