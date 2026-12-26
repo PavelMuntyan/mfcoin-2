@@ -85,6 +85,10 @@ jobs:
         run: |
           set -euo pipefail
           cd ../pqc/scripts
+          # Fast runners mine devnet blocks every 1-2 s: give the two multisig approvals 40 blocks instead of 5
+          # before the SetCode delay check (this copy only; pqc-on-127 is unchanged).
+          grep -q "(await best()) + 10 + 5;" pqc-devnet-upgrade.mjs
+          sed -i 's/(await best()) + 10 + 5;/(await best()) + 10 + 40;/' pqc-devnet-upgrade.mjs
           npm init -y >/dev/null
           npm install --no-audit --no-fund @polkadot/api@16.4.4 @polkadot/keyring@13.5.5 @polkadot/util@13.5.5 @polkadot/util-crypto@13.5.5 >/dev/null
           b=$GITHUB_WORKSPACE/../bin
