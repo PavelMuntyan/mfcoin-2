@@ -233,7 +233,7 @@ impl PowAlgorithm<Block> for Sha256Algorithm {
                 .map_err(|error| Error::Other(error.to_string()))?
                 .ok_or(Error::NoBestHeader)?;
             let number = *parent_header.number();
-            if number >= asert.anchor_height() {
+            if asert.applies_to_child_of(number) {
                 return self.asert_difficulty(client, asert, parent, number);
             }
         }
@@ -302,8 +302,12 @@ pub const DEV_ASERT_ACTIVATION_ENV: &str = "MFC_DEV_ASERT_ACTIVATION";
 
 const MAINNET_GENESIS: &str = "1a468127d7396489006914e0b82cbf7638f0447b044b41e0b64a456e1be2be7e";
 const TESTNET2_GENESIS: &str = "fb9eb1e056d815df2090d33f049d1e823430eb7d700cc12eb6949acac470382a";
-/// First block mined under ASERT on each network. `None` until the height is announced.
-const MAINNET_ASERT_ACTIVATION: Option<u32> = None;
+/// Main Net: first block mined under ASERT (the anchor is the block before it).
+/// TBD-owner: placeholder for 2027-01-05 12:00 UTC (measured 6.09 s per block over the 7 days
+/// to block 398,786 on 2026-12-26); re-measure and confirm before the release build.
+/// This is the only Main Net setting of the ASERT activation.
+const MAINNET_ASERT_ACTIVATION_HEIGHT: u32 = 547_400;
+const MAINNET_ASERT_ACTIVATION: Option<u32> = Some(MAINNET_ASERT_ACTIVATION_HEIGHT);
 /// Testnet 2: block 181,800, about 2026-12-22 10:00 UTC at the measured 6.08 s per block.
 const TESTNET2_ASERT_ACTIVATION: Option<u32> = Some(181_800);
 
@@ -321,6 +325,11 @@ impl AsertState {
     /// The anchor is the last block mined under the old rule.
     fn anchor_height(&self) -> u32 {
         self.activation - 1
+    }
+
+    /// Whether the child of the block at `parent_number` is mined under ASERT.
+    fn applies_to_child_of(&self, parent_number: u32) -> bool {
+        parent_number >= self.anchor_height()
     }
 }
 
@@ -690,8 +699,7 @@ mod tests {
         let other = H256::repeat_byte(7);
         assert_eq!(asert_activation_with(mainnet, false, None), Ok(MAINNET_ASERT_ACTIVATION));
         assert_eq!(asert_activation_with(testnet2, false, None), Ok(TESTNET2_ASERT_ACTIVATION));
-        // Main Net keeps the 60-block retarget until its height is announced at least two weeks ahead.
-        assert_eq!(MAINNET_ASERT_ACTIVATION, None);
+        assert_eq!(MAINNET_ASERT_ACTIVATION, Some(MAINNET_ASERT_ACTIVATION_HEIGHT));
         assert_eq!(TESTNET2_ASERT_ACTIVATION, Some(181_800));
         assert!(asert_activation_with(mainnet, true, Some("10".into())).is_err());
         assert!(asert_activation_with(testnet2, true, Some("10".into())).is_err());
@@ -700,6 +708,66 @@ mod tests {
         assert_eq!(asert_activation_with(other, true, Some(" 10 ".into())), Ok(Some(10)));
         assert!(asert_activation_with(other, true, Some("1".into())).is_err());
         assert!(asert_activation_with(other, true, Some("soon".into())).is_err());
+    }
+
+    #[test]
+    fn mainnet_activation_is_in_the_future_and_apart_from_testnet2() {
+        // Main Net was at block 398,786 on 2026-12-26; an activation at or below a mined block
+        // would switch rules retroactively on resync. Two weeks at 6 s are about 200,000 blocks.
+        assert!(MAINNET_ASERT_ACTIVATION_HEIGHT > 398_786 + 100_000);
+        assert_ne!(MAINNET_GENESIS, TESTNET2_GENESIS);
+        // Testnet 2 is untouched by the Main Net setting.
+        let testnet2 = H256::from_slice(&parse_target(TESTNET2_GENESIS).to_big_endian());
+        assert_eq!(asert_activation_with(testnet2, false, None), Ok(Some(181_800)));
+        assert_eq!(asert_activation_with(testnet2, true, None), Ok(Some(181_800)));
+    }
+
+    #[test]
+    fn mainnet_activation_boundary() {
+        let state = AsertState::new(MAINNET_ASERT_ACTIVATION_HEIGHT);
+        let activation = MAINNET_ASERT_ACTIVATION_HEIGHT;
+        assert_eq!(state.anchor_height(), activation - 1);
+        // Blocks up to and including the anchor keep the 60-block retarget.
+        for parent in [0, 1, 60, 398_786, activation - 61, activation - 3, activation - 2] {
+            assert!(!state.applies_to_child_of(parent), "parent {parent}");
+        }
+        // The activation block (child of the anchor) and everything after use ASERT.
+        for parent in [activation - 1, activation, activation + 59, activation + 60, u32::MAX] {
+            assert!(state.applies_to_child_of(parent), "parent {parent}");
+        }
+        // Same boundary shape as Testnet 2.
+        let testnet2 = AsertState::new(181_800);
+        assert!(!testnet2.applies_to_child_of(181_798));
+        assert!(testnet2.applies_to_child_of(181_799));
+    }
+
+    #[test]
+    fn asert_reference_vectors_hold_at_testnet2_and_mainnet_anchors() {
+        // The rule depends on heights only through parent - anchor, so every reference vector
+        // must give the same target when moved to the Testnet 2 anchor (181,799) or the Main Net
+        // anchor: Main Net runs exactly the code that has been live on Testnet 2.
+        let vectors = include_str!("../../tools/difficulty-sim/asert_vectors.txt");
+        let anchors = [TESTNET2_ASERT_ACTIVATION.unwrap() - 1, MAINNET_ASERT_ACTIVATION_HEIGHT - 1];
+        let mut count = 0;
+        for line in vectors.lines().filter(|line| !line.starts_with('#') && !line.is_empty()) {
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let anchor_height: u32 = fields[2].parse().unwrap();
+            let parent_height: u32 = fields[4].parse().unwrap();
+            let expected = parse_target(fields[5]);
+            for anchor in anchors {
+                let Some(parent) = anchor.checked_add(parent_height - anchor_height) else { continue };
+                let got = asert_target(
+                    parse_target(fields[0]),
+                    fields[1].parse().unwrap(),
+                    anchor,
+                    fields[3].parse().unwrap(),
+                    parent,
+                );
+                assert_eq!(got, expected, "anchor {anchor}: {line}");
+            }
+            count += 1;
+        }
+        assert!(count > 1_000);
     }
 
     #[test]
