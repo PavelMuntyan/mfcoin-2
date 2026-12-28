@@ -1,0 +1,168 @@
+name: PQC 129 measurement binaries (Ubuntu 22.04)
+
+# Builds what the measurement of runtime candidate 129 on the reference machine needs, from commit b8988a6, on Ubuntu
+# 22.04 (glibc 2.35, as on that machine), so nothing is compiled there:
+#   node      the unmodified node with the release runtime (same path and command as build-r129-release-set.yml)
+#   producer  the same tree with one number changed in node/src/service.rs: 5 s instead of 1 s to build a block, so that
+#             blocks can be filled up to the weight limit on a slow CPU. It only makes test blocks; it is not measured.
+#   bench     the node with the runtime-benchmarks feature, as pqc-bench-binary.yml built it for the 2026-12-15 runs
+#   signer    the mldsa_sign example
+# Then it runs all scripts once on the runner. That proves that they work; the numbers are not from the reference machine.
+# Expects the scripts in scripts/pqc129-measure/. Nothing here is a release and nothing runs on a network.
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [pqc129-measure]
+    paths:
+      - .github/workflows/pqc129-measure-binaries.yml
+      - scripts/pqc129-measure/**
+
+env:
+  CANDIDATE: b8988a62dc3c8f1ce0cbd72d154df9af763530ba
+  BUILD_DIR: /home/runner/work/mf-life/mf-life
+  WASM: target/release/wbuild/solochain-template-runtime/solochain_template_runtime.compact.compressed.wasm
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 240
+    strategy:
+      matrix:
+        part: [node, bench]
+    defaults:
+      run:
+        shell: bash
+        working-directory: /home/runner/work/mf-life/mf-life
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: src
+          fetch-depth: 0
+      - name: Put the exact source into the original build directory
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "$BUILD_DIR")"
+          mv src "$BUILD_DIR"
+          cd "$BUILD_DIR"
+          git checkout -q --detach "$CANDIDATE"
+          [[ "$(git rev-parse HEAD)" == "$CANDIDATE" && -z "$(git status --porcelain)" ]]
+          mkdir -p /tmp/out
+          echo "${{ matrix.part }}: $(git rev-parse HEAD), tree $(git rev-parse 'HEAD^{tree}'), $(ldd --version | head -1)" | tee "/tmp/out/source-${{ matrix.part }}.txt"
+      - uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
+        with:
+          android: true
+          dotnet: false
+          haskell: false
+          large-packages: false
+          swap-storage: false
+      - name: Install Rust compilation prerequisites
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt update
+          sudo apt install -y protobuf-compiler llvm-dev libclang-dev clang zstd
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt,clippy,rust-src --target wasm32-unknown-unknown
+          echo "LIBCLANG_PATH=$(dirname "$(find /usr/lib/llvm* -name 'libclang.so*' -print -quit)")" >> "$GITHUB_ENV"
+      - name: Build the node, the producer and the signer
+        if: matrix.part == 'node'
+        run: |
+          set -euo pipefail
+          cargo +1.88.0 build --locked --release
+          cp target/release/solochain-template-node /tmp/out/node-129
+          cp "$WASM" /tmp/out/runtime-129.wasm
+          SKIP_WASM_BUILD=1 cargo +1.88.0 build --locked --release -p pallet-pqc-keys --example mldsa_sign
+          cp target/release/examples/mldsa_sign /tmp/out/mldsa_sign
+          python3 - <<'PY'
+          p = "node/src/service.rs"
+          s = open(p).read()
+          old = "\t\t\tDuration::from_secs(2),\n\t\t\tDuration::from_secs(1),\n"
+          assert s.count(old) == 1, "service.rs changed"
+          open(p, "w").write(s.replace(old, old.replace("from_secs(1)", "from_secs(5)")))
+          PY
+          git diff | tee /tmp/out/producer.diff
+          [[ "$(git diff --numstat)" == $'1\t1\tnode/src/service.rs' ]]
+          cargo +1.88.0 build --locked --release
+          cmp "$WASM" /tmp/out/runtime-129.wasm
+          cp target/release/solochain-template-node /tmp/out/producer-129
+          ! cmp -s /tmp/out/node-129 /tmp/out/producer-129
+      - name: Build the node with runtime benchmarks
+        if: matrix.part == 'bench'
+        run: |
+          set -euo pipefail
+          cargo +1.88.0 build --release --locked -p solochain-template-node --features runtime-benchmarks
+          cp target/release/solochain-template-node /tmp/out/bench-129
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: part-${{ matrix.part }}
+          path: /tmp/out
+          retention-days: 7
+
+  bundle:
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          path: parts
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Self-test of the scripts
+        run: scripts/pqc129-measure/selftest/run.sh && scripts/pqc129-measure/selftest/guard-test.sh
+      - name: Put the bundle together
+        run: |
+          set -euo pipefail
+          B=$PWD/pqc129-measure
+          cp -r scripts/pqc129-measure "$B"
+          mkdir "$B/bin"
+          cp parts/part-node/{node-129,producer-129,mldsa_sign,runtime-129.wasm,producer.diff} parts/part-bench/bench-129 "$B/bin/"
+          cat parts/part-*/source-*.txt > "$B/bin/SOURCE.txt"
+          chmod +x "$B"/bin/{node-129,producer-129,bench-129,mldsa_sign}
+          (cd "$B" && npm init -y >/dev/null && npm install --no-audit --no-fund --ignore-scripts @polkadot/api@16.4.4 @polkadot/keyring@13.5.5 @polkadot/util@13.5.5 @polkadot/util-crypto@13.5.5 >/dev/null)
+          cd "$B/bin"
+          sha256sum bench-129 node-129 producer-129 mldsa_sign runtime-129.wasm | tee SHA256SUMS
+          python3 -c "import hashlib;print('0x'+hashlib.blake2b(open('runtime-129.wasm','rb').read(),digest_size=32).hexdigest())" | tee RUNTIME-BLAKE2
+          for b in bench-129 node-129 producer-129; do ./$b --version | tee -a SOURCE.txt; done
+          { echo '```'; cat SOURCE.txt SHA256SUMS RUNTIME-BLAKE2; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Run every script once on the runner (not the reference machine)
+        run: |
+          set -euo pipefail
+          cd pqc129-measure
+          sum() { awk -v f="$1" '$2 == f {print $1}' bin/SHA256SUMS; }
+          C=(--yes-measure-on-reference-machine --smoke --runs 1 --cpu 3 --node-cpus 1,2 --helper-cpu 0 --out "$RUNNER_TEMP/smoke")
+          F=(--node "$PWD/bin/node-129" --node-sha256 "$(sum node-129)" --producer "$PWD/bin/producer-129" --producer-sha256 "$(sum producer-129)"
+            --signer "$PWD/bin/mldsa_sign" --signer-sha256 "$(sum mldsa_sign)" --code-hash "$(cat bin/RUNTIME-BLAKE2)")
+          sudo env PATH="$PATH" ./10-weights.sh "${C[@]}" --bench "$PWD/bin/bench-129" --bench-sha256 "$(sum bench-129)"
+          sudo env PATH="$PATH" ./20-fill-remarks.sh "${C[@]}" "${F[@]}"
+          sudo env PATH="$PATH" ./30-fill-transfers.sh "${C[@]}" "${F[@]}"
+          sudo chown -R "$(id -u)" "$RUNNER_TEMP/smoke"
+          node 90-collect.mjs "$RUNNER_TEMP/smoke" --label 'CI runner, one run: a test of the scripts, not the reference measurement' | tee -a "$GITHUB_STEP_SUMMARY" || true
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync(process.argv[1]));
+            const bad = r.problems.filter((p) => !/runs, 5 are needed|replays, 5 needed/.test(p));
+            if (r.weights?.rows.length !== 10 || r.weights.rows.some((x) => !x.runsUs) || r.fills.length !== 2 || bad.length) { console.error("SMOKE_FAILED", bad); process.exit(1); }
+            console.log("SMOKE_OK");' "$RUNNER_TEMP/smoke/results.json"
+          test -z "$(find "$RUNNER_TEMP/smoke" -name 'mfc-pqc129-work.*')"
+      - name: Pack
+        if: always()
+        run: |
+          [[ -d pqc129-measure ]] && tar czf pqc129-measure.tar.gz pqc129-measure
+          tar czf smoke.tar.gz -C "$RUNNER_TEMP" smoke || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: pqc129-measure-ubuntu-22.04
+          path: |
+            pqc129-measure.tar.gz
+            smoke.tar.gz
+          retention-days: 30

@@ -1,0 +1,453 @@
+{
+  "label": "SYNTHETIC DATA: made up for the self-test, not a measurement",
+  "commit": "b8988a6",
+  "weightsSha256": "6dbe7553eb57697099b582b643f22df6ea4ecca4425d0ed328338f72701021fd",
+  "modelLimits": {
+    "remark": 949,
+    "transfer": 861
+  },
+  "weights": {
+    "meta": {
+      "section": "weights",
+      "smoke": "0",
+      "cpu_model": "Intel(R) Xeon(R) CPU E3-1240 v3 @ 3.40GHz",
+      "runs": "5",
+      "mode": "SYNTHETIC",
+      "started": "2000-01-01T00:00:00Z",
+      "bench_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "complete": "1",
+      "exit": "0",
+      "finished": "2000-01-01T00:10:00Z"
+    },
+    "runs": 5,
+    "rows": [
+      {
+        "name": "bind_pqc_key",
+        "runsUs": [
+          555.5,
+          557.8,
+          560,
+          562.2,
+          564.5
+        ],
+        "maxUs": 564.5,
+        "weightUs": 638,
+        "ratio": 0.8848,
+        "verdict": "OK",
+        "storage": {
+          "measured": [
+            4,
+            2
+          ],
+          "weights": [
+            4,
+            2
+          ]
+        },
+        "ruleUs": 637.9
+      },
+      {
+        "name": "rotate_pqc_key",
+        "runsUs": [
+          515.8,
+          517.9,
+          520,
+          522.1,
+          524.2
+        ],
+        "maxUs": 524.2,
+        "weightUs": 599.5,
+        "ratio": 0.8744,
+        "verdict": "OK",
+        "storage": {
+          "measured": [
+            3,
+            4
+          ],
+          "weights": [
+            4,
+            4
+          ]
+        },
+        "ruleUs": 599.5
+      },
+      {
+        "name": "unbind_pqc_key",
+        "runsUs": [
+          97.22,
+          97.61,
+          98,
+          98.39,
+          98.78
+        ],
+        "maxUs": 98.78,
+        "weightUs": 110.3,
+        "ratio": 0.8956,
+        "verdict": "OK",
+        "storage": {
+          "measured": [
+            3,
+            5
+          ],
+          "weights": [
+            3,
+            6
+          ]
+        },
+        "ruleUs": 110.3
+      },
+      {
+        "name": "set_binding_closed",
+        "runsUs": [
+          18.65,
+          18.72,
+          18.8,
+          18.88,
+          18.95
+        ],
+        "maxUs": 18.95,
+        "weightUs": 21.4,
+        "ratio": 0.8855,
+        "verdict": "OK",
+        "storage": {
+          "measured": [
+            1,
+            1
+          ],
+          "weights": [
+            1,
+            1
+          ]
+        },
+        "ruleUs": 21.4
+      },
+      {
+        "name": "request_unbind",
+        "runsUs": [
+          34.72,
+          34.86,
+          35,
+          35.14,
+          35.28
+        ],
+        "maxUs": 35.28,
+        "weightUs": 39.8,
+        "ratio": 0.8864,
+        "verdict": "OK",
+        "storage": {
+          "measured": [
+            4,
+            1
+          ],
+          "weights": [
+            4,
+            1
+          ]
+        },
+        "ruleUs": 39.8
+      },
+      {
+        "name": "cancel_unbind",
+        "runsUs": [
+          29.16,
+          29.28,
+          29.4,
+          29.52,
+          29.64
+        ],
+        "maxUs": 29.64,
+        "weightUs": 33.6,
+        "ratio": 0.8821,
+        "verdict": "OK",
+        "storage": {
+          "measured": [
+            1,
+            2
+          ],
+          "weights": [
+            1,
+            2
+          ]
+        },
+        "ruleUs": 33.6
+      },
+      {
+        "name": "finish_unbind",
+        "runsUs": [
+          93.25,
+          93.62,
+          94,
+          94.38,
+          94.75
+        ],
+        "maxUs": 94.75,
+        "weightUs": 127.1,
+        "ratio": 0.7455,
+        "verdict": "OK",
+        "storage": {
+          "measured": [
+            3,
+            5
+          ],
+          "weights": [
+            3,
+            5
+          ]
+        },
+        "ruleUs": 127.1
+      },
+      {
+        "name": "set_recovery_allowed",
+        "runsUs": [
+          38.89,
+          39.04,
+          39.2,
+          39.36,
+          39.51
+        ],
+        "maxUs": 39.51,
+        "weightUs": 43.7,
+        "ratio": 0.9041,
+        "verdict": "OK",
+        "storage": {
+          "measured": [
+            2,
+            3
+          ],
+          "weights": [
+            2,
+            3
+          ]
+        },
+        "ruleUs": 43.7
+      },
+      {
+        "name": "check_legacy",
+        "runsUs": [
+          6.646,
+          6.673,
+          6.7,
+          6.727,
+          6.754
+        ],
+        "maxUs": 6.754,
+        "weightUs": 7.8,
+        "ratio": 0.8659,
+        "verdict": "OK",
+        "storage": {
+          "measured": [
+            1,
+            0
+          ],
+          "weights": [
+            1,
+            0
+          ]
+        },
+        "ruleUs": 7.8
+      },
+      {
+        "name": "check_hybrid",
+        "runsUs": [
+          474.2,
+          476.1,
+          478,
+          479.9,
+          481.8
+        ],
+        "maxUs": 481.8,
+        "weightUs": 531.9,
+        "ratio": 0.9058,
+        "verdict": "OK",
+        "storage": {
+          "measured": [
+            1,
+            0
+          ],
+          "weights": [
+            1,
+            0
+          ]
+        },
+        "ruleUs": 531.9
+      }
+    ]
+  },
+  "fills": [
+    {
+      "kind": "remark",
+      "meta": {
+        "section": "fill-remarks",
+        "smoke": "0",
+        "cpu_model": "Intel(R) Xeon(R) CPU E3-1240 v3 @ 3.40GHz",
+        "runs": "5",
+        "mode": "SYNTHETIC",
+        "started": "2000-01-01T00:00:00Z",
+        "node_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "producer_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "code_hash": "0xabababababababababababababababababababababababababababababababab",
+        "kind": "remark",
+        "complete": "1",
+        "exit": "0",
+        "finished": "2000-01-01T00:10:00Z"
+      },
+      "submitted": 1000,
+      "included": 1000,
+      "blocks": [
+        {
+          "number": 41,
+          "txs": 949,
+          "bytes": 3278795,
+          "failed": 0,
+          "finalized": true,
+          "finalitySeconds": 1.5,
+          "endReason": "HitBlockWeightLimit",
+          "replayMs": [
+            901,
+            902,
+            903,
+            904,
+            905
+          ],
+          "maxMs": 905,
+          "weightMs": 1500.5,
+          "ratio": 0.6031
+        },
+        {
+          "number": 42,
+          "txs": 949,
+          "bytes": 3278795,
+          "failed": 0,
+          "finalized": true,
+          "finalitySeconds": 1.5,
+          "endReason": "HitBlockWeightLimit",
+          "replayMs": [
+            901,
+            902,
+            903,
+            904,
+            905
+          ],
+          "maxMs": 905,
+          "weightMs": 1500.5,
+          "ratio": 0.6031
+        },
+        {
+          "number": 43,
+          "txs": 949,
+          "bytes": 3278795,
+          "failed": 0,
+          "finalized": true,
+          "finalitySeconds": 1.5,
+          "endReason": "HitBlockWeightLimit",
+          "replayMs": [
+            901,
+            902,
+            903,
+            904,
+            905
+          ],
+          "maxMs": 905,
+          "weightMs": 1500.5,
+          "ratio": 0.6031
+        }
+      ],
+      "why": [],
+      "natural": {
+        "most": 700,
+        "endReason": "HitDeadline",
+        "buildMs": 1000
+      },
+      "verdict": "OK"
+    },
+    {
+      "kind": "transfer",
+      "meta": {
+        "section": "fill-transfers",
+        "smoke": "0",
+        "cpu_model": "Intel(R) Xeon(R) CPU E3-1240 v3 @ 3.40GHz",
+        "runs": "5",
+        "mode": "SYNTHETIC",
+        "started": "2000-01-01T00:00:00Z",
+        "node_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "producer_sha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "code_hash": "0xabababababababababababababababababababababababababababababababab",
+        "kind": "transfer",
+        "complete": "1",
+        "exit": "0",
+        "finished": "2000-01-01T00:10:00Z"
+      },
+      "submitted": 1000,
+      "included": 1000,
+      "blocks": [
+        {
+          "number": 41,
+          "txs": 861,
+          "bytes": 2974755,
+          "failed": 0,
+          "finalized": true,
+          "finalitySeconds": 1.5,
+          "endReason": "HitBlockWeightLimit",
+          "replayMs": [
+            901,
+            902,
+            903,
+            904,
+            905
+          ],
+          "maxMs": 905,
+          "weightMs": 1500.5,
+          "ratio": 0.6031
+        },
+        {
+          "number": 42,
+          "txs": 861,
+          "bytes": 2974755,
+          "failed": 0,
+          "finalized": true,
+          "finalitySeconds": 1.5,
+          "endReason": "HitBlockWeightLimit",
+          "replayMs": [
+            901,
+            902,
+            903,
+            904,
+            905
+          ],
+          "maxMs": 905,
+          "weightMs": 1500.5,
+          "ratio": 0.6031
+        },
+        {
+          "number": 43,
+          "txs": 861,
+          "bytes": 2974755,
+          "failed": 0,
+          "finalized": true,
+          "finalitySeconds": 1.5,
+          "endReason": "HitBlockWeightLimit",
+          "replayMs": [
+            901,
+            902,
+            903,
+            904,
+            905
+          ],
+          "maxMs": 905,
+          "weightMs": 1500.5,
+          "ratio": 0.6031
+        }
+      ],
+      "why": [],
+      "natural": {
+        "most": 700,
+        "endReason": "HitDeadline",
+        "buildMs": 1000
+      },
+      "verdict": "OK"
+    }
+  ],
+  "problems": [],
+  "offReference": [],
+  "verdict": "PASS"
+}
