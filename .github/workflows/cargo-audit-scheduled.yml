@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        branch: [main, pqc-on-125-v12, pqc-lab-v12]
+        branch: [main, pqc-on-128-rehearsal, pqc-on-125-v12, pqc-lab-v12]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
