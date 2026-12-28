@@ -67,7 +67,11 @@ jobs:
           sudo apt update
           sudo apt install -y protobuf-compiler llvm-dev libclang-dev clang zstd
           rustup toolchain install 1.88.0 --profile minimal --component rustfmt,clippy,rust-src --target wasm32-unknown-unknown
-          echo "LIBCLANG_PATH=$(dirname "$(find /usr/lib/llvm* -name 'libclang.so*' -print -quit)")" >> "$GITHUB_ENV"
+          # The runner has several LLVM versions; take the one with the development link that exists.
+          lib=$(find /usr/lib/llvm*/lib -maxdepth 1 -name 'libclang.so' | sort -V | while read -r f; do [[ -e $f ]] && echo "$f"; done | tail -1)
+          [[ -n $lib ]] || { ls -l /usr/lib/llvm*/lib/libclang* || true; echo "no usable libclang.so"; exit 1; }
+          ls -l "$lib"
+          echo "LIBCLANG_PATH=$(dirname "$lib")" >> "$GITHUB_ENV"
       - name: Build the node, the producer and the signer
         if: matrix.part == 'node'
         run: |
