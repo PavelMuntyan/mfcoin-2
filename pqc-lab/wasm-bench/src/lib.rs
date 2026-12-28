@@ -1,4 +1,4 @@
-//! ML-DSA-65 (fips204 0.5.0, the runtime's verifier) for the browser benchmark page in mf-life
+//! ML-DSA-65 (fips204 0.5.2, the runtime's verifier) for the browser benchmark page in mf-life
 //! `developers/pqc-bench/`. No allocator, no bindings: JavaScript writes inputs into fixed buffers
 //! in linear memory, calls an operation and reads the outputs.
 //!
@@ -9,8 +9,8 @@
 //! The context is fixed to `mfcoin/tx/v1`, the hybrid transaction context.
 //! Benchmark only: secrets stay in linear memory and are not wiped. Not a wallet.
 //!
-//! Build: `cargo build --release --target wasm32-unknown-unknown` (rustc 1.100.0, macOS arm64) gives
-//! 182,595 bytes, SHA-256 3bd89d65073bec5b96c9d5c75373d0f77c063d1f91c628119540315e5526f960.
+//! Build: `cargo +1.88.0 build --release --locked --target wasm32-unknown-unknown` (macOS arm64) gives 190,552 bytes,
+//! SHA-256 7a304ef3d17e70269e6eaf97011bf7d21c49a5671da9c449dcb8a69b0e25ec47. The page still ships the 0.5.0 build 3bd89d65….
 #![no_std]
 
 use fips204::{

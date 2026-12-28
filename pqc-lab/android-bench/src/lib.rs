@@ -1,4 +1,4 @@
-//! Native ML-DSA-65 benchmark for Android, roadmap stage 11.4: the same fips204 0.5.0 and the same
+//! Native ML-DSA-65 benchmark for Android, roadmap stage 11.4: the same fips204 0.5.2 and the same
 //! 11.4 derivation (HKDF-SHA-256 inside keygen) as the wallet's Wasm module, compiled for arm64.
 //! `NativeBench.run(iterations)` returns a JSON string with per-operation timings in milliseconds.
 //! Benchmark only: inputs are fixed test values, nothing secret is handled.
@@ -62,7 +62,7 @@ fn run(iterations: usize) -> String {
         verify.push(t.elapsed().as_secs_f64() * 1000.0);
     }
     format!(
-        "{{\"library\":\"fips204 0.5.0 (native arm64, 11.4 derivation in keygen)\",\"selfCheck\":\"{}\",\"iterations\":{},\"ms\":{{\"keygen\":{},\"sign\":{},\"verify\":{}}}}}",
+        "{{\"library\":\"fips204 0.5.2 (native arm64, 11.4 derivation in keygen)\",\"selfCheck\":\"{}\",\"iterations\":{},\"ms\":{{\"keygen\":{},\"sign\":{},\"verify\":{}}}}}",
         if ok { "pass" } else { "fail" }, iterations, stats(keygen), stats(sign), stats(verify)
     )
 }

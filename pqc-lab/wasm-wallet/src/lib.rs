@@ -1,4 +1,4 @@
-//! ML-DSA-65 (fips204 0.5.1, the runtime's verifier) for the MFCoin wallet, roadmap stage 11.4.
+//! ML-DSA-65 (fips204 0.5.2, the runtime's verifier) for the MFCoin wallet, roadmap stage 11.4.
 //! No allocator, no bindings: JavaScript writes inputs into fixed buffers in linear memory, calls
 //! an operation and reads the outputs.
 //!
