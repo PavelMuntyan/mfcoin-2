@@ -74,3 +74,18 @@ pub fn params(
         subxt::config::DefaultExtrinsicParamsBuilder::<MfcConfig>::default().nonce(nonce).build();
     (a, b, c, d, e, f, g, h, i, ())
 }
+
+/// Like [`params`], but the transaction does not expire. The default lifetime is 32 blocks counted
+/// from the newest finalized block, so while finality stands still for longer than that every
+/// default transaction is already expired when it is signed (`Invalid Transaction (1010)`). Only
+/// for calls that cannot do harm later: the nonce still allows one inclusion.
+pub fn immortal_params(
+    nonce: u64,
+) -> <<MfcConfig as Config>::ExtrinsicParams as ExtrinsicParams<MfcConfig>>::Params {
+    let (a, b, c, d, e, f, g, h, i) =
+        subxt::config::DefaultExtrinsicParamsBuilder::<MfcConfig>::default()
+            .nonce(nonce)
+            .immortal()
+            .build();
+    (a, b, c, d, e, f, g, h, i, ())
+}

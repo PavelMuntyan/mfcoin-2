@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     str::FromStr,
 };
-use subxt::{dynamic::Value, OnlineClient};
+use subxt::{dynamic::Value, tx::TxStatus, OnlineClient};
 
 #[path = "common/mfc_config.rs"]
 mod mfc_config;
@@ -263,7 +263,7 @@ async fn submit_releases(
                 Value::u128(ancestry_count.into()),
             ],
         );
-        let params = mfc_config::params(nonce);
+        let params = mfc_config::immortal_params(nonce);
         match api
             .tx()
             .sign_and_submit_then_watch(&release, signer, params)
@@ -330,6 +330,182 @@ async fn submit_releases(
         return Err(format!("Release failed for target {target}: {error}").into());
     }
     Ok(())
+}
+
+/// Finality counts as stalled for the relayer when the best block is this far above the finalized
+/// one (normally about 15 on Main Net). The runtime waits longer before it allows a recovery.
+const STALL_LAG: u32 = 30;
+/// `MfcRewards::RewardMaturation`: a release needs a block at least this far above its target.
+const REWARD_MATURATION: u32 = 10;
+/// How far below the finalized block a justification and an unreleased target are searched.
+const STALL_SEARCH_DEPTH: u32 = 600;
+
+/// Whether finality stands still and the runtime does not know the newest finalized block yet.
+fn needs_stall_proof(best: u32, finalized: u32, proven: Option<u32>) -> bool {
+    best >= finalized.saturating_add(STALL_LAG) && proven.is_some_and(|proven| proven < finalized)
+}
+
+async fn block_number(
+    http: &jsonrpsee::http_client::HttpClient,
+    hash: Option<H256>,
+) -> Result<u32, Box<dyn std::error::Error>> {
+    let header = http
+        .request::<serde_json::Value, _>("chain_getHeader", rpc_params![hash])
+        .await?;
+    Ok(u32::from_str_radix(
+        header["number"]
+            .as_str()
+            .ok_or("Missing block number")?
+            .trim_start_matches("0x"),
+        16,
+    )?)
+}
+
+/// `MfcRewards::LatestProvenFinalized` at the best block; `None` on runtimes without it (125).
+async fn latest_proven(
+    http: &jsonrpsee::http_client::HttpClient,
+) -> Result<Option<u32>, Box<dyn std::error::Error>> {
+    let key = [
+        sp_core::hashing::twox_128(b"MfcRewards"),
+        sp_core::hashing::twox_128(b"LatestProvenFinalized"),
+    ]
+    .concat();
+    let value = http
+        .request::<Option<String>, _>(
+            "state_getStorage",
+            rpc_params![sp_core::bytes::to_hex(&key, false)],
+        )
+        .await?;
+    value
+        .map(|value| Ok(u32::decode_all(&mut &sp_core::bytes::from_hex(&value)?[..])?))
+        .transpose()
+}
+
+/// Proves the newest finalized block on chain while finality stands still.
+///
+/// The main loop releases a reward only 10 blocks below the finalized head, so when finality stops
+/// the runtime never learns about the last 10 finalized blocks. Runtime 128 needs that: after a
+/// rotation to a set that cannot finalize, the block of the rotation is the last finalized one, and
+/// the emergency recovery is refused until its finality is proven on chain. One release with the
+/// justification of the newest justified block is enough: the runtime records the block of the
+/// justification, not the reward's target.
+///
+/// It does not touch the queue. The release sits in a block that is not final yet; if a
+/// reorganisation drops it, the next round sends it again, and the main loop skips a released
+/// target. Returns the source block once the release is in the best chain.
+async fn prove_stalled_finality(
+    url: &str,
+    signer: &Keypair,
+    tried: &mut Vec<(u32, u32)>,
+) -> Result<Option<u32>, Box<dyn std::error::Error>> {
+    let http = HttpClientBuilder::default().build(url.replace("ws://", "http://"))?;
+    let finalized_hash = http
+        .request::<H256, _>("chain_getFinalizedHead", rpc_params![])
+        .await?;
+    let finalized = block_number(&http, Some(finalized_hash)).await?;
+    let best = block_number(&http, None).await?;
+    let proven = latest_proven(&http).await?;
+    if !needs_stall_proof(best, finalized, proven) {
+        return Ok(None);
+    }
+    let lowest = finalized
+        .saturating_sub(STALL_SEARCH_DEPTH)
+        .max(proven.unwrap_or_default().saturating_add(1));
+    let mut newest = None;
+    for number in (lowest..=finalized).rev() {
+        if let Some(proof) = block_justification(&http, number).await? {
+            newest = Some((number, proof));
+            break;
+        }
+    }
+    let Some((source, proof)) = newest else {
+        return Ok(None);
+    };
+    let highest = source.min(best.saturating_sub(REWARD_MATURATION));
+    for target in (highest.saturating_sub(STALL_SEARCH_DEPTH).max(1)..=highest).rev() {
+        if tried.contains(&(source, target)) {
+            continue;
+        }
+        let obligation = reward(&http, target).await?;
+        if obligation.is_null() || !obligation["released"].is_null() {
+            continue;
+        }
+        let (signer_count, ancestry_count) = proof_counts(&proof)?;
+        println!(
+            "validator_relay_stall_proof_submitting=true target={target} source={source} finalized={finalized} best={best}"
+        );
+        let release = subxt::dynamic::tx(
+            "MfcRewards",
+            "release_validator_reward",
+            vec![
+                Value::u128(target.into()),
+                Value::from_bytes(&proof),
+                Value::u128(signer_count.into()),
+                Value::u128(ancestry_count.into()),
+            ],
+        );
+        let api = OnlineClient::<MfcConfig>::from_insecure_url(url).await?;
+        let account_id = <Keypair as subxt::tx::Signer<MfcConfig>>::account_id(signer);
+        let nonce = http
+            .request::<u64, _>("system_accountNextIndex", rpc_params![account_id.to_string()])
+            .await?;
+        let mut progress = api
+            .tx()
+            .sign_and_submit_then_watch(&release, signer, mfc_config::immortal_params(nonce))
+            .await?;
+        // Waiting for finality would wait for the end of the stall.
+        while let Some(status) = progress.next().await {
+            match status? {
+                TxStatus::InBestBlock(block) | TxStatus::InFinalizedBlock(block) => {
+                    if let Err(error) = block.wait_for_success().await {
+                        // For example a target owed by another validator set: try a lower one.
+                        tried.push((source, target));
+                        return Err(format!(
+                            "Stall proof rejected for target {target} source {source}: {error}"
+                        )
+                        .into());
+                    }
+                    println!(
+                        "validator_relay_stall_proof=true target={target} source={source}"
+                    );
+                    return Ok(Some(source));
+                }
+                TxStatus::Error { message }
+                | TxStatus::Invalid { message }
+                | TxStatus::Dropped { message } => return Err(message.into()),
+                _ => {}
+            }
+        }
+        return Err("The stall proof transaction was lost".into());
+    }
+    Ok(None)
+}
+
+/// Runs beside the main loop, which may itself be waiting for a release to be finalized. Errors
+/// never stop the relayer; the next round starts again, on the next endpoint.
+async fn watch_stalled_finality(urls: Vec<String>, signer: Keypair) {
+    let mut tried = Vec::new();
+    let mut active = 0;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+        let round = tokio::time::timeout(
+            std::time::Duration::from_secs(180),
+            prove_stalled_finality(&urls[active], &signer, &mut tried),
+        )
+        .await;
+        let error = match round {
+            Ok(Ok(_)) => continue,
+            Ok(Err(error)) => error.to_string(),
+            Err(_) => "timed out".to_string(),
+        };
+        eprintln!(
+            "validator_relay_stall_proof_retry=true endpoint={} error={error}",
+            urls[active]
+        );
+        let excess = tried.len().saturating_sub(STALL_SEARCH_DEPTH as usize);
+        tried.drain(..excess);
+        active = (active + 1) % urls.len();
+    }
 }
 
 fn should_failover(message: &str) -> bool {
@@ -427,6 +603,15 @@ mod tests {
             Some(2),
             3
         ));
+    }
+
+    #[test]
+    fn a_stall_proof_is_sent_only_for_unproven_blocks_of_a_stalled_chain() {
+        // The devnet rehearsal of 2026-12-28: finality stopped at 335, proven 325.
+        assert!(super::needs_stall_proof(365, 335, Some(325)));
+        assert!(!super::needs_stall_proof(364, 335, Some(325)), "normal lag");
+        assert!(!super::needs_stall_proof(400, 335, Some(335)), "already proven");
+        assert!(!super::needs_stall_proof(400, 335, None), "runtime 125 has no mark");
     }
 
     #[test]
@@ -564,6 +749,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "validator_relay_rpc_connected=true endpoint={}",
         urls[active]
     );
+    if !once {
+        let (urls, signer) = (urls.clone(), signer.clone());
+        // On its own thread: the RPC futures use `Box<dyn Error>` and cannot move between threads.
+        std::thread::spawn(move || {
+            match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(runtime) => runtime.block_on(watch_stalled_finality(urls, signer)),
+                Err(error) => eprintln!("validator_relay_stall_watch_error=true error={error}"),
+            }
+        });
+    }
     let mut queue = load_queue(&queue_path)?;
     if queue.next_target == 0 {
         queue.next_target = start;
