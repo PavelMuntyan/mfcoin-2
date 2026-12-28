@@ -8,3 +8,11 @@ python3 sweep.py        # the table in the design document, with MinimumPeriod 3
 ```
 
 Pure Python 3, no dependencies. Results are medians over seeds; set the seed count as the first argument of sim.py.
+
+## ASERT reference
+
+`asert_ref.py` is the integer reference for the rule in `node/src/pow.rs`. It self-tests the
+formula and rewrites `asert_vectors.txt`; the node test `asert_matches_the_reference_vectors`
+reads that file. Change both together.
+
+    python3 tools/difficulty-sim/asert_ref.py

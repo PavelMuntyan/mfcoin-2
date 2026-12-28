@@ -53,6 +53,13 @@ pub type Service = sc_service::PartialComponents<
 	),
 >;
 
+/// ASERT activation height for this chain (see `crate::pow::asert_activation`).
+fn pow_asert_activation(client: &FullClient, chain_type: ChainType) -> Result<Option<u32>, ServiceError> {
+	use sp_blockchain::HeaderBackend;
+	let is_dev_chain = matches!(chain_type, ChainType::Development | ChainType::Local);
+	crate::pow::asert_activation(client.info().genesis_hash, is_dev_chain).map_err(ServiceError::Other)
+}
+
 pub fn new_partial(config: &Configuration) -> Result<Service, ServiceError> {
 	let telemetry = config
 		.telemetry_endpoints
@@ -73,6 +80,7 @@ pub fn new_partial(config: &Configuration) -> Result<Service, ServiceError> {
 			executor,
 		)?;
 	let client = Arc::new(client);
+	let asert_activation = pow_asert_activation(&client, config.chain_spec.chain_type())?;
 
 	let telemetry = telemetry.map(|(worker, telemetry)| {
 		task_manager
@@ -102,10 +110,13 @@ pub fn new_partial(config: &Configuration) -> Result<Service, ServiceError> {
 		telemetry.as_ref().map(|x| x.handle()),
 	)?;
 
+	// H-01: blocks go PoW check -> GRANDPA import -> client, so the node registers the
+	// ScheduledChange/ForcedChange digests that pallet_grandpa deposits. Before this the
+	// inner import was the client itself and the voter set could never change.
 	let pow_block_import = sc_consensus_pow::PowBlockImport::new(
+		grandpa_block_import.clone(),
 		client.clone(),
-		client.clone(),
-		Sha256Algorithm::new(client.clone()),
+		Sha256Algorithm::new(client.clone(), asert_activation),
 		0,
 		select_chain.clone(),
 		move |_, ()| async move {
@@ -116,7 +127,7 @@ pub fn new_partial(config: &Configuration) -> Result<Service, ServiceError> {
 	let import_queue = sc_consensus_pow::import_queue(
 		Box::new(pow_block_import),
 		Some(Box::new(grandpa_block_import.clone())),
-		Sha256Algorithm::new(client.clone()),
+		Sha256Algorithm::new(client.clone(), asert_activation),
 		&task_manager.spawn_essential_handle(),
 		config.prometheus_registry(),
 	)?;
@@ -151,7 +162,7 @@ pub fn new_full<
 		keystore_container,
 		select_chain,
 		transaction_pool,
-		other: (_block_import, grandpa_link, mut telemetry),
+		other: (grandpa_block_import, grandpa_link, mut telemetry),
 	} = new_partial(&config)?;
 
 	let mut net_config = sc_network::config::FullNetworkConfiguration::<
@@ -216,11 +227,20 @@ pub fn new_full<
 	}
 
 	let chain_type = config.chain_spec.chain_type();
+	let asert_activation = pow_asert_activation(&client, chain_type.clone())?;
 	let role = config.role;
 	let name = config.network.node_name.clone();
 	let enable_grandpa = !config.disable_grandpa;
 	let prometheus_registry = config.prometheus_registry().cloned();
 	let pow_worker = Arc::new(std::sync::Mutex::new(None));
+	// L-05: the external-mining RPC is served only on a loopback-only RPC server, or when
+	// the operator asks for it with --enable-pow-rpc.
+	let rpc_listen: Option<Vec<std::net::SocketAddr>> =
+		config.rpc.addr.as_ref().map(|endpoints| endpoints.iter().map(|endpoint| endpoint.listen_addr).collect());
+	let serve_pow_rpc = crate::pow::pow_rpc_allowed(enable_pow_rpc, rpc_listen.as_deref());
+	if !serve_pow_rpc {
+		eprintln!("mfc_powWork / mfc_submitPowSeal are off: RPC listens beyond localhost; use --enable-pow-rpc to serve them");
+	}
 
 	let rpc_extensions_builder = {
 		let client = client.clone();
@@ -231,7 +251,7 @@ pub fn new_full<
 			let deps = crate::rpc::FullDeps {
 				client: client.clone(),
 				pool: pool.clone(),
-				pow: enable_pow_rpc.then(|| crate::pow::PowRpc::new(pow_worker.clone(), client.clone())),
+				pow: serve_pow_rpc.then(|| crate::pow::PowRpc::new(pow_worker.clone(), client.clone())),
 			};
 			crate::rpc::create_full(deps).map_err(Into::into)
 		})
@@ -277,10 +297,11 @@ pub fn new_full<
 		);
 
 		let (worker, worker_task) = sc_consensus_pow::start_mining_worker(
+			// H-01: locally mined blocks also pass through the GRANDPA import.
 			Box::new(sc_consensus_pow::PowBlockImport::new(
+				grandpa_block_import.clone(),
 				client.clone(),
-				client.clone(),
-				Sha256Algorithm::new(client.clone()),
+				Sha256Algorithm::new(client.clone(), asert_activation),
 				0,
 				select_chain.clone(),
 				move |_, ()| async move {
@@ -290,7 +311,7 @@ pub fn new_full<
 			)),
 			client.clone(),
 			select_chain,
-			Sha256Algorithm::new(client.clone()),
+			Sha256Algorithm::new(client.clone(), asert_activation),
 			proposer_factory,
 			sync_service.clone(),
 			sync_service.clone(),

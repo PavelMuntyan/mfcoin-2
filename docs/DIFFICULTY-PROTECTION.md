@@ -1,6 +1,6 @@
 # Difficulty protection: per-block ASERT
 
-Status: **proposed**, 2026-12-12. Not deployed. This document fixes the design; implementation, the Testnet 2 rehearsal and the Main Net activation height follow the [release process](RELEASE-PROCESS.md).
+Status: **live on Testnet 2 since block 181,800** (22 December 2026). On Main Net it applies from **block 632,700** (about 11 January 2027) and needs node 0.2.2 or later; until then Main Net keeps the 60-block retarget. Half-life 5 minutes and MinimumPeriod 1 s (runtime 123) were approved on 2026-12-11. Releases follow the [release process](RELEASE-PROCESS.md).
 
 ## Summary
 
@@ -84,8 +84,15 @@ target   = clamp(next >> 16, 1, MAX_TARGET)              // MAX_TARGET = U256::M
 
 - Each network gets an activation height compiled into the node and keyed by genesis hash: Main Net `0x1a468127…`, Testnet 2 `0xfb9eb1e0…`. A node on any other chain keeps the current rule.
 - The anchor is the block at `activation − 1` on the parent's own branch. `target_A` comes from that block's PoW auxiliary data and `ts_A` from the runtime timestamp API at that block.
-- Before the anchor is finalized, the node finds it by walking back from the parent; this happens for at most a few blocks after activation. Once GRANDPA has finalized it, the node caches the anchor values by hash.
+- Once GRANDPA has finalized the anchor height, the node takes the canonical hash at that height. Before that, it walks back from the parent and remembers the result per block, so sequential import needs one step per block.
+- `target_A` and `ts_A` are read from the runtime when the first ASERT block is imported on top of the anchor, the one moment when the anchor's state is guaranteed to be present. They are stored in the node's auxiliary database under `mfc:asert-anchor:<hash>`, so state pruning and restarts do not matter afterwards.
 - Each block then needs one timestamp lookup, for the parent, instead of 60.
+
+### Implementation
+
+- `node/src/pow.rs`: `asert_target` (the formula), `asert_activation` (the per-genesis table), `Sha256Algorithm::difficulty` (switches to ASERT once the parent is at or above the anchor height).
+- `tools/difficulty-sim/asert_ref.py`: the Python reference. It regenerates `asert_vectors.txt`, and the Rust test `asert_matches_the_reference_vectors` checks every line.
+- Development and local chains, and only those, can set the activation height with the environment variable `MFC_DEV_ASERT_ACTIVATION=<height ≥ 2>`. The node refuses to start if the variable is set on Main Net, Testnet 2 or any live chain.
 
 ### What does not change
 

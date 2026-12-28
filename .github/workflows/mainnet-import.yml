@@ -1,0 +1,72 @@
+name: Main Net import check
+
+# The node built from this branch must accept the blocks of the live Main Net. A change of the mining rules
+# (difficulty, seal format) that differs from the network stops the import at the first block it refuses.
+# The node only follows: no mining, no keys. It syncs from the official bootnodes with full checks, and its hash
+# at the target height is compared with the public RPC.
+
+on:
+  workflow_dispatch:
+    inputs:
+      height:
+        description: Import blocks up to this height
+        default: "20000"
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/mainnet-import.yml
+      - node/src/**
+      - Cargo.lock
+  schedule:
+    - cron: "17 4 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  import:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+    timeout-minutes: 150
+    env:
+      HEIGHT: ${{ inputs.height || '20000' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: ./.github/actions/free-disk-space
+      - uses: ./.github/actions/ubuntu-dependencies
+      - name: Build the node
+        timeout-minutes: 90
+        run: SKIP_WASM_BUILD=1 cargo +1.88.0 build --release --locked -p solochain-template-node
+      - name: Import Main Net blocks and compare the hash
+        run: |
+          set -euo pipefail
+          [[ "$HEIGHT" =~ ^[0-9]{3,7}$ ]]
+          curl -fsS --retry 3 https://mf.life/api/mainnet/chain-spec -o spec.json
+          peers=$(awk '/--bootnodes/{p=1} p && match($0,/\/ip4\/[^ \\]+/){print substr($0,RSTART,RLENGTH)}' README.md | sort -u)
+          test "$(wc -l <<<"$peers")" -ge 2
+          ./target/release/solochain-template-node --chain spec.json --base-path "$RUNNER_TEMP/node" --name import-check \
+            --bootnodes $peers --disable-pow-mining --no-telemetry --no-prometheus --no-mdns --rpc-port 9944 >node.log 2>&1 &
+          pid=$!
+          rpc() { curl -fsS -m 20 -H 'Content-Type: application/json' -d "{\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"$2\",\"params\":$3}" "$1"; }
+          best=0
+          for _ in $(seq 1 240); do
+            sleep 10
+            kill -0 "$pid"
+            best=$(rpc http://127.0.0.1:9944 chain_getHeader '[]' | jq -r '.result.number' | xargs printf '%d') || best=0
+            if [ "$best" -ge "$HEIGHT" ]; then break; fi
+          done
+          echo "imported up to #$best"
+          if grep -m5 -E 'Error importing block|Bad block|Verification failed' node.log; then echo "a Main Net block was refused"; exit 1; fi
+          [ "$best" -ge "$HEIGHT" ]
+          ours=$(rpc http://127.0.0.1:9944 chain_getBlockHash "[$HEIGHT]" | jq -r .result)
+          net=$(rpc https://rpc2.mf.life chain_getBlockHash "[$HEIGHT]" | jq -r .result)
+          echo "#$HEIGHT: node $ours, network $net"
+          [[ "$ours" =~ ^0x[0-9a-f]{64}$ && "$ours" == "$net" ]]
+          kill "$pid"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: mainnet-import-log
+          path: node.log

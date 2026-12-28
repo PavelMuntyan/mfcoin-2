@@ -30,7 +30,8 @@ pub struct Cli {
 	#[arg(long, default_value_t = 1)]
 	pub pow_mining_threads: usize,
 
-	/// Expose mining work and seal submission RPC methods on a trusted mining node.
+	/// Serve `mfc_powWork` / `mfc_submitPowSeal` even when the RPC server listens on a
+	/// non-loopback address (L-05). A node whose RPC is only on localhost serves them anyway.
 	#[arg(long)]
 	pub enable_pow_rpc: bool,
 

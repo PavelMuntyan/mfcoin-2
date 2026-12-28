@@ -1,0 +1,87 @@
+name: ASERT restart test
+
+# Runs the difficulty-asert node on a local copy of Testnet 2 (renamed to chainType Local with one
+# extra genesis key, so its genesis is unknown and MFC_DEV_ASERT_ACTIVATION is allowed), activates
+# ASERT at block 30 and mines with one CPU thread, which is faster than the 6 s target, so the
+# difficulty climbs well above the genesis floor (the unclamped regime). The node is stopped at
+# block ~200 and restarted on the same database; tools/difficulty-sim/node_check.py compares the
+# node's difficulty for every sampled block with the Python reference before and after the restart.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [difficulty-asert]
+    paths:
+      - .github/workflows/asert-restart.yml
+      - node/src/pow.rs
+      - node/src/service.rs
+      - tools/difficulty-sim/**
+
+permissions:
+  contents: read
+
+jobs:
+  restart:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: ./.github/actions/free-disk-space
+      - uses: ./.github/actions/ubuntu-dependencies
+      - name: Build the node
+        timeout-minutes: 90
+        run: SKIP_WASM_BUILD=1 cargo +1.88.0 build --release --locked -p solochain-template-node
+      - name: Test chain from the Testnet 2 specification
+        run: |
+          set -euo pipefail
+          curl -fsS https://mf.life/api/community/chain-spec -o t2-raw.json
+          python3 - <<'PY'
+          import json
+          spec = json.load(open("t2-raw.json"))
+          assert spec["id"] == "mfcoin2-testnet-2", spec["id"]
+          spec.update(id="asert-local", name="ASERT local test", chainType="Local", protocolId="asertlocal", bootNodes=[])
+          spec["genesis"]["raw"]["top"]["0x" + b"mfc-asert-local-test".hex()] = "0x01"
+          json.dump(spec, open("local-raw.json", "w"))
+          PY
+      - name: Mine, check, restart, check
+        timeout-minutes: 80
+        run: |
+          set -euo pipefail
+          node=target/release/solochain-template-node
+          start() {
+            MFC_DEV_ASERT_ACTIVATION=30 "$node" --chain local-raw.json --base-path /tmp/asert-db --validator \
+              --unsafe-force-node-key-generation --pow-mining-threads 1 --rpc-port 39944 --port 30444 \
+              --no-mdns --no-telemetry --no-prometheus --name asert-ci >> "node-$1.log" 2>&1 &
+            echo $! > node.pid
+          }
+          start 1
+          timeout 35m python3 tools/difficulty-sim/node_check.py http://127.0.0.1:39944 30 200 checks.log
+          kill -INT "$(cat node.pid)"; wait "$(cat node.pid)" || true
+          echo "RESTART at $(date -u +%T)" | tee -a checks.log
+          start 2
+          timeout 35m python3 tools/difficulty-sim/node_check.py http://127.0.0.1:39944 30 400 checks.log
+          kill -INT "$(cat node.pid)"; wait "$(cat node.pid)" || true
+          python3 - <<'PY'
+          lines = open("checks.log").read().split("RESTART")
+          def rows(part):
+              return [l.split() for l in part.splitlines() if l.endswith("MATCH")]
+          before, after = rows(lines[0]), rows(lines[1])
+          floor = 25_000
+          for name, part in (("before the restart", before), ("after the restart", after)):
+              above = [r for r in part if int(r[2]) > floor]
+              print(f"{name}: {len(part)} blocks checked, {len(above)} above the floor, max difficulty {max(int(r[2]) for r in part)}")
+          assert all(r[5] == "MATCH" for r in before + after)
+          assert sum(int(r[2]) > floor for r in after) >= len(after) // 2, "after the restart the difficulty sat on the floor: not the unclamped regime"
+          print("ASERT_RESTART_OK")
+          PY
+      - name: Collect logs
+        if: always()
+        run: mkdir -p out && cp checks.log node-*.log out/ 2>/dev/null || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: asert-restart
+          path: out/

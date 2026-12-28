@@ -42,7 +42,7 @@ where
 	pub client: Arc<C>,
 	/// Transaction pool instance.
 	pub pool: Arc<P>,
-	/// External PoW mining handle when mining RPC is explicitly enabled.
+	/// External PoW mining handle; `None` when the PoW RPC is not served (L-05).
 	pub pow: Option<PowRpc<L, R>>,
 }
 
