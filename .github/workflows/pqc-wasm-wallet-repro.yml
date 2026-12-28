@@ -19,9 +19,9 @@ on:
       - pqc-lab/wasm-wallet/**
 
 env:
-  # fips204 0.5.2: not recorded yet, the first run prints it. The 0.5.1 build pinned by mfcoin-wallet pqc-wallet-v12 is
-  # c96b067e14b44d64748020edea106202ca63bfc694efcd28f77de70d2e097da2 (run 49572907857).
-  EXPECTED_SHA256: ""
+  # fips204 0.5.2 (first recorded in run 52350925906). The 0.5.1 build, still pinned by mfcoin-wallet pqc-wallet-v12 until
+  # it takes this file, is c96b067e14b44d64748020edea106202ca63bfc694efcd28f77de70d2e097da2 (run 49572907857).
+  EXPECTED_SHA256: 602e44242e4121c2dcd61f5efc160bca03ebd71e37f2c10ddcf4973c4e59213b
 
 jobs:
   rebuild-linux-x86_64:
