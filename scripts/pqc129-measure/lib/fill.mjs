@@ -43,10 +43,9 @@ const waitFinal = async (n, seconds) => {
 const bind = d.extrinsic(alice, d.bindCall(alice, SEED), await d.nonceOf(alice), null);
 const sent = await d.send(bind);
 if (!sent.ok) fail(`bind refused: ${sent.error}`);
-const at = await d.waitIncluded(bind, 120);
-if (!at) fail('bind not included');
-await waitFinal(at.number, 300);
-if ((await d.api.query.pqcKeys.pqcKeys(alice.address)).isNone) fail('no key bound');
+// Read the state, not the blocks: a new dev chain makes many blocks per second, more than waitIncluded looks through.
+for (let i = 0; (await d.api.query.pqcKeys.pqcKeys(alice.address)).isNone; i++) { if (i > 180) fail('no key bound in 180 s'); await sleep(1000); }
+await waitFinal(await height(), 300);
 
 // Two blocks more than wanted: the first and the last one are usually partial.
 const N = (WANT + 2) * LIMIT;

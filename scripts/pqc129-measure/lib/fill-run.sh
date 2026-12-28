@@ -27,7 +27,7 @@ phase() {
   local mode=$1 bin=$2 dir="$OUT/$SECTION" node_pid ready=0
   port_free "$RPC_PORT" && port_free "$P2P_PORT" || die "port $RPC_PORT or $P2P_PORT is in use"
   measured "$NODE_CPUS" "$bin" --dev --base-path "$WORK/$mode" --state-pruning archive --blocks-pruning archive \
-    --rpc-port "$RPC_PORT" --port "$P2P_PORT" --listen-addr "/ip4/127.0.0.1/tcp/$P2P_PORT" --in-peers 0 --out-peers 0 \
+    --rpc-port "$RPC_PORT" --listen-addr "/ip4/127.0.0.1/tcp/$P2P_PORT" --in-peers 0 --out-peers 0 \
     --no-mdns --no-prometheus --no-telemetry --pool-limit 40000 --pool-kbytes 204800 --wasm-execution compiled \
     > "$dir/node-$mode.log" 2>&1 9>&- &
   node_pid=$!

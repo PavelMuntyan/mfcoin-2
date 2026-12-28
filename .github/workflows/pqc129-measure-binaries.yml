@@ -12,6 +12,7 @@ name: PQC 129 measurement binaries (Ubuntu 22.04)
 
 permissions:
   contents: read
+  actions: read
 
 on:
   workflow_dispatch:
@@ -28,6 +29,8 @@ env:
 
 jobs:
   build:
+    # Run 52388172276 built all binaries from CANDIDATE. A push that changes only the scripts takes them from there.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04
     timeout-minutes: 240
     strategy:
@@ -108,6 +111,7 @@ jobs:
 
   bundle:
     needs: build
+    if: ${{ !cancelled() && needs.build.result != 'failure' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 120
     defaults:
@@ -118,6 +122,9 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           path: parts
+          pattern: part-*
+          run-id: ${{ github.event_name == 'workflow_dispatch' && github.run_id || '52388172276' }}
+          github-token: ${{ github.token }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 20
