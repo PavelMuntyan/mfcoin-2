@@ -7,7 +7,8 @@
 // NODE is node 0.2.1 on the runtime 128 tree with the devnet-only feature `devnet-fast-governance`
 // (10-block rotation delay, 3-minute stall threshold; NoteStalledDelay stays 20 blocks).
 // `--chain local`: GRANDPA set Alice, Bob, Charlie, Dave; governance 2 of 3 Alice, Bob, Charlie.
-// Node A (Alice) mines; B, C, D, E (Eve) only vote. RELAYER is the reward relayer deployed on Main Net.
+// Node A (Alice) mines; B, C, D, E (Eve) only vote. RELAYER is the reward relayer of
+// branch relayer-stall-proof.
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, openSync, readFileSync, existsSync } from 'node:fs';
 import { ApiPromise, WsProvider } from '@polkadot/api';
@@ -186,26 +187,50 @@ check('emergency: finality resumes with Bob and Eve', (await finalized()) > at +
 check('emergency: the nodes finalize in set 3: reward release signed by set 3', await releaseAfter(at + 25, 3));
 const mark = (await api.query.mfcRewards.latestProvenFinalized()).unwrap().toNumber();
 check('emergency: the proven-finality mark moves again', mark > at, `#${mark}`);
-// 5. A rotation brings back Charlie and Dave, whose nodes are still off: its block never becomes final, the nodes
-// stay in set 3. The recovery must then keep the runtime's id 4, because the nodes go from 3 to 4 once.
+// 5. A rotation brings back Charlie and Dave, whose nodes are still off. The old set (Bob and Eve) works, so it
+// finalizes the block of the rotation itself; the nodes then use the new set and finality stops there. The
+// recovery is allowed only after a release has proven that block final: the relayer has to send it during the
+// stall (branch relayer-stall-proof; before that it kept back the last 10 finalized blocks).
 refused = '';
 try { await governanceCall(api.tx.mfcGovernance.emergencyRotateGrandpa(pair, 1, await finalized(), (await best()) + 40), 'short delay'); } catch (e) { refused = e.message; }
 check('emergency recovery refuses a wait of one block', /ForcedDelayTooShort/.test(refused), refused);
 const withDead = ['Bob', 'Charlie', 'Dave', 'Eve'].map((n) => [gran[n], 1]);
+const proven = async () => { const m = (await api.query.mfcRewards.latestProvenFinalized()).unwrapOr(null); return m === null ? -1 : m.toNumber(); };
+const stalled = async () => (await best()) >= (await proven()) + 31;
 at = await propose(api.tx.mfcGovernance.rotateGrandpa(withDead, 5, null, (await best()) + 30), 10, '2 -> 4 with two dead nodes');
 check('2 -> 4: runtime set id 4', (await setId()) === 4, await setId());
 await waitFor(async () => (await authorities()).length === 4, 120, 'four authorities');
-await waitFor(async () => {
-  const newest = (await api.query.mfcRewards.latestProvenFinalized()).unwrapOr(null);
-  return newest !== null && (await best()) >= newest.toNumber() + 31;
-}, 900, 'the second stall');
-const beforeRotation = await finalized();
-check('2 -> 4: the block of the rotation is not final', beforeRotation < at + 5, `finalized #${beforeRotation}, rotation at #${at + 5}`);
-at = await propose(api.tx.mfcGovernance.emergencyRotateGrandpa(pair, 10, beforeRotation, (await best()) + 40), 20, 'recovery from an unapplied rotation');
-check('recovery from an unapplied rotation: runtime set id stays 4', (await setId()) === 4, await setId());
+await waitFor(async () => (await finalized()) >= at + 5 && (await best()) >= at + 40, 300, 'the stall after the rotation');
+const rotationBlock = await finalized();
+check('2 -> 4: finality stops at the block of the rotation', rotationBlock === at + 5, `finalized #${rotationBlock}, rotation at #${at + 5}`);
+check('2 -> 4: the relayer proves that block during the stall', await waitFor(async () => (await proven()) >= rotationBlock, 180, 'the stall proof'), `proven #${await proven()}`);
+await waitFor(stalled, 300, 'the second stall threshold');
+at = await propose(api.tx.mfcGovernance.emergencyRotateGrandpa(pair, 10, rotationBlock, (await best()) + 40), 20, 'recovery from an applied rotation');
+check('recovery from an applied rotation: runtime set id 5', (await setId()) === 5, await setId());
 await waitFor(async () => (await finalized()) > at + 15, 300, 'finality after the second recovery');
+check('recovery from an applied rotation: finality resumes', (await finalized()) > at + 15, `finalized #${await finalized()}`);
+check('recovery from an applied rotation: the nodes finalize in set 5', await releaseAfter(at + 15, 5));
+
+// 6. The same rotation, but Eve stops before its block can become final: no node applies it and all stay in
+// set 5. The recovery must then keep the runtime's id 6, because the nodes go from 5 to 6 once. The new set is
+// Bob and Charlie: starting Eve again would let the old set finish the rotation.
+startNode('charlie');
+const apiC = await ApiPromise.create({ provider: new WsProvider(`ws://127.0.0.1:${NODES.charlie.rpc}`), noInitWarn: true });
+check('Charlie is back and has followed every set change', await waitFor(async () => (await finalized(apiC)) >= (await finalized()) - 3 && (await finalized(apiC)) > at + 15, 300, 'Charlie to sync'), `finalized #${await finalized(apiC)}`);
+at = await propose(api.tx.mfcGovernance.rotateGrandpa(withDead, 25, null, (await best()) + 30), 10, '2 -> 4 without finality');
+procs.eve.kill('SIGKILL');
+check('2 -> 4 without finality: runtime set id 6', (await setId()) === 6, await setId());
+await waitFor(async () => (await authorities()).length === 4 && (await best()) > at + 26, 300, 'four authorities');
+const beforeRotation = await finalized();
+check('2 -> 4: the block of the rotation is not final', beforeRotation < at + 25, `finalized #${beforeRotation}, rotation at #${at + 25}`);
+await waitFor(stalled, 300, 'the third stall threshold');
+const bobCharlie = ['Bob', 'Charlie'].map((n) => [gran[n], 1]);
+at = await propose(api.tx.mfcGovernance.emergencyRotateGrandpa(bobCharlie, 10, await finalized(), (await best()) + 40), 20, 'recovery from an unapplied rotation');
+check('recovery from an unapplied rotation: runtime set id stays 6', (await setId()) === 6, await setId());
+await waitFor(async () => (await finalized()) > at + 15, 300, 'finality after the third recovery');
 check('recovery from an unapplied rotation: finality resumes', (await finalized()) > at + 15, `finalized #${await finalized()}`);
-check('recovery from an unapplied rotation: the nodes finalize in set 4', await releaseAfter(at + 15, 4));
+check('recovery from an unapplied rotation: the nodes finalize in set 6', await releaseAfter(at + 15, 6));
+await apiC.disconnect();
 check('the relayer never stopped with a fatal error', !/fatal|panicked/i.test(readFileSync(relayerLog, 'utf8')));
 
 const ok = results.every(Boolean);

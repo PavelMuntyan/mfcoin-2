@@ -1,11 +1,11 @@
 name: Runtime 128 devnet rehearsals
 
 # 1. upgrade: runtime 125 -> 128 -> 129 (= runtime 125's code) through governance, with the node of the
-#    runtime 125 tree (no H-01 fix, like most Main Net nodes) and the reward relayer (Main Net).
+#    runtime 125 tree (no H-01 fix, like most Main Net nodes) and the reward relayer.
 #    upgrade127: the same from runtime 127, rollback 129 = runtime 127's code (Testnet 2).
 # 2. sets: GRANDPA set changes with node 0.2.1 (77800dbd) (branch r127-node021) and runtime 128:
-#    4 -> 5, 5 -> 4 without Alice, then a stall and the emergency recovery, then a rotation that
-#    never becomes final and the recovery from it.
+#    4 -> 5, 5 -> 4 without Alice, then a stall and the emergency recovery, then a rotation to a
+#    set that cannot finalize, applied and not applied by the nodes, and the recovery from each.
 # Everything is built with the devnet-only feature `devnet-fast-governance`; never ship it.
 
 permissions:
@@ -25,8 +25,8 @@ env:
   BASE_127: 1b77ab8ed977df67aec93dc8388b1d08ef043081
   FAST_FEATURE_122: d324d12c319069daf97817ae8e6077dceadca6aa
   NODE_BRANCH: r127-node021
-  # The relayer deployed on Main Net (since 2026-12-28) and Testnet 2: 628c2c6.
-  RELAYER_BRANCH: relayer-next-justification-pqc
+  # 628c2c6 (Main Net since 2026-12-28, Testnet 2) plus the proof of the last finalized block during a stall.
+  RELAYER_BRANCH: relayer-stall-proof
 
 jobs:
   rehearsal:
