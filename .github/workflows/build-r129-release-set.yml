@@ -1,0 +1,160 @@
+name: Build the runtime 129 release set on 128 (129, rollback 130, "128 as 129")
+
+# The three files that belong together when runtime 129 is proposed on top of runtime 128, built without devnet
+# features from exact commits, with the toolchain and absolute build path of build-runtime-128.yml and
+# build-runtime-129.yml, so anyone can reproduce the hashes:
+#   base-128       8a1e1d2 as is; must reproduce runtime 128 (Blake2-256 0xae80e9b5...b9d0) before the rest is trusted
+#   candidate-129  $CANDIDATE: 128 plus the post-quantum account work, fips204 =0.5.2, binding closed
+#   rollback-130   8a1e1d2 changed by scripts/r129-fallback-tree.sh: the 128 code as spec 130, transaction version 3,
+#                  with the migration that releases PQC deposits and clears PqcKeys
+#   emergency-129  8a1e1d2 changed by the same script: only spec_version 128 -> 129, for codeSubstitutes
+# Every file is inspected on its own (size, hashes, spec / tx, host imports, release delay) and then as the genesis
+# runtime of a node: metadata V14 and V15 must show the runtime 128 changes, the PqcKeys index and closed binding.
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [pqc-on-128-rehearsal]
+    paths:
+      - .github/workflows/build-r129-release-set.yml
+      - scripts/r129-fallback-tree.sh
+      - scripts/inspect-runtime-wasm.py
+      - scripts/check-runtime-metadata.mjs
+      - scripts/check-release-constants.mjs
+
+env:
+  BASE_128: 8a1e1d2c2b7cc30369e679e0b36f495f750f8e95
+  BASE_BLAKE2: "0xae80e9b5e3f551baeef41314d8f63b0978a5b82ba964be57cfd70fdf34cdb9d0"
+  CANDIDATE: b8988a62dc3c8f1ce0cbd72d154df9af763530ba
+  BUILD_DIR: /home/runner/work/mf-life/mf-life
+  WASM: target/release/wbuild/solochain-template-runtime/solochain_template_runtime.compact.compressed.wasm
+
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: base-128, spec: 128, tx: 1, pqc: "no" }
+          - { build: candidate-129, spec: 129, tx: 2, pqc: "yes" }
+          - { build: rollback-130, spec: 130, tx: 3, pqc: "no" }
+          - { build: emergency-129, spec: 129, tx: 1, pqc: "no" }
+    defaults:
+      run:
+        working-directory: /home/runner/work/mf-life/mf-life
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: src
+          fetch-depth: 0
+      - name: Put the exact source into the original build directory
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/tools "$(dirname "$BUILD_DIR")"
+          cp src/scripts/{r129-fallback-tree.sh,inspect-runtime-wasm.py,check-runtime-metadata.mjs,check-release-constants.mjs} /tmp/tools/
+          mv src "$BUILD_DIR"
+          cd "$BUILD_DIR"
+          case "${{ matrix.build }}" in
+            candidate-129) git checkout -q --detach "$CANDIDATE" ;;
+            *) git checkout -q --detach "$BASE_128" ;;
+          esac
+          case "${{ matrix.build }}" in
+            rollback-130) /tmp/tools/r129-fallback-tree.sh rollback . | tee /tmp/source.txt ;;
+            emergency-129) /tmp/tools/r129-fallback-tree.sh emergency . | tee /tmp/source.txt ;;
+            *) echo "${{ matrix.build }}: $(git rev-parse HEAD), tree $(git rev-parse 'HEAD^{tree}')" | tee /tmp/source.txt ;;
+          esac
+          git status --short
+      - uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
+        with:
+          android: true
+          dotnet: false
+          haskell: false
+          large-packages: false
+          swap-storage: false
+      - name: Install Rust compilation prerequisites
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt update
+          sudo apt install -y protobuf-compiler llvm-dev libclang-dev clang zstd
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt,clippy,rust-src --target wasm32-unknown-unknown
+      - name: Build
+        timeout-minutes: 120
+        run: |
+          LIBCLANG_PATH="$(dirname "$(find /usr/lib/llvm* -name 'libclang.so*' -print -quit)")"; export LIBCLANG_PATH
+          cargo +1.88.0 build --locked --release
+      - name: Inspect the Wasm
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cp /tmp/source.txt out/source.txt
+          git diff --cached > out/source.diff
+          cp "$WASM" out/runtime.compact.compressed.wasm
+          python3 /tmp/tools/inspect-runtime-wasm.py out/runtime.compact.compressed.wasm out ${{ matrix.spec }} ${{ matrix.tx }}
+          { echo "### ${{ matrix.build }}"; echo '```'; cat out/source.txt out/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "${{ matrix.build }}" == base-128 ]]; then
+            [[ "$(cat out/blake2)" == "$BASE_BLAKE2" ]] || { echo "this environment does not reproduce runtime 128" >&2; exit 1; }
+            echo "REPRODUCED runtime 128"
+          fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 20
+      - name: Check the metadata on a node that starts from this runtime
+        run: |
+          set -euo pipefail
+          ./target/release/solochain-template-node --dev --tmp --rpc-port 9944 --no-prometheus > /tmp/node.log 2>&1 &
+          node_pid=$!
+          trap 'kill $node_pid' EXIT
+          for _ in $(seq 1 60); do curl -sf -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"system_health","params":[]}' http://127.0.0.1:9944 >/dev/null && break; sleep 2; done
+          out=$PWD/out
+          cd /tmp/tools
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund @polkadot/api@16.4.4 @polkadot/types@16.4.4 @polkadot/util@13.5.5 @polkadot/util-crypto@13.5.5 >/dev/null
+          node check-runtime-metadata.mjs ws://127.0.0.1:9944 ${{ matrix.spec }} ${{ matrix.tx }} ${{ matrix.pqc }} "$(cat "$out/blake2")" | tee "$out/metadata.txt"
+          if [[ "${{ matrix.build }}" == candidate-129 ]]; then
+            node check-release-constants.mjs ws://127.0.0.1:9944 | tee "$out/release-constants.txt"
+          fi
+      - name: Test the candidate
+        if: matrix.build == 'candidate-129'
+        run: |
+          LIBCLANG_PATH="$(dirname "$(find /usr/lib/llvm* -name 'libclang.so*' -print -quit)")"; export LIBCLANG_PATH
+          SKIP_WASM_BUILD=1 cargo +1.88.0 test --locked --release -p pallet-pqc-keys --features runtime-benchmarks,try-runtime
+          SKIP_WASM_BUILD=1 cargo +1.88.0 test --locked --release -p pallet-mfc-rewards --features runtime-benchmarks
+          SKIP_WASM_BUILD=1 cargo +1.88.0 test --locked --release -p pallet-mfc-governance -p pallet-freeland-records
+          SKIP_WASM_BUILD=1 cargo +1.88.0 test --locked --release -p solochain-template-runtime
+      - name: Test the fallback
+        if: matrix.build == 'rollback-130' || matrix.build == 'emergency-129'
+        run: |
+          LIBCLANG_PATH="$(dirname "$(find /usr/lib/llvm* -name 'libclang.so*' -print -quit)")"; export LIBCLANG_PATH
+          SKIP_WASM_BUILD=1 cargo +1.88.0 test --locked --release -p solochain-template-runtime
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: r129-set-${{ matrix.build }}
+          path: ${{ env.BUILD_DIR }}/out
+          retention-days: 90
+
+  release-set:
+    needs: runtime
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          path: artifacts
+      - name: One table, same host functions as runtime 128
+        run: |
+          set -euo pipefail
+          for b in base-128 candidate-129 rollback-130 emergency-129; do
+            d=artifacts/r129-set-$b
+            cat "$d/source.txt" "$d/summary.txt"; echo
+            grep -q '^RUNTIME_METADATA_OK$' "$d/metadata.txt"
+            new=$(comm -13 artifacts/r129-set-base-128/host-imports.txt "$d/host-imports.txt")
+            if [[ -n "$new" ]]; then echo "$b: new host imports:" >&2; echo "$new" >&2; exit 1; fi
+          done
+          grep -q '^RELEASE_CONSTANTS_OK$' artifacts/r129-set-candidate-129/release-constants.txt
+          echo RELEASE_SET_OK

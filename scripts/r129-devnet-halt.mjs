@@ -3,7 +3,7 @@
 // runtime 129 without governance, with a codeSubstitutes entry in the chain spec, then leave the substitute
 // through a regular governance upgrade to 130. Two nodes on the dev chain: A mines and votes, B only follows.
 //
-//   node r129-devnet-halt.mjs NODE RUNTIME_129 RUNTIME_130 SUBSTITUTE_129 WORKDIR PLAIN_128
+//   node r129-devnet-halt.mjs NODE RUNTIME_129 RUNTIME_130 SUBSTITUTE_129 WORKDIR PLAIN_128 [RELAYER]
 //
 // Substrate applies a substitute only while the on-chain spec_version equals the substitute's own
 // spec_version (sc-service WasmSubstitutes is keyed by spec_version). SUBSTITUTE_129 is therefore runtime
@@ -28,6 +28,8 @@
 //    the substitute stays in the published spec for good. Node D does the same without the substitute; its
 //    result is recorded for information (blocks of the substituted range were executed by 128's code).
 // After 130 on this path no PqcKeys storage is left.
+// With RELAYER (the build that will run on the network) reward releases must be finalized on 128, 129, the
+// substitute and 130. A client connected before the halt, and a transaction it signed, are followed over the switch.
 import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { ApiPromise, WsProvider } from '@polkadot/api';
@@ -35,7 +37,7 @@ import { Keyring } from '@polkadot/keyring';
 import { u8aToHex } from '@polkadot/util';
 import { blake2AsHex, cryptoWaitReady, xxhashAsHex } from '@polkadot/util-crypto';
 
-const [bin, wasm129Path, wasm130Path, substitutePath, work, plain128Path] = process.argv.slice(2);
+const [bin, wasm129Path, wasm130Path, substitutePath, work, plain128Path, relayerBin] = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 rmSync(work, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
@@ -77,6 +79,28 @@ function startCopyMiner(name, chain) {
   const log = openSync(`${work}/${name}.log`, 'a');
   procs[name] = spawn(bin, [...common(name), '--chain', chain, '--alice', '--validator', '--force-authoring'], { env, stdio: ['ignore', log, log] });
 }
+// The relayer signs as AliceStash, so its nonces do not collide with Alice's governance calls. It follows runtime
+// upgrades by itself, but the substitute keeps spec 129 with another transaction_version, so it is restarted there.
+let relayer = null;
+const relayerLog = `${work}/relayer.log`;
+function startRelayer() {
+  if (!relayerBin) return;
+  const log = openSync(relayerLog, 'a');
+  relayer = spawn(relayerBin, [], { env: { ...process.env, DEVNET_WS_URL: `ws://127.0.0.1:${NODES.A.rpc}`, MFC_RELAYER_QUEUE: `${work}/relayer.queue.json`, MFC_RELAYER_SEED: '//Alice//stash' }, stdio: ['ignore', log, log] });
+}
+async function stopRelayer() {
+  if (!relayer) return;
+  const gone = new Promise((r) => (relayer.exitCode !== null || relayer.signalCode !== null ? r() : relayer.once('exit', r)));
+  relayer.kill('SIGKILL');
+  await gone;
+  relayer = null;
+}
+async function checkRelayer(label, block) {
+  if (!relayerBin) return;
+  const released = () => existsSync(relayerLog) && [...readFileSync(relayerLog, 'utf8').matchAll(/validator_relay_finalized=true target=(\d+)/g)].some((m) => Number(m[1]) > block);
+  const ok = await waitFor(async () => released(), 900, `a relayer release after #${block}`);
+  check(`${label}: the relayer finalizes reward releases for blocks after #${block}`, ok);
+}
 async function stopNodes() {
   const exits = Object.values(procs).map((p) => new Promise((r) => (p.exitCode !== null ? r() : p.once('exit', r))));
   for (const p of Object.values(procs)) p.kill('SIGINT');
@@ -107,6 +131,19 @@ async function disconnectAll() { await api?.disconnect().catch(() => {}); await 
 const spec = async (a = api) => (await a.rpc.state.getRuntimeVersion()).specVersion.toNumber();
 const best = async (a = api) => (await a.rpc.chain.getHeader()).number.toNumber();
 const finalized = async (a = api) => (await a.rpc.chain.getHeader(await a.rpc.chain.getFinalizedHead())).number.toNumber();
+const storedHex = async (pallet, item) => (await api.rpc.state.getStorage(xxhashAsHex(pallet, 128) + xxhashAsHex(item, 128).slice(2)))?.toString() || 'none';
+async function storageState(label) {
+  const mark = await storedHex('MfcRewards', 'LatestProvenFinalized');
+  const s = { block: await best(), freeland: await storedHex('FreelandRecords', ':__STORAGE_VERSION__:'), rewards: await storedHex('MfcRewards', ':__STORAGE_VERSION__:'),
+    mark: mark === 'none' ? null : Buffer.from(mark.slice(2), 'hex').readUInt32LE(0) };
+  info(`storage ${label}`, JSON.stringify(s));
+  return s;
+}
+function checkStorage(label, before, after) {
+  check(`${label}: storage versions 1 and the proven-finality mark did not go back`,
+    after.freeland === '0x0100' && after.rewards === '0x0100' && (!relayerBin || (after.mark !== null && after.mark >= (before.mark ?? 0))),
+    `Freeland ${after.freeland}, rewards ${after.rewards}, mark #${before.mark} -> #${after.mark}`);
+}
 const onChainCodeHash = async () => blake2AsHex((await api.rpc.state.getStorage(':code')).toU8a(true));
 const hasPqcPallet = async (a = api) => (await a.rpc.state.getMetadata()).asLatest.pallets.some((p) => p.name.toString() === 'PqcKeys');
 async function waitFor(fn, seconds, what) {
@@ -138,14 +175,18 @@ async function governanceCall(call, label) {
   const second = await submit(api, api.tx.multisig.asMulti(2, others(bob), { height: first.height, index: first.index }, call, maxWeight), bob);
   const executed = second.events?.find(({ event }) => api.events.multisig.MultisigExecuted.is(event));
   if (!second.ok || !executed || executed.event.data[4].isErr) throw new Error(`${label} second approval: ${second.error ?? executed?.event.data[4].toString()}`);
+  return { first: first.height, second: second.height };
 }
 async function upgrade(wasmPath, label) {
   const code = readFileSync(wasmPath);
   // Early dev blocks come fast (low starting difficulty), so leave room for the two multisig approvals.
-  const executeAt = (await best()) + 10 + 40;
+  const computedAt = await best();
+  const executeAt = computedAt + 10 + 40;
   const call = api.tx.mfcGovernance.setCode(u8aToHex(code), executeAt);
   const proposalId = blake2AsHex(call.method.toU8a().slice(1));
-  await governanceCall(call, `schedule ${label}`);
+  const approvals = await governanceCall(call, `schedule ${label}`);
+  check(`${label}: the approvals left room for the SetCode delay`, executeAt - approvals.second >= 10,
+    `computed at #${computedAt}, approvals at #${approvals.first} and #${approvals.second}, execute at #${executeAt}, spare ${executeAt - approvals.second - 10} blocks`);
   check(`${label}: governance scheduled set_code`, (await api.query.mfcGovernance.proposals(proposalId)).isSome, `execute at #${executeAt}, ${code.length} bytes`);
   await waitFor(async () => (await best()) >= executeAt, 1800, 'executeAt');
   const r = await submit(api, api.tx.mfcGovernance.execute(proposalId), dave);
@@ -169,12 +210,28 @@ await waitFor(async () => (await finalized()) >= 20, 1800, 'initial finality');
 const genesis = (await api.rpc.chain.getBlockHash(0)).toHex();
 const code128Hash = await onChainCodeHash();
 check('chain starts on runtime 128', (await spec()) === 128, `spec ${await spec()}, genesis ${genesis.slice(0, 10)}…`);
+startRelayer();
+await checkRelayer('128', 0);
+const storage128 = await storageState('on 128');
 const at129 = await upgrade(wasm129Path, '128 -> 129');
 await waitFor(async () => (await spec()) === 129 && (await spec(apiB)) === 129, 600, 'both nodes on 129');
 await waitFor(async () => (await finalized()) > at129 + 2, 900, 'finality on 129');
 check('both nodes run 129 and finalize', (await spec()) === 129 && (await spec(apiB)) === 129 && (await finalized()) > at129 + 2, `finalized #${await finalized()}`);
 check('on-chain :code is the 129 candidate', (await onChainCodeHash()) === blake2AsHex(code129), (await onChainCodeHash()).slice(0, 18));
 check('129 has the PqcKeys pallet; binding closed', (await hasPqcPallet()) && (await api.query.pqcKeys.bindingClosed()).isTrue);
+
+await checkRelayer('129', at129);
+const storage129 = await storageState('on 129');
+checkStorage('129', storage128, storage129);
+// A wallet-like client that connects on 129 and stays open over the halt, and a transaction it signs before it.
+const PQC_CLIENT = {
+  types: { PqcSignatureEnc: { _enum: { MlDsa65: 'Bytes' } } },
+  signedExtensions: { CheckPqcSignature: { extrinsic: { pqcSignature: 'Option<PqcSignatureEnc>' }, payload: {} } },
+};
+const early = await ApiPromise.create({ provider: new WsProvider(`ws://127.0.0.1:${NODES.A.rpc}`, 1000), noInitWarn: true, ...PQC_CLIENT });
+check('a client connected before the halt has transaction_version 2 in its cache', early.runtimeVersion.transactionVersion.toNumber() === 2 && early.runtimeVersion.specVersion.toNumber() === 129);
+const earlyNonce = (await api.rpc.system.accountNextIndex(dave.address)).toNumber();
+const earlyTx = (await early.tx.system.remark('signed on 129 before the halt').signAsync(dave, { nonce: earlyNonce, era: 0 })).toHex();
 
 const pqcKeysLeft = async (a = api) => (await a.rpc.state.getKeysPaged(xxhashAsHex('PqcKeys', 128), 10)).length;
 {
@@ -190,6 +247,7 @@ procs.B.kill('SIGINT');
 await new Promise((r) => (procs.B.exitCode !== null ? r() : procs.B.once('exit', r)));
 delete procs.B;
 await waitFor(async () => (await best()) >= bBest + 2, 600, 'A two blocks ahead of B');
+await stopRelayer();
 const haltBest = await best();
 const haltFinalized = await finalized();
 const haltFinalizedHash = (await api.rpc.chain.getFinalizedHead()).toHex();
@@ -211,7 +269,7 @@ const substituteKey = Math.max(haltBest, bBest);
 chainSpec.codeSubstitutes = { [String(substituteKey)]: u8aToHex(substitute) };
 const substituteSpecPath = `${work}/spec-substitute.json`;
 writeFileSync(substituteSpecPath, JSON.stringify(chainSpec));
-info('substitute', `key #${substituteKey} (highest best at the halt): blocks from #${substituteKey + 1} on run the substitute, ${substitute.length} bytes, blake2 ${blake2AsHex(substitute)}`);
+info('substitute', `key #${substituteKey} ${haltBestHash} (highest best at the halt): blocks from #${substituteKey + 1} on run the substitute, ${substitute.length} bytes, blake2 ${blake2AsHex(substitute)}`);
 
 const resumeFrom = haltBest;
 // 3a. Negative check on a throwaway copy of A's database (the real chain gets no blocks from it): the unmodified
@@ -253,15 +311,36 @@ check('step 3: reported spec stays 129, on-chain :code is still 129', (await spe
 // because spec_version did not change: every signing client (relayer, faucet, scripts, wallets) must reconnect
 // after the substitute takes over.
 {
-  const staleTx = api.runtimeVersion.transactionVersion.toNumber();
-  const stale = await submit(api, api.tx.balances.transferKeepAlive(ferdie.address, 10n ** 12n), dave);
+  const account = async () => (await api.query.system.account(dave.address));
+  const before = await account();
+  const from = await best();
+  let error = null;
+  // The raw RPC call: api.rpc.author.submitExtrinsic would decode and re-encode the bytes with the current types.
+  try { await api._rpcCore.provider.send('author_submitExtrinsic', [earlyTx]); } catch (e) { error = String(e.message ?? e); }
+  check('step 3: a transaction signed on 129 before the halt is refused by the substitute', /^10(02|10):/.test(error ?? ''), error?.slice(0, 80) ?? 'accepted');
+  await waitFor(async () => (await best()) >= from + 3, 900, 'three more blocks');
+  let included = false;
+  for (let n = from, to = await best(); n <= to; n++) included ||= (await api.rpc.chain.getBlock.raw(await api.rpc.chain.getBlockHash(n))).block.extrinsics.includes(earlyTx);
+  const after = await account();
+  check('step 3: it is not included, costs nothing and leaves the nonce', !included && after.nonce.eq(before.nonce) && after.data.free.eq(before.data.free), `nonce ${before.nonce} -> ${after.nonce}`);
+  // The client itself: its socket reconnects alone. Whether it then reads the version again depends on the client
+  // library, so this is recorded; the rule for operators stays "reconnect", which is checked below.
+  await waitFor(async () => early.isConnected, 60, 'the early client to reconnect');
+  await sleep(5000);
+  const cached = early.runtimeVersion.transactionVersion.toNumber();
+  const r1 = await submit(early, early.tx.balances.transferKeepAlive(ferdie.address, 10n ** 12n), dave);
+  info('step 3: the client connected before the halt', `transaction_version in its cache ${cached}, transfer ${r1.ok ? `accepted #${r1.height}` : `refused: ${r1.error?.slice(0, 80)}`}`);
+  check('step 3: its transfer goes through only with the current transaction_version', r1.ok === (cached === 1), `cache ${cached}, ${r1.ok ? 'accepted' : 'refused'}`);
+  await early.disconnect();
   await disconnectAll();
   await connectAll();
   const freshTx = api.runtimeVersion.transactionVersion.toNumber();
-  info('step 3: transaction_version', `client connected before the key: ${staleTx} (${stale.ok ? 'accepted' : stale.error}); after reconnecting: ${freshTx}`);
-  check('step 3: after reconnecting, the client uses the substitute\'s transaction_version (1, as runtime 128)', freshTx === 1, `tx ${freshTx}`);
+  check('step 3: a client that connects again uses the substitute\'s transaction_version (1, as runtime 128)', freshTx === 1, `tx ${freshTx}`);
   const r = await submit(api, api.tx.balances.transferKeepAlive(ferdie.address, 10n ** 12n), dave);
   check('step 3: a legacy transfer goes through on the substitute', r.ok, r.error ?? `#${r.height}`);
+  startRelayer();
+  await checkRelayer('step 3: substitute', substituteKey);
+  checkStorage('step 3', storage129, await storageState('on the substitute'));
 }
 
 // 4. Leave the substitute through governance: set_code(130).
@@ -273,6 +352,10 @@ check('step 4: both nodes on 130, on-chain :code is 130', (await spec()) === 130
   const left = await api.rpc.state.getKeysPaged(xxhashAsHex('PqcKeys', 128), 10);
   check('step 4: no PqcKeys storage left after 130 on the substitute path', left.length === 0, `${left.length} keys`);
 }
+
+await checkRelayer('step 4: 130', at130);
+checkStorage('step 4', storage129, await storageState('on 130'));
+await stopRelayer();
 
 // 5. Remove the substitute.
 const before5 = await best();
@@ -312,5 +395,6 @@ const ok = results.every(Boolean);
 console.log(`${results.filter(Boolean).length}/${results.length} checks passed`);
 console.log(ok ? 'HALT_RECOVERY_OK' : 'HALT_RECOVERY_FAILED');
 await disconnectAll();
+await stopRelayer();
 await stopNodes();
 process.exit(ok ? 0 : 1);

@@ -4,11 +4,18 @@ name: Runtime 129 halt recovery rehearsal on the 128 line (codeSubstitutes)
 # codeSubstitutes entry (runtime 128 code rebuilt as spec 129), then leave it through a governance upgrade to
 # rollback 130. Two nodes with different heights at the halt, then a third node that syncs from genesis.
 # Devnet only: every runtime uses devnet-fast-governance (10-block SetCode delay), so the hashes differ from
-# the release builds. The sources are pinned: base 128 = 8a1e1d2, candidate 129 = aa8f151; the two fallbacks are
+# the release builds. The sources are pinned: base 128 = 8a1e1d2, candidate 129 = b8988a6; the two fallbacks are
 # made from 8a1e1d2 by scripts/r129-fallback-tree.sh.
 
 permissions:
+  actions: read
   contents: read
+
+env:
+  # The relayer build with the stall proof (71cf575), which contains 628c2c6 (CheckPqcSignature): the exact binary.
+  RELAYER_RUN: "52318926976"
+  RELAYER_SOURCE: 71cf57584709e2975a559e8c9ec420c5234ca130
+  RELAYER_SHA256: 1a381a54aa3591130d11780dcf0429d5571a5523ba15b5373c9b377538dc1b5c
 
 on:
   workflow_dispatch:
@@ -29,7 +36,7 @@ jobs:
           - { os: ubuntu-latest, name: base, sha: 8a1e1d2, spec: 128, tx: 1, node: true }
           - { os: ubuntu-latest, name: substitute, sha: 8a1e1d2, spec: 129, tx: 1, fallback: emergency }
           - { os: ubuntu-latest, name: rollback, sha: 8a1e1d2, spec: 130, tx: 3, fallback: rollback }
-          - { os: ubuntu-latest, name: pqc, sha: aa8f151, spec: 129, tx: 2 }
+          - { os: ubuntu-latest, name: pqc, sha: b8988a6, spec: 129, tx: 2 }
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -70,6 +77,19 @@ jobs:
           pattern: r129-on-128-halt-build-*
           path: bin
           merge-multiple: true
+      - name: Get the relayer that will run on the network
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: reward-relayer-122
+          path: relayer-artifact
+          run-id: ${{ env.RELAYER_RUN }}
+          github-token: ${{ github.token }}
+      - name: Check the relayer
+        run: |
+          set -euo pipefail
+          [[ "$(cat relayer-artifact/mfcoin-source-sha)" == "$RELAYER_SOURCE" ]]
+          echo "$RELAYER_SHA256  relayer-artifact/reward_relayer" | sha256sum -c -
+          chmod +x relayer-artifact/reward_relayer
       - name: Run the rehearsal
         timeout-minutes: 100
         run: |
@@ -82,7 +102,7 @@ jobs:
           npm init -y >/dev/null
           npm install --no-audit --no-fund @polkadot/api@16.4.4 @polkadot/keyring@13.5.5 @polkadot/util@13.5.5 @polkadot/util-crypto@13.5.5 >/dev/null
           node r129-devnet-halt.mjs "$b/node-128" "$b/pqc.wasm" "$b/rollback.wasm" "$b/substitute.wasm" \
-            /tmp/r129-halt "$b/base.wasm" 2>&1 | grep -v "API/INIT" | tee "$GITHUB_WORKSPACE/halt.txt"
+            /tmp/r129-halt "$b/base.wasm" "$GITHUB_WORKSPACE/relayer-artifact/reward_relayer" 2>&1 | grep -v "API/INIT" | tee "$GITHUB_WORKSPACE/halt.txt"
           grep -q '^HALT_RECOVERY_OK' "$GITHUB_WORKSPACE/halt.txt"
       - name: Collect logs
         if: always()

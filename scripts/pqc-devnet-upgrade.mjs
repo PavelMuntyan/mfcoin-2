@@ -35,7 +35,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 rmSync(work, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
 
-const NODES = { A: { rpc: 9971, p2p: 30571 }, B: { rpc: 9972, p2p: 30572 } };
+const NODES = { A: { rpc: 9971, p2p: 30571 }, B: { rpc: 9972, p2p: 30572 }, C: { rpc: 9973, p2p: 30573 } };
 for (const [name, n] of Object.entries(NODES)) {
   n.nodeKey = `${work}/${name}.key`;
   spawnSync(bin, ['key', 'generate-node-key', '--file', n.nodeKey]);
@@ -100,15 +100,22 @@ async function governanceCall(call, label) {
   if (!first.ok) throw new Error(`${label} first approval: ${first.error}`);
   const second = await submit(api, api.tx.multisig.asMulti(2, others(bob), { height: first.height, index: first.index }, call, maxWeight), bob);
   const executed = second.events?.find(({ event }) => api.events.multisig.MultisigExecuted.is(event));
-  if (!second.ok || !executed || executed.event.data[4].isErr) throw new Error(`${label} second approval: ${second.error ?? executed?.event.data[4].toString()}`);
+  if (!second.ok || !executed || executed.event.data[4].isErr) throw new Error(`${label} second approval at #${second.height}: ${second.error ?? executed?.event.data[4].toString()}`);
+  return { first: first.height, second: second.height };
 }
 
+/** Blocks added to the devnet SetCode delay (10): both approvals must be in a block before executeAt - 10. */
+const SCHEDULE_MARGIN = Number(process.env.SCHEDULE_MARGIN ?? 40);
 async function upgrade(wasmPath, label) {
   const code = readFileSync(wasmPath);
-  const executeAt = (await best()) + 10 + 5;
+  const computedAt = await best();
+  const executeAt = computedAt + 10 + SCHEDULE_MARGIN;
   const call = api.tx.mfcGovernance.setCode(u8aToHex(code), executeAt);
   const proposalId = blake2AsHex(call.method.toU8a().slice(1));
-  await governanceCall(call, `schedule ${label}`);
+  const approvals = await governanceCall(call, `schedule ${label}`);
+  // DelayTooShort means that the second approval was included later than executeAt - 10.
+  check(`${label}: the approvals left room for the SetCode delay`, executeAt - approvals.second >= 10,
+    `computed at #${computedAt}, approvals at #${approvals.first} and #${approvals.second}, execute at #${executeAt}, spare ${executeAt - approvals.second - 10} blocks`);
   const stored = await api.query.mfcGovernance.proposals(proposalId);
   check(`${label}: governance scheduled set_code`, stored.isSome, `proposal ${proposalId.slice(0, 10)}…, execute at #${executeAt}, ${code.length} bytes`);
   const early = await submit(api, api.tx.mfcGovernance.execute(proposalId), dave);
@@ -137,6 +144,72 @@ async function checkRelayer(label, block) {
   const unknown = /UnknownTransactionExtension|signed extension with the name CheckPqcSignature/.test(log);
   check(`${label}: the relayer finalizes reward releases for blocks after #${block}`, ok && !unknown, unknown ? 'UnknownTransactionExtension' : undefined);
 }
+/** Refused extrinsics must leave no trace. `hex` was refused with `error`: the code must match, and after two more
+ *  blocks the extrinsic is in no block, and the sender's nonce and balance are what they were. */
+const codecErrors = () => (readFileSync(`${work}/A.log`, 'utf8').match(/Bad input data provided to validate_transaction: Codec error/g) ?? []).length;
+const accountState = async (who) => {
+  const a = await api.query.system.account(who.address);
+  return { nonce: a.nonce.toNumber(), free: a.data.free.toBigInt(), reserved: a.data.reserved.toBigInt() };
+};
+async function checkRefused(label, who, hex, code) {
+  const before = await accountState(who);
+  const from = await best();
+  const codecBefore = codecErrors();
+  let error = null;
+  // The raw RPC call: api.rpc.author.submitExtrinsic would decode and re-encode the bytes with the current types.
+  try { await api._rpcCore.provider.send('author_submitExtrinsic', [hex]); } catch (e) { error = String(e.message ?? e); }
+  check(`${label}: refused with ${code}`, !!error?.startsWith(`${code}:`), error?.slice(0, 80) ?? 'accepted');
+  if (code === 1002) {
+    // 1002 is any verification error. The cause must be the undecodable format, not something else.
+    await waitFor(async () => codecErrors() > codecBefore, 15, 'the codec error in the node log');
+    check(`${label}: the cause is the transaction format (codec error in validate_transaction)`, codecErrors() > codecBefore && /validate_transaction/.test(error ?? ''));
+  }
+  await waitFor(async () => (await best()) >= from + 3, 900, 'three more blocks');
+  const to = await best();
+  let included = false;
+  for (let n = from; n <= to; n++) {
+    const block = await api.rpc.chain.getBlock.raw(await api.rpc.chain.getBlockHash(n));
+    included ||= block.block.extrinsics.includes(hex);
+  }
+  const after = await accountState(who);
+  check(`${label}: not included in #${from}..#${to}`, !included);
+  check(`${label}: no fee and the same nonce`, after.nonce === before.nonce && after.free === before.free && after.reserved === before.reserved,
+    `nonce ${before.nonce} -> ${after.nonce}, free ${before.free} -> ${after.free}`);
+}
+
+/** What the reviewers asked to record on one finalized block, before and after every upgrade. */
+const versionKeyOf = (pallet) => xxhashAsHex(pallet, 128) + xxhashAsHex(':__STORAGE_VERSION__:', 128).slice(2);
+async function snapshot(label) {
+  // The state is read at a finalized block, so wait until finality covers everything done so far.
+  const head = (await api.rpc.chain.getHeader()).number.toNumber();
+  const finalizedNumber = async () => (await api.rpc.chain.getHeader(await api.rpc.chain.getFinalizedHead())).number.toNumber();
+  await waitFor(async () => (await finalizedNumber()) >= head, 180, `finality of #${head}`);
+  const hash = await api.rpc.chain.getFinalizedHead();
+  const raw = async (key) => (await api.rpc.state.getStorage(key, hash))?.toString() || 'none';
+  const v = await api.rpc.state.getRuntimeVersion(hash);
+  const s = {
+    genesis: api.genesisHash.toHex(), block: (await api.rpc.chain.getHeader(hash)).number.toNumber(), hash: hash.toHex(),
+    codeHash: blake2AsHex((await api.rpc.state.getStorage(':code', hash)).toU8a(true)), spec: v.specVersion.toNumber(), tx: v.transactionVersion.toNumber(),
+    freelandVersion: await raw(versionKeyOf('FreelandRecords')), rewardsVersion: await raw(versionKeyOf('MfcRewards')), pqcKeysVersion: await raw(versionKeyOf('PqcKeys')),
+    provenFinality: null, setId: (await api.query.grandpa.currentSetId.at(hash)).toNumber(),
+    proposals: (await api.rpc.state.getKeysPaged(xxhashAsHex('MfcGovernance', 128) + xxhashAsHex('Proposals', 128).slice(2), 100, undefined, hash)).length,
+    boundKeys: (await api.rpc.state.getKeysPaged(xxhashAsHex('PqcKeys', 128) + xxhashAsHex('PqcKeys', 128).slice(2), 100, undefined, hash)).length,
+    pendingUnbinds: (await api.rpc.state.getKeysPaged(xxhashAsHex('PqcKeys', 128) + xxhashAsHex('PendingUnbind', 128).slice(2), 100, undefined, hash)).length,
+  };
+  const mark = await raw(xxhashAsHex('MfcRewards', 128) + xxhashAsHex('LatestProvenFinalized', 128).slice(2));
+  s.provenFinality = mark === 'none' ? null : Buffer.from(mark.slice(2), 'hex').readUInt32LE(0);
+  info(`state ${label}`, JSON.stringify(s));
+  return s;
+}
+function compareSnapshots(label, before, after, wantSpec, wantTx) {
+  check(`${label}: same genesis, spec ${wantSpec}, tx ${wantTx} at a finalized block`, after.genesis === before.genesis && after.spec === wantSpec && after.tx === wantTx, `#${after.block}`);
+  check(`${label}: storage versions 1 for Freeland and rewards`, after.freelandVersion === '0x0100' && after.rewardsVersion === '0x0100',
+    `Freeland ${before.freelandVersion} -> ${after.freelandVersion}, rewards ${before.rewardsVersion} -> ${after.rewardsVersion}`);
+  check(`${label}: the proven-finality mark did not go back`, before.provenFinality !== null && after.provenFinality !== null && after.provenFinality >= before.provenFinality,
+    `#${before.provenFinality} -> #${after.provenFinality}`);
+  check(`${label}: same GRANDPA set id, no proposal left`, after.setId === before.setId && after.proposals === 0, `set ${after.setId}, ${after.proposals} proposals`);
+}
+
 /** moduleError name of a failed dispatch, for the runtime 128 checks. */
 const errName = (a, data) => {
   try { if (data?.isModule) { const m = a.registry.findMetaError(data.asModule); return `${m.section}.${m.name}`; } } catch { /* fall through */ }
@@ -195,6 +268,11 @@ check('chain starts on runtime 122', (await spec(api)) === BASE_SPEC, `spec ${aw
   const f = await submit(api, api.tx.balances.transferKeepAlive(eve.address, 10n * 10n ** 12n), dave);
   if (!f.ok) throw new Error(`funding Eve: ${f.error}`);
 }
+const eveConsumers = async (a = api) => (await a.query.system.account(eve.address)).consumers.toNumber();
+const eveConsumersBefore = await eveConsumers();
+if (relayerBin) await waitFor(async () => (await api.query.mfcRewards.latestProvenFinalized()).isSome, 900, 'the proven-finality mark');
+const before123 = await snapshot('before the upgrade to 123');
+check('122: no PqcKeys storage before the upgrade', before123.boundKeys === 0 && before123.pendingUnbinds === 0 && before123.pqcKeysVersion === 'none');
 const presigned = await api.tx.system.remark('signed on 122').signAsync(ferdie, { nonce: (await api.rpc.system.accountNextIndex(ferdie.address)).toNumber() });
 
 // 2. Upgrade to 123.
@@ -205,6 +283,12 @@ await waitFor(async () => (await finalized()) > upgradedAt + 2, 900, 'finality a
 check('finality continues after the upgrade', (await finalized()) > upgradedAt + 2, `finalized #${await finalized()}, B best #${await best(apiB)}`);
 await checkRelayer('123', upgradedAt);
 await check128('123', upgradedAt);
+{
+  const after = await snapshot('after the upgrade to 123');
+  compareSnapshots('123', before123, after, PQC_SPEC, 2);
+  check('123: the finalized code is the PQC runtime', after.codeHash === blake2AsHex(readFileSync(wasm123Path)), after.codeHash);
+  check('123: PqcKeys storage version 1, no bound key, no pending request', after.pqcKeysVersion === '0x0100' && after.boundKeys === 0 && after.pendingUnbinds === 0, after.pqcKeysVersion);
+}
 if (oldRelayerBin) {
   const old = startRelayer(oldRelayerBin, 'old-relayer.log');
   await waitFor(async () => /signed extension with the name CheckPqcSignature|UnknownTransactionExtension/.test(readFileSync(`${work}/old-relayer.log`, 'utf8')), 60, 'the old relayer to fail');
@@ -215,27 +299,26 @@ if (oldRelayerBin) {
 }
 let pqcTxVersion;
 {
-  const prefix = xxhashAsHex('PqcKeys', 128) + xxhashAsHex(':__STORAGE_VERSION__:', 128).slice(2);
-  info('PqcKeys on-chain storage version after the upgrade', (await api.rpc.state.getStorage(prefix))?.toHex() ?? 'none');
   pqcTxVersion = (await api.rpc.state.getRuntimeVersion()).transactionVersion.toNumber();
   info('transaction version', pqcTxVersion);
 }
 
 // 3. Runtime 123.
 {
-  let error = null;
-  try { await api.rpc.author.submitExtrinsic(presigned); } catch (e) { error = String(e.message ?? e); }
-  check('123: a transaction signed on 122 is rejected', error !== null, error?.slice(0, 80));
+  await checkRefused('123: a transaction signed on 122', ferdie, presigned.toHex(), 1002);
+  const r = await submit(api, api.tx.system.remark('signed on 122'), ferdie);
+  check('123: the same call signed again by an updated client is included', r.ok, r.error ?? `#${r.height}`);
 }
 {
   const naive = await ApiPromise.create({ provider: new WsProvider(`ws://127.0.0.1:${NODES.A.rpc}`), noInitWarn: true });
-  const r = await submit(naive, naive.tx.system.remark('client without the extension'), dave);
-  check('123: a client that does not register CheckPqcSignature cannot submit', !r.ok, r.error?.slice(0, 80));
+  const nonce = (await api.rpc.system.accountNextIndex(dave.address)).toNumber();
+  const xt = await naive.tx.system.remark('client without the extension').signAsync(dave, { nonce });
   await naive.disconnect();
+  await checkRefused('123: a client that does not register CheckPqcSignature', dave, xt.toHex(), 1002);
 }
 {
   const r = await submit(api, api.tx.balances.transferKeepAlive(ferdie.address, 10n ** 12n), dave);
-  check('123: a client that registers it sends a legacy transfer', r.ok, r.error ?? `#${r.height}`);
+  check('123: after the client update (extension registered) the same account sends a legacy transfer', r.ok, r.error ?? `#${r.height}`);
 }
 const SEED_EVE = '55'.repeat(32);
 const d = await connect(`ws://127.0.0.1:${NODES.A.rpc}`, signer);
@@ -261,8 +344,7 @@ const d = await connect(`ws://127.0.0.1:${NODES.A.rpc}`, signer);
   const r = await d.send(hy);
   const inc = await d.waitIncluded(hy, 600);
   check('123: Eve binds a key and her hybrid tx is included', r.ok && !!inc, inc ? `#${inc.number}` : r.error);
-  const legacy = await d.send(d.extrinsic(eve, d.remark('legacy from a hybrid account'), await d.nonceOf(eve), null));
-  check('123: a legacy tx from Eve is rejected', !legacy.ok, legacy.error?.slice(0, 60));
+  await checkRefused('123: a transaction from Eve with the Sr25519 signature only', eve, u8aToHex(d.extrinsic(eve, d.remark('legacy from a hybrid account'), await d.nonceOf(eve), null)), 1010);
 }
 {
   // Emergency switch: governance closes new bindings at once, without a runtime upgrade.
@@ -338,6 +420,8 @@ const d = await connect(`ws://127.0.0.1:${NODES.A.rpc}`, signer);
 const eveBefore = (await api.query.system.account(eve.address)).data;
 info('Eve on 123', `free ${eveBefore.free}, reserved ${eveBefore.reserved}`);
 await d.api.disconnect();
+const before124 = await snapshot('before the rollback to 124');
+check('123: exactly one bound key (Eve) and no pending request before the rollback', before124.boundKeys === 1 && before124.pendingUnbinds === 0);
 
 // 4. Rollback to 124 = runtime 122's code.
 const rolledAt = await upgrade(wasm124Path, '123 -> 124 rollback');
@@ -355,13 +439,20 @@ await waitFor(async () => (await finalized()) > rolledAt + 2, 900, 'finality aft
 check('finality continues after the rollback', (await finalized()) > rolledAt + 2, `finalized #${await finalized()}`);
 await checkRelayer('124', rolledAt);
 await check128('124', rolledAt);
+{
+  const after = await snapshot('after the rollback to 124');
+  compareSnapshots('124', before124, after, ROLLBACK_SPEC, Number(process.env.ROLLBACK_TX ?? after.tx));
+  check('124: the finalized code is the rollback runtime', after.codeHash === blake2AsHex(readFileSync(wasm124Path)), after.codeHash);
+  check('124: no PqcKeys storage at a finalized block', after.boundKeys === 0 && after.pendingUnbinds === 0 && after.pqcKeysVersion === 'none');
+}
 
 // 5. Runtime 124, with the cleanup migration.
 {
   const plain = await ApiPromise.create({ provider: new WsProvider(`ws://127.0.0.1:${NODES.A.rpc}`), noInitWarn: true });
   const r = await submit(plain, plain.tx.system.remark('legacy from Eve after the rollback'), eve);
   check('124: a client without the extension works again', r.ok, r.error ?? `#${r.height}`);
-  info('124: Eve can send Sr25519-only transactions again: her PQC protection is gone', r.ok ? 'yes' : 'no');
+  // Expected for this rollback, and the reason why a key-preserving rollback is required before binding opens.
+  check('124: Eve sends with the Sr25519 signature only: her PQC protection is gone', r.ok, r.error ?? `#${r.height}`);
   // The rollback runtime carries pqc_cleanup::ClearPqcKeys: deposits released, storage cleared.
   const acc = (await plain.query.system.account(eve.address)).data;
   check('124: Eve\'s binding deposit is released', acc.reserved.isZero() && acc.free.toBigInt() > eveBefore.free.toBigInt(),
@@ -372,13 +463,32 @@ await check128('124', rolledAt);
   const keys = await plain.rpc.state.getKeysPaged(xxhashAsHex('PqcKeys', 128), 100);
   check('124: no PqcKeys storage is left', keys.length === 0, `${keys.length} keys`);
   const consumers = (await plain.query.system.account(eve.address)).consumers.toNumber();
-  info('124: Eve\'s consumer references', consumers);
+  check('124: Eve\'s consumer references are back to the value before the binding', consumers === eveConsumersBefore, `${eveConsumersBefore} -> ${consumers}`);
   const t = await submit(plain, plain.tx.balances.transferKeepAlive(ferdie.address, eveBefore.free.toBigInt() / 2n), eve);
-  info('124: Eve transfers half of her free balance', t.ok ? `ok #${t.height}` : t.error);
+  check('124: Eve transfers half of her free balance', t.ok, t.error ?? `#${t.height}`);
   await plain.disconnect();
 }
 
+// 6. A new node syncs from genesis through all three runtimes.
+{
+  startNode('C', ['--chain', 'dev', '--disable-pow-mining', '--reserved-only', '--reserved-nodes', `/ip4/127.0.0.1/tcp/${NODES.A.p2p}/p2p/${NODES.A.peerId}`]);
+  const target = await finalized();
+  let apiC;
+  for (let i = 0; i < 60 && !apiC; i++) {
+    try { apiC = await ApiPromise.create({ provider: new WsProvider(`ws://127.0.0.1:${NODES.C.rpc}`, 1000), noInitWarn: true, throwOnConnect: true }); } catch { await sleep(2000); }
+  }
+  if (!apiC) throw new Error('node C did not start');
+  const synced = await waitFor(async () => (await finalized(apiC)) >= target, 1800, 'node C sync');
+  const heights = [1, upgradedAt - 1, upgradedAt + 1, rolledAt - 1, rolledAt + 1, target];
+  let same = synced;
+  for (const n of heights) same &&= (await apiC.rpc.chain.getBlockHash(n)).toHex() === (await api.rpc.chain.getBlockHash(n)).toHex();
+  check('a new node syncs from genesis through 122, 123 and 124 with the same hashes', same, `finalized #${await finalized(apiC)}, compared #${heights.join(', #')}`);
+  check('the new node runs 124 and has no PqcKeys storage', (await spec(apiC)) === ROLLBACK_SPEC && (await apiC.rpc.state.getKeysPaged(xxhashAsHex('PqcKeys', 128), 10)).length === 0);
+  await apiC.disconnect();
+}
+
 const ok = results.every(Boolean);
+console.log(`${results.filter(Boolean).length}/${results.length} checks passed`);
 console.log(ok ? 'UPGRADE_OK' : 'UPGRADE_FAILED');
 await api.disconnect(); await apiB.disconnect();
 for (const p of procs) p.kill('SIGINT');

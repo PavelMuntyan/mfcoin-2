@@ -9,13 +9,15 @@ name: Runtime 129 (PQC on 128) devnet rehearsal
 # - node, genesis runtime 128 and the relayer without CheckPqcSignature (control): 8a1e1d2;
 # - runtime 130 = runtime 128 code + migration that clears PqcKeys, transaction version 3:
 #   8a1e1d2 changed by scripts/r129-fallback-tree.sh;
-# - runtime 129 (PQC), the relayer with CheckPqcSignature support and the ML-DSA signer: this branch, whose
-#   pallets, runtime, node and Cargo.lock must equal the candidate aa8f151.
+# - runtime 129 (PQC) and the ML-DSA signer: this branch, whose
+#   pallets, runtime, node and Cargo.lock must equal the candidate $CANDIDATE;
+# - the relayer: the network build, downloaded from its own CI run and checked by SHA-256.
 # Then scripts/pqc-devnet-upgrade.mjs runs 128 -> 129 -> 130 through governance on two nodes, with the
 # runtime 128 checks (R128_CHECKS=1) on every runtime. The script's output keeps the labels of the
 # first rehearsal: 122 = base, 123 = PQC, 124 = rollback.
 
 permissions:
+  actions: read
   contents: read
 
 on:
@@ -32,10 +34,14 @@ on:
 
 env:
   BASE_128: 8a1e1d2
-  CANDIDATE: aa8f151097a1537fdac4850496a2556161db3e41
+  CANDIDATE: b8988a62dc3c8f1ce0cbd72d154df9af763530ba
   PQC_SPECS: 128,129,130
   ROLLBACK_TX: "3"
   R128_CHECKS: "1"
+  # The relayer build with the stall proof (71cf575), which contains 628c2c6 (CheckPqcSignature): the exact binary.
+  RELAYER_RUN: "52318926976"
+  RELAYER_SOURCE: 71cf57584709e2975a559e8c9ec420c5234ca130
+  RELAYER_SHA256: 1a381a54aa3591130d11780dcf0429d5571a5523ba15b5373c9b377538dc1b5c
 
 jobs:
   rehearsal:
@@ -51,6 +57,19 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/free-disk-space
       - uses: ./.github/actions/ubuntu-dependencies
+      - name: Get the relayer that will run on the network
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: reward-relayer-122
+          path: relayer-artifact
+          run-id: ${{ env.RELAYER_RUN }}
+          github-token: ${{ github.token }}
+      - name: Check the relayer
+        run: |
+          set -euo pipefail
+          [[ "$(cat relayer-artifact/mfcoin-source-sha)" == "$RELAYER_SOURCE" ]]
+          echo "$RELAYER_SHA256  relayer-artifact/reward_relayer" | sha256sum -c -
+          chmod +x relayer-artifact/reward_relayer
       - name: Check out the base and rollback trees
         run: |
           set -euo pipefail
@@ -83,8 +102,7 @@ jobs:
           rm -rf "$(t rollback)"
           CARGO_TARGET_DIR=$(t pqc) cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance
           cp "$(wasm pqc)" "$out/runtime-129-pqc.wasm"
-          SKIP_WASM_BUILD=1 CARGO_TARGET_DIR=$(t pqc) cargo +1.88.0 build --release --locked -p solochain-template-node --example reward_relayer
-          cp "$(t pqc)/release/examples/reward_relayer" "$out/relayer-pqc"
+          cp relayer-artifact/reward_relayer "$out/relayer"
           SKIP_WASM_BUILD=1 CARGO_TARGET_DIR=$(t pqc) cargo +1.88.0 build --release --locked -p pallet-pqc-keys --example mldsa_sign
           cp "$(t pqc)/release/examples/mldsa_sign" "$out/"
           (cd "$out" && sha256sum * | tee "$GITHUB_WORKSPACE/rehearsal-artifacts.txt")
@@ -99,7 +117,7 @@ jobs:
           npm install --no-audit --no-fund @polkadot/api@16.4.4 @polkadot/keyring@13.5.5 @polkadot/util@13.5.5 @polkadot/util-crypto@13.5.5 >/dev/null
           b=$GITHUB_WORKSPACE/../bin
           node pqc-devnet-upgrade.mjs "$b/node-128" "$b/runtime-129-pqc.wasm" "$b/runtime-130-rollback.wasm" "$b/mldsa_sign" \
-            /tmp/pqc-upgrade "$b/relayer-pqc" "$b/relayer-old" 2>&1 | grep -v "API/INIT" | tee "$GITHUB_WORKSPACE/rehearsal.txt"
+            /tmp/pqc-upgrade "$b/relayer" "$b/relayer-old" 2>&1 | grep -v "API/INIT" | tee "$GITHUB_WORKSPACE/rehearsal.txt"
           grep -q '^UPGRADE_OK' "$GITHUB_WORKSPACE/rehearsal.txt"
       - name: Collect logs
         if: always()
