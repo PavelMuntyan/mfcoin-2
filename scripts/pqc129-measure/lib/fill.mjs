@@ -63,7 +63,8 @@ console.log(`${N} hybrid ${kind}s of ${xts[0].length} bytes signed`);
 const start = await height();
 let rejected = 0, firstError = '';
 const s0 = Date.now();
-for (const xt of xts) { const r = await d.send(xt); if (!r.ok) { rejected++; firstError ||= r.error; } }
+// The first nonce goes last: until then nothing can be included, so blocks made meanwhile do not eat the queue.
+for (const xt of [...xts.slice(1), xts[0]]) { const r = await d.send(xt); if (!r.ok) { rejected++; firstError ||= r.error; } }
 const submitMs = Date.now() - s0;
 if (rejected) fail(`${rejected} transactions refused by the pool: ${firstError}`);
 // The nonce in the state, not the pool's view.
