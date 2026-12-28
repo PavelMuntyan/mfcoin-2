@@ -43,7 +43,9 @@ for (const v of [14, 15]) {
   check(`V${v} SkipFeelessPayment pallet index`, pallet('SkipFeelessPayment')?.index.toNumber() ?? 'none', pqc === 'yes' ? 15 : 'none');
   console.log(`     V${v} transaction extensions: ${latest.extrinsic.signedExtensions ? latest.extrinsic.signedExtensions.map((e) => e.identifier.toString()).join(', ') : latest.extrinsic.transactionExtensions.map((e) => e.identifier.toString()).join(', ')}`);
 }
-if (pqc === 'yes') check('PqcKeys.BindingClosed at genesis', (await api.query.pqcKeys.bindingClosed()).toString(), true);
+// A live network gets the pallet by an upgrade, so nothing is stored and the default in the metadata counts: closed.
+// The --dev genesis of this node opens binding on purpose (binding_open), so its stored value says nothing about the release.
+if (pqc === 'yes') check('PqcKeys.BindingClosed default (live network after the upgrade)', api.query.pqcKeys.bindingClosed.creator.meta.fallback.toHex(), '0x01');
 await api.disconnect();
 if (failed) { console.error('RUNTIME_METADATA_FAILED'); process.exit(1); }
 console.log('RUNTIME_METADATA_OK');
