@@ -2,6 +2,8 @@
 
 Last updated: 2026-11-29.
 
+> **Status note, 2026-12-28.** This is a record of the review of 2026-11-29; the text below is unchanged and describes the networks as they were on that date. Since then Testnets 115 and 116 have been retired, and both proposals mentioned below (runtime 119 and the validator-4 migration) expired without execution. Main Net runs runtime 125 since block 312,347 (2026-12-19), and the public test network is Testnet 2. Current state: [README](../README.md) and [mf.life/alerts](https://mf.life/alerts/).
+
 This document records manual and automated project review, including AI-assisted review. It is not a third-party security certification and does not guarantee the absence of vulnerabilities.
 
 ## Reviewed scopes

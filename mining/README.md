@@ -54,17 +54,22 @@ The miner checks every returned seal against OpenSSL and the target before print
 
 ## Online mining
 
-For the current Main Net PoW cadence, build the node from the `mainnet-gpu-backport` branch. The default `main` branch is used for Testnet 116.
+For the current Main Net PoW cadence, build the node from the `mainnet-gpu-backport` branch. Do not use a build from the default `main` branch on Main Net.
 
-The node exposes `mfc_powWork` and `mfc_submitPowSeal` only when `--enable-pow-rpc` is set explicitly. Start a trusted mining node with a payout account and `--pow-mining-threads 0` to disable local CPU hashing while retaining block proposal and external mining:
+When the node exposes `mfc_powWork` and `mfc_submitPowSeal` depends on its version:
+
+- 0.1.0 (`fe62999`) and 0.2.0: always, on a node started with `--validator`. They do not know `--enable-pow-rpc` and refuse to start with it, so keep their RPC on localhost.
+- 0.2.1 and 0.2.2: when every RPC listener is on localhost, or with `--enable-pow-rpc`.
+- Builds from `main`: only with `--enable-pow-rpc`.
+
+Start a trusted mining node with a payout account and `--pow-mining-threads 0` to disable local CPU hashing while retaining block proposal and external mining:
 
 ```bash
 solochain-template-node --validator \
-  --pow-payout-account FOUNDER_PAYOUT_ADDRESS \
+  --pow-payout-account 0xYOUR_ACCOUNT_ID_HEX \
   --pow-mining-threads 0 \
-  --enable-pow-rpc \
   --rpc-port 10091 \
-  # remaining chain, database and bootnode options
+  # remaining chain, database and bootnode options; add --enable-pow-rpc on a build from main
 ```
 
 Run the CUDA miner continuously against that node:
@@ -97,14 +102,14 @@ pm2 save
 
 A rented GPU host can mine without access to any project server: it runs its own full node next to the miner and talks to it over localhost. This is how Testnet 2 resumed on 2026-12-10 after it stalled at block #7497.
 
-1. Copy the release node binary (SHA-256 `a5f92698…`, built from `fe62999`, see `docs/REPRODUCIBLE-BUILDS.md`) and the raw chain spec of the target network to the host, and check both hashes.
+1. Copy the release node binary of the target network (Main Net: SHA-256 `a5f92698…`, built from `fe62999`, see `docs/REPRODUCIBLE-BUILDS.md`; Testnet 2 has needed 0.2.0 or newer since block 181,800, see the [Testnet 2 page](https://mf.life/developers/testnet2/)) and the raw chain spec of the target network to the host, and check both hashes.
 2. Generate a node key once. The node refuses to start without it:
 
    ```bash
    ./mfchain-node key generate-node-key --chain chain-spec-raw.json --base-path /opt/t2/data
    ```
 
-3. Start the node with local hashing disabled and the payout set to a public account. The release binary serves `mfc_powWork` and `mfc_submitPowSeal` without `--enable-pow-rpc`. It accepts the payout account in SS58 form and rejects `tmfcx` addresses. Do not add `--no-grandpa`: with it, litep2p drops every connection.
+3. Start the node with local hashing disabled and the payout set to a public account. The release binary serves `mfc_powWork` and `mfc_submitPowSeal` without `--enable-pow-rpc`. It accepts the payout account in 32-byte `0x` or SS58 form and rejects `mfcx` and `tmfcx` addresses. Do not add `--no-grandpa`: with it, litep2p drops every connection.
 
    ```bash
    ./mfchain-node --validator \

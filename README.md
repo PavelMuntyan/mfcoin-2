@@ -4,13 +4,13 @@ Public development repository for the new MFCoin blockchain architecture.
 
 ## Status
 
-Main Net and the public Testnet 2 run runtime 125 with GRANDPA finality, native rewards, governance upgrades and community assets. Testnets 112, 115 and 116 are retired. Runtime 122 (validator compensation) executed on Main Net at block 228,300 on 2026-12-14, and runtime 125 (shares of validators absent from a commit go to the Treasury) at block 312,347 on 2026-12-19. Every runtime is tested on Testnet 2 first and reaches Main Net only through the 2-of-3 governance proposal and its 48-hour timelock; executions are announced at `https://mf.life/alerts/`. Main Net supports public SHA-256 PoW mining with separately registered Founder 01–04 payouts for the current four authorities. The public mining guide is available at `https://mf.life/mining/`.
+Main Net runs runtime 125 and the public Testnet 2 runs runtime 127 (since block 242,380 on 2026-12-26), both with GRANDPA finality, native rewards, governance upgrades and community assets. Testnets 112, 115 and 116 are retired. Runtime 122 (validator compensation) executed on Main Net at block 228,300 on 2026-12-14, and runtime 125 (shares of validators absent from a commit go to the Treasury) at block 312,347 on 2026-12-19. Every runtime is tested on Testnet 2 first and reaches Main Net only through the 2-of-3 governance proposal and its 48-hour timelock; executions are announced at `https://mf.life/alerts/`. Main Net supports public SHA-256 PoW mining with separately registered Founder 01–04 payouts for the current four authorities. The public mining guide is available at `https://mf.life/mining/`.
 
 The current workspace is based on the standalone Polkadot SDK Solochain Template, branch `update-template/stable2512`, upstream commit `1adedaffe70df1dab07e34e6a57c19e732ececb9`.
 
 The project is being built incrementally: base node and GRANDPA finality first, then an isolated PoW authoring contour, Freeland records, rewards and public testnet. AuxPoW, EVM and ZK features are intentionally deferred until the base network is proven.
 
-Runtime `spec_version` is `117`. Sudo, the template pallet and Aura have been removed from the runtime; GRANDPA is the only session key. Issuer changes have no root or development-account bypass and still require on-chain multisig approval followed by the timelock. Development accounts remain in the dev/local presets and the explicitly non-production example configuration.
+The runtime source on this `main` branch has `spec_version` `120` and is not deployed; Main Net runs `125`, built from commit `3be879c` (`releases/mainnet.json`). Sudo, the template pallet and Aura have been removed from the runtime; GRANDPA is the only session key. Issuer changes have no root or development-account bypass and still require on-chain multisig approval followed by the timelock. Development accounts remain in the dev/local presets and the explicitly non-production example configuration.
 
 The node uses a managed mining-thread lifecycle, discards stale mining jobs after the best block changes, and retargets SHA-256 difficulty every 60 blocks against a 6-second target using runtime timestamps. Main Net uses this SHA-256 PoW implementation; RandomX is not deployed.
 
@@ -32,7 +32,7 @@ Runtime 117 uses the audited `pallet_assets` for user-issued native tokens. Any 
 
 Each PoW `PreRuntime` digest carries `version=0 + AccountId32` for the public payout address. Live mining requires an explicit `--pow-payout-account`; no private payout key is stored on the node. There is no root extrinsic or manual mint.
 
-PoW and treasury obligations mature after 10 blocks. Validator obligations remain in separate storage until an on-chain release. `release_validator_reward` accepts the original encoded GRANDPA justification plus its exact signer and ancestry counts, checks those counts before verification, validates the canonical target, maturation, ancestry, authority membership, signatures and quorum, and rejects duplicates and understated weights. Only actual precommit signers share the target's 35% allocation.
+PoW and treasury obligations mature after 10 blocks. Validator obligations remain in separate storage until an on-chain release. `release_validator_reward` accepts the original encoded GRANDPA justification plus its exact signer and ancestry counts, checks those counts before verification, validates the canonical target, maturation, ancestry, authority membership, signatures and quorum, and rejects duplicates and understated weights. Since runtime 125 the target's 35% allocation is divided over the whole active validator set: each validator whose precommit is in the justification receives its own share, and the shares of absent validators go to the treasury.
 
 Weights were measured with compiled WASM over `1..32` signers and `0..64` ancestry headers. The generated formula charges actual counts and DB access instead of the maximum proof for every release. Benchmarks cover release, registration, claim and `on_finalize`; reference-hardware review is still required before mainnet.
 
@@ -65,7 +65,7 @@ mfcx1qr0q6mcy33zau35pvz8qnt87z02mzmrp04ehd7n0d4m67rg8c4axwm22jed
 tmfcx1qr0q6mcy33zau35pvz8qnt87z02mzmrp04ehd7n0d4m67rg8c4axwyt737x
 ```
 
-Run the JavaScript tests with `cd packages/address && npm test`, and the Rust tests with `cargo test -p mfcoin-address`. Wallets and transaction tooling use canonical addresses directly, while `--pow-payout-account` also preserves SS58 and 32-byte `0x` compatibility.
+Run the JavaScript tests with `cd packages/address && npm test`, and the Rust tests with `cargo test -p mfcoin-address`. Wallets and transaction tooling use canonical addresses directly, while `--pow-payout-account` on the released nodes takes the 32-byte `0x` or SS58 form (see [Main Net mining](#main-net-mining)).
 
 ## Production-candidate configuration
 
@@ -164,7 +164,7 @@ cargo build --release
 
 ## Main Net mining
 
-A miner needs only a public payout account. The node accepts canonical `mfcx`/`tmfcx`, SS58 and 32-byte `0x` AccountId forms. The wallet's **Copy AccountId (Hex) for mining** action exposes only public account data. Never pass a seed phrase, private key or validator secret to `--pow-payout-account` or `key inspect`.
+A miner needs only a public payout account. The released nodes (0.1.0 to 0.2.2) accept the 32-byte `0x` AccountId or its SS58 form and reject `mfcx`/`tmfcx` addresses; only builds from `main` also decode those. The wallet's **Copy AccountId (Hex) for mining** action exposes only public account data. Never pass a seed phrase, private key or validator secret to `--pow-payout-account` or `key inspect`.
 
 The Main Net node binary is built from commit `fe62999` on branch `mainnet-gpu-backport`, not from `main`; `docs/REPRODUCIBLE-BUILDS.md` gives the byte-identical recipe (Rust 1.88.0, `SKIP_WASM_BUILD=1`). Check out that commit, build the release binary, download the chain specification and generate the separate node-network key once:
 
@@ -185,14 +185,14 @@ Protect the generated `secret_ed25519` file. Then start PoW authoring with the l
   --rpc-methods safe \
   --no-mdns \
   --no-prometheus \
-  --pow-payout-account mfcx1YOUR_MAINNET_ADDRESS \
+  --pow-payout-account 0xYOUR_ACCOUNT_ID_HEX \
   --bootnodes /ip4/132.243.165.2/tcp/30464/ws/p2p/12D3KooWNo4VnGRSA8NPX9j2NGg7mRktHD9Ha5BCck9zWJYUJaae \
              /ip4/213.207.149.6/tcp/30464/ws/p2p/12D3KooWQXjywsSggq4jHvZS7d3pARwB3iw9iWyg318rHjVVLtQL
 ```
 
-Existing miners need only replace `--bootnodes`; the chain spec, genesis, database and payout keys stay unchanged. Use a fresh database only if the node previously built a fork. In the Main Net build (`fe62999`) the mining RPC methods `mfc_powWork` and `mfc_submitPowSeal` are always registered on a node started with `--validator`, so keep its RPC on localhost or a private network. `--pow-mining-threads 0` stops local hashing but keeps external work available; `--disable-pow-mining` turns PoW authoring and the mining RPC off. Newer builds from `main` add `--enable-pow-rpc` and keep the methods off by default.
+Existing miners need only replace `--bootnodes`; the chain spec, genesis, database and payout keys stay unchanged. Use a fresh database only if the node previously built a fork. In the Main Net build (`fe62999`) the mining RPC methods `mfc_powWork` and `mfc_submitPowSeal` are always registered on a node started with `--validator`, so keep its RPC on localhost or a private network. `--pow-mining-threads 0` stops local hashing but keeps external work available; `--disable-pow-mining` turns PoW authoring and the mining RPC off. Nodes 0.2.1 and 0.2.2 serve these methods only when every RPC listener is on localhost, or with `--enable-pow-rpc`. Builds from `main` keep them off unless `--enable-pow-rpc` is set.
 
-Replace the intentionally invalid placeholder with your own public address. `--validator` enables PoW authoring in this implementation; it does not make the node a GRANDPA authority. Only `Successfully mined block` denotes your own block, while `Imported` blocks arrived from peers. The 45% PoW share is deposited automatically after 10 canonical blocks and does not depend on the GRANDPA validator-reward relayer. Authored blocks and rewards are not guaranteed; verify them through Main Net Explorer.
+Replace the intentionally invalid placeholder with your own public AccountId (Hex). `--validator` enables PoW authoring in this implementation; it does not make the node a GRANDPA authority. Only `Successfully mined block` denotes your own block, while `Imported` blocks arrived from peers. The 45% PoW share is deposited automatically after 10 canonical blocks and does not depend on the GRANDPA validator-reward relayer. Authored blocks and rewards are not guaranteed; verify them through Main Net Explorer.
 
 ## Verify a running devnet
 
