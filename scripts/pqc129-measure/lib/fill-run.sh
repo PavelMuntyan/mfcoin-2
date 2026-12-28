@@ -1,10 +1,11 @@
 # shellcheck shell=bash disable=SC2015,SC2153
-# Block fill, sourced by 20-fill-remarks.sh and 30-fill-transfers.sh with KIND, LIMIT and SECTION set.
+# Block fill, sourced by 20-fill-remarks.sh and 30-fill-transfers.sh with KIND and LIMIT set.
 #   natural  the unmodified node builds blocks: how many hybrid transactions fit into its 0.9 s on this machine
 #   full     the same runtime in a node that may build for 4.5 s ("producer"): blocks filled up to the weight limit
 #   replay   the unmodified node executes those full blocks again on one core (`benchmark block`): time against weight
 # shellcheck source=lib/common.sh
 source "$HERE/lib/common.sh"
+SECTION=fill-${KIND}s # after common.sh, which clears it
 WANT=3
 parse_args "$@"
 check_binary node "$NODE" "$NODE_SHA"

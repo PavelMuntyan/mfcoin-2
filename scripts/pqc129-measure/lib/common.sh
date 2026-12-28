@@ -64,6 +64,7 @@ check_commit() {
 # Run the whole script again in its own systemd scope: limits for memory and priority against the live node, and one
 # unit name that stops everything started here and nothing else.
 enter_scope() {
+  [[ -n $SECTION ]] || die "the script set no section name"
   [[ $(uname -s) == Linux ]] || die "Linux x86-64 only"
   [[ $(id -u) == 0 ]] || die "root is needed for systemd-run"
   for t in systemd-run flock ss taskset ionice nice curl node awk; do command -v "$t" >/dev/null || die "missing tool: $t"; done
