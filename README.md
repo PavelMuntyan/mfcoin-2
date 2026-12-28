@@ -164,9 +164,16 @@ cargo build --release
 
 ## Main Net mining
 
+> **Before Main Net block 632,700 (about January 11, 2027) every Main Net node must run 0.2.2.** From that block the
+> node retargets difficulty with ASERT. Nodes 0.1.0, 0.2.0 and 0.2.1 then follow their own chain, and blocks mined on
+> them are not part of Main Net. Source: branch `asert-mainnet-activation`, commit
+> `e46c69103086f73fcb1441906a3e1ed4dd6e7fe7`; Linux x86-64 binary SHA-256
+> `bb47688a001951bdabcf8711a430c2e1cb1e3d4d28714f1b2d62a14759698c28`. Details:
+> [mf.life/alerts](https://mf.life/alerts/#mainnet-asert-2026-12-26).
+
 A miner needs only a public payout account. The released nodes (0.1.0 to 0.2.2) accept the 32-byte `0x` AccountId or its SS58 form and reject `mfcx`/`tmfcx` addresses; only builds from `main` also decode those. The wallet's **Copy AccountId (Hex) for mining** action exposes only public account data. Never pass a seed phrase, private key or validator secret to `--pow-payout-account` or `key inspect`.
 
-The Main Net node binary is built from commit `fe62999` on branch `mainnet-gpu-backport`, not from `main`; `docs/REPRODUCIBLE-BUILDS.md` gives the byte-identical recipe (Rust 1.88.0, `SKIP_WASM_BUILD=1`). Check out that commit, build the release binary, download the chain specification and generate the separate node-network key once:
+Build Main Net node 0.2.2 from commit `e46c691` on branch `asert-mainnet-activation`, not from `main` (Rust 1.88.0, `SKIP_WASM_BUILD=1`). `docs/REPRODUCIBLE-BUILDS.md` has the byte-identical recipe of the previous release 0.1.0 (`fe62999`), which is valid only until block 632,700. Check out the 0.2.2 commit, build the release binary, download the chain specification and generate the separate node-network key once:
 
 ```sh
 curl -fsS https://mf.life/api/mainnet/chain-spec -o chain-spec-raw.json

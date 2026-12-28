@@ -54,7 +54,7 @@ The miner checks every returned seal against OpenSSL and the target before print
 
 ## Online mining
 
-For the current Main Net PoW cadence, build the node from the `mainnet-gpu-backport` branch. Do not use a build from the default `main` branch on Main Net.
+For Main Net, build node 0.2.2 from branch `asert-mainnet-activation` (commit `e46c691`). It is required from block 632,700 (about January 11, 2027); older versions leave Main Net at that block. Do not use a build from the default `main` branch on Main Net.
 
 When the node exposes `mfc_powWork` and `mfc_submitPowSeal` depends on its version:
 
@@ -102,7 +102,7 @@ pm2 save
 
 A rented GPU host can mine without access to any project server: it runs its own full node next to the miner and talks to it over localhost. This is how Testnet 2 resumed on 2026-12-10 after it stalled at block #7497.
 
-1. Copy the release node binary of the target network (Main Net: SHA-256 `a5f92698…`, built from `fe62999`, see `docs/REPRODUCIBLE-BUILDS.md`; Testnet 2 has needed 0.2.0 or newer since block 181,800, see the [Testnet 2 page](https://mf.life/developers/testnet2/)) and the raw chain spec of the target network to the host, and check both hashes.
+1. Copy the release node binary of the target network (Main Net: node 0.2.2, SHA-256 `bb47688a…`, built from `e46c691`; 0.1.0, SHA-256 `a5f92698…`, only until block 632,700; Testnet 2 has needed 0.2.0 or newer since block 181,800, see the [Testnet 2 page](https://mf.life/developers/testnet2/)) and the raw chain spec of the target network to the host, and check both hashes.
 2. Generate a node key once. The node refuses to start without it:
 
    ```bash
