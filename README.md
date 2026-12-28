@@ -182,7 +182,7 @@ curl -fsS https://mf.life/api/mainnet/chain-spec -o chain-spec-raw.json
   --base-path ./mfcoin-miner-data
 ```
 
-Protect the generated `secret_ed25519` file. Then start PoW authoring with the live-verified office archive bootnode and the Hetzner backup, including their `/ws` transport:
+Protect the generated `secret_ed25519` file. Then start PoW authoring with the four official bootnodes, including their `/ws` transport:
 
 ```sh
 ./target/release/solochain-template-node \
@@ -194,7 +194,9 @@ Protect the generated `secret_ed25519` file. Then start PoW authoring with the l
   --no-prometheus \
   --pow-payout-account 0xYOUR_ACCOUNT_ID_HEX \
   --bootnodes /ip4/132.243.165.2/tcp/30464/ws/p2p/12D3KooWNo4VnGRSA8NPX9j2NGg7mRktHD9Ha5BCck9zWJYUJaae \
-             /ip4/213.207.149.6/tcp/30464/ws/p2p/12D3KooWQXjywsSggq4jHvZS7d3pARwB3iw9iWyg318rHjVVLtQL
+             /ip4/213.207.149.6/tcp/30464/ws/p2p/12D3KooWQXjywsSggq4jHvZS7d3pARwB3iw9iWyg318rHjVVLtQL \
+             /ip4/51.15.83.197/tcp/30333/ws/p2p/12D3KooWFmmhdKMudyRuK8bRjfgSLGVSyFLTA2zsoA9uTBiouVhj \
+             /ip4/108.61.91.124/tcp/30333/ws/p2p/12D3KooWK5hnSWk2CHDTu6q5oWFnZg1gxx1D4UsY2KN8YfYYcpt2
 ```
 
 Existing miners need only replace `--bootnodes`; the chain spec, genesis, database and payout keys stay unchanged. Use a fresh database only if the node previously built a fork. In the Main Net build (`fe62999`) the mining RPC methods `mfc_powWork` and `mfc_submitPowSeal` are always registered on a node started with `--validator`, so keep its RPC on localhost or a private network. `--pow-mining-threads 0` stops local hashing but keeps external work available; `--disable-pow-mining` turns PoW authoring and the mining RPC off. Nodes 0.2.1 and 0.2.2 serve these methods only when every RPC listener is on localhost, or with `--enable-pow-rpc`. Builds from `main` keep them off unless `--enable-pow-rpc` is set.
