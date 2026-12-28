@@ -122,12 +122,14 @@ setting at a finalized block and uses only the matching statement, in the backup
 |---|---|---|
 | Allowed (the default) | The Sr25519 key alone can call `request_unbind`, wait `UnbindDelay` (432,000 blocks, about 30 days at 6 s) and call `finish_unbind`. After a cancelled request a new one waits `UnbindCooldown` (7 days). | "If you lose this phrase, you can remove the post-quantum key with your account phrase after about 30 days." |
 | Switched off | Without the PQC secret the key can be neither used, rotated nor removed. | "If you lose every copy of this phrase, you lose access to this account for good." |
-| Unknown (node unreachable, storage missing or not decodable) | Nothing can be promised. | "The recovery setting could not be read. Do not rely on recovery." |
+| Unknown (node unreachable, storage item missing from the metadata, or not decodable) | Nothing can be promised. | "The recovery setting could not be read. Do not rely on recovery." |
 
 - Before `set_recovery_allowed(false)` the wallet shows the second statement, asks for the wallet password and asks the
   user to re-enter the phrase or the requested words of it, so that the backup is proven at that moment.
 - While recovery is allowed, anyone with the Sr25519 key can start it. The wallet must warn about a pending request.
 - For a new account that is not bound yet, the default (allowed) applies.
+- An account without an entry in a `RecoveryDisabled` map that exists has the default. A runtime whose metadata has no
+  such map is "unknown", not "allowed".
 
 ## 6. Restore
 
@@ -138,8 +140,10 @@ The user enters both phrases. The wallet:
    It has not proven that the phrase belongs to this account, says so, and never shows the account as protected;
 4. if there is a record, it derives `pk_i` for `i = 0, 1, … 20` (21 keys) until all 1,952 bytes equal the stored key, and
    stores that `i`. A remembered index may be tried first, but only the comparison with the chain decides;
-5. if none matches, it stores nothing, explains why, and shows the statement of section 5.1 for the account's setting. It
-   offers `request_unbind` only when recovery is allowed.
+5. if none matches, it stores nothing and explains why. The statement of section 5.1 is about the phrase of the **bound**
+   key, not about the one just entered, so the wallet says that first, for example: "This phrase does not produce the key
+   bound to the account." and then "About the phrase of the bound key:" before the statement. It offers `request_unbind`
+   only when recovery is allowed.
 
 If the chain cannot be read, the wallet stops and asks to try again. It does not treat an unreadable answer as "no record".
 
@@ -168,6 +172,16 @@ A PQC phrase entered for an account whose bound key it does not produce is rejec
 | Not readable | Unknown | Keep both, check again |
 
 - A best (not finalized) block never decides. The same table applies when the wallet is reopened after a restart.
+- **Last valid block** is the last block that can include the transaction, taken from the era that was signed:
+  `birth + period - 1`, one less than the `death` of the era. A transaction without an era that ends is not signed.
+- **Older views.** The wallet stores the height of the finalized block of its last decision. A finalized block below it
+  (a node that lags behind) decides nothing.
+- **Giving up the new key.** If the last valid block is unknown (a record of an older version), or it has passed and the
+  chain shows neither key, the table never ends. The wallet may then offer to drop the new key, only on an explicit action
+  of the user confirmed with the wallet password. It never does this by itself.
+- **Binding and removing.** The same rules apply. A bound phrase is stored before `bind_pqc_key` is sent and is not
+  replaced until that transaction is decided. After `unbind_pqc_key` or `finish_unbind` the wallet keeps refusing Sr25519-only
+  signatures until its own transaction is final and successful; a missing record alone is not enough.
 
 ## 8. Test vectors
 
@@ -244,7 +258,8 @@ No byte of the derivation and no test vector changed.
 
 - Section 5.1 (new), sections 1, 5 and 6: the 30-day recovery is promised only while the account allows it.
 - Section 6: finalized reads, the status of a phrase imported for an account without a bound key, full key comparison.
-- Section 7: the outcome of a rotation is decided at one finalized block; both secrets are kept until then.
+- Section 7: the outcome of a rotation is decided at one finalized block; both secrets are kept until then. The last valid
+  block, older views, giving up a new key, and binds and removals in flight are defined.
 - Section 8: the third published entropy is refused too.
 - Section 9: what is stored, where HKDF runs, what can and cannot be erased.
 - Section 10: the open questions are decided.
