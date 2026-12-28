@@ -14,6 +14,10 @@
 // 2. "Halt": the nodes stop at different heights (B first, A two or more blocks later). Their databases are copied
 //    before any change.
 // 3. Restart with codeSubstitutes {K: SUBSTITUTE_129}, K = the HIGHEST best block over all nodes at the halt.
+//    K is read from the databases of the STOPPED nodes (each copy is opened offline, without mining or peers), never
+//    over RPC before the stop: a node can still import a block while it shuts down. In CI run 52333906224 node A did
+//    so (#119 after an RPC answer of #118): #119 was a 129 block above K = 118, node B executed it with the
+//    substitute, refused it, and could not follow A.
 //    sc-service executes a block with the code chosen for its PARENT's state (Client::execute_block at the parent
 //    hash) and the substitute matches when that state's number is >= K, so blocks up to K stay on 129 and block
 //    K + 1, the first block after the halt, is built and imported with the substitute: the recovery does not need
@@ -100,6 +104,20 @@ async function checkRelayer(label, block) {
   const released = () => existsSync(relayerLog) && [...readFileSync(relayerLog, 'utf8').matchAll(/validator_relay_finalized=true target=(\d+)/g)].some((m) => Number(m[1]) > block);
   const ok = await waitFor(async () => released(), 900, `a relayer release after #${block}`);
   check(`${label}: the relayer finalizes reward releases for blocks after #${block}`, ok);
+}
+// Best and finalized block in a stopped node's database, read from a throwaway copy that has no peers and no miner.
+async function stoppedHeights(name) {
+  cpSync(`${work}/${name}.preserved`, `${work}/E`, { recursive: true });
+  const log = openSync(`${work}/E.log`, 'a');
+  procs.E = spawn(bin, [...common('E'), '--chain', 'dev', '--disable-pow-mining', '--reserved-only', '--in-peers', '0', '--out-peers', '0'], { stdio: ['ignore', log, log] });
+  const apiE = await connectTo('E');
+  const header = await apiE.rpc.chain.getHeader();
+  const finalizedHash = await apiE.rpc.chain.getFinalizedHead();
+  const heights = { best: header.number.toNumber(), hash: header.hash.toHex(), finalized: (await apiE.rpc.chain.getHeader(finalizedHash)).number.toNumber(), finalizedHash: finalizedHash.toHex() };
+  await apiE.disconnect().catch(() => {});
+  await stopNodes();
+  rmSync(`${work}/E`, { recursive: true, force: true });
+  return heights;
 }
 async function stopNodes() {
   const exits = Object.values(procs).map((p) => new Promise((r) => (p.exitCode !== null ? r() : p.once('exit', r))));
@@ -196,6 +214,7 @@ async function upgrade(wasmPath, label) {
 async function chainMoves(label, from) {
   const moved = await waitFor(async () => (await best()) >= from + 10 && (await finalized()) >= from + 5 && (await best(apiB)) >= from + 5, 1200, `${label}: blocks and finality`);
   check(`${label}: blocks are produced and finalized again`, moved, `best #${await best()}, finalized #${await finalized()}, B best #${await best(apiB)}`);
+  return moved;
 }
 
 // Versions of the artifacts, read by the node itself (sc-executor) through a throwaway chain spec check below.
@@ -248,28 +267,31 @@ await new Promise((r) => (procs.B.exitCode !== null ? r() : procs.B.once('exit',
 delete procs.B;
 await waitFor(async () => (await best()) >= bBest + 2, 600, 'A two blocks ahead of B');
 await stopRelayer();
-const haltBest = await best();
-const haltFinalized = await finalized();
-const haltFinalizedHash = (await api.rpc.chain.getFinalizedHead()).toHex();
-const haltBestHash = (await api.rpc.chain.getBlockHash(haltBest)).toHex();
+const rpcBest = { A: await best(), B: bBest };
 await disconnectAll();
 await stopNodes();
-info('halt', `B stopped at best #${bBest}, A at best #${haltBest}, finalized #${haltFinalized} ${haltFinalizedHash.slice(0, 10)}…`);
-check('step 2: the nodes stopped at different heights', haltBest > bBest, `A #${haltBest}, B #${bBest}`);
 cpSync(`${work}/A`, `${work}/A.preserved`, { recursive: true });
 cpSync(`${work}/B`, `${work}/B.preserved`, { recursive: true });
 check('step 2: databases copied before any change', existsSync(`${work}/A.preserved/chains`) && existsSync(`${work}/B.preserved/chains`));
+const stopped = { A: await stoppedHeights('A'), B: await stoppedHeights('B') };
+for (const name of ['A', 'B']) {
+  const h = stopped[name];
+  info(`halt ${name}`, `best #${h.best} ${h.hash} in the stopped database (RPC before the stop: #${rpcBest[name]}), finalized #${h.finalized} ${h.finalizedHash.slice(0, 10)}…`);
+}
+check('step 2: the stopped databases are not behind the last RPC answers', stopped.A.best >= rpcBest.A && stopped.B.best >= rpcBest.B);
+check('step 2: the nodes stopped at different heights, A higher', stopped.A.best > stopped.B.best, `A #${stopped.A.best}, B #${stopped.B.best}`);
+const { best: haltBest, hash: haltBestHash } = stopped.A;
 
 // 3. Chain spec with the substitute, keyed by the highest best block over all nodes.
 const build = spawnSync(bin, ['build-spec', '--chain', 'dev', '--raw', '--disable-default-bootnode'], { maxBuffer: 1 << 30 });
 const chainSpec = JSON.parse(build.stdout.toString());
 const plainSpecPath = `${work}/spec-plain.json`;
 writeFileSync(plainSpecPath, JSON.stringify(chainSpec));
-const substituteKey = Math.max(haltBest, bBest);
+const substituteKey = Math.max(stopped.A.best, stopped.B.best);
 chainSpec.codeSubstitutes = { [String(substituteKey)]: u8aToHex(substitute) };
 const substituteSpecPath = `${work}/spec-substitute.json`;
 writeFileSync(substituteSpecPath, JSON.stringify(chainSpec));
-info('substitute', `key #${substituteKey} ${haltBestHash} (highest best at the halt): blocks from #${substituteKey + 1} on run the substitute, ${substitute.length} bytes, blake2 ${blake2AsHex(substitute)}`);
+info('substitute', `key #${substituteKey} ${haltBestHash} (highest best in the stopped databases): blocks from #${substituteKey + 1} on run the substitute, ${substitute.length} bytes, blake2 ${blake2AsHex(substitute)}`);
 
 const resumeFrom = haltBest;
 // 3a. Negative check on a throwaway copy of A's database (the real chain gets no blocks from it): the unmodified
@@ -292,7 +314,13 @@ const resumeFrom = haltBest;
 startNodes(substituteSpecPath);
 await connectAll();
 check('step 3: same genesis with the substitute spec', (await api.rpc.chain.getBlockHash(0)).toHex() === genesis);
-await chainMoves('step 3 (substitute)', resumeFrom);
+if (!await chainMoves('step 3 (substitute)', resumeFrom)) {
+  // Every later step needs both nodes; without this the waits below use up the job's time limit.
+  console.log('HALT_RECOVERY_FAILED');
+  await disconnectAll();
+  await stopNodes();
+  process.exit(1);
+}
 {
   // Which code each state selects: the parent of block K is K - 1 (129, tx 2); the parent of block K + 1 is K
   // (the substitute, tx 1). Block K + 1 is the first block produced after the halt.
