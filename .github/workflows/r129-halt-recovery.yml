@@ -1,0 +1,97 @@
+name: Runtime 129 halt recovery rehearsal on the 128 line (codeSubstitutes)
+
+# Section 5 of the PQC-129 delta: if a chain on runtime 129 stops producing blocks, restart the nodes with a
+# codeSubstitutes entry (runtime 128 code rebuilt as spec 129), then leave it through a governance upgrade to
+# rollback 130. Two nodes with different heights at the halt, then a third node that syncs from genesis.
+# Devnet only: every runtime uses devnet-fast-governance (10-block SetCode delay), so the hashes differ from
+# the release builds. The sources are pinned: base 128 = 8a1e1d2, candidate 129 = aa8f151; the two fallbacks are
+# made from 8a1e1d2 by scripts/r129-fallback-tree.sh.
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [pqc-on-128-rehearsal]
+    paths:
+      - .github/workflows/r129-halt-recovery.yml
+      - scripts/r129-devnet-halt.mjs
+      - scripts/r129-fallback-tree.sh
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: base, sha: 8a1e1d2, spec: 128, tx: 1, node: true }
+          - { os: ubuntu-latest, name: substitute, sha: 8a1e1d2, spec: 129, tx: 1, fallback: emergency }
+          - { os: ubuntu-latest, name: rollback, sha: 8a1e1d2, spec: 130, tx: 3, fallback: rollback }
+          - { os: ubuntu-latest, name: pqc, sha: aa8f151, spec: 129, tx: 2 }
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/free-disk-space
+      - uses: ./.github/actions/ubuntu-dependencies
+      - name: Build ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          git worktree add -q --detach ../src "$(git rev-parse "${{ matrix.sha }}^{commit}")"
+          mkdir -p out
+          if [ -n "${{ matrix.fallback }}" ]; then scripts/r129-fallback-tree.sh "${{ matrix.fallback }}" ../src; fi
+          cd ../src
+          grep -q '	spec_version: ${{ matrix.spec }},' runtime/src/lib.rs
+          grep -q '	transaction_version: ${{ matrix.tx }},' runtime/src/lib.rs
+          if [ "${{ matrix.node }}" = true ]; then
+            cargo +1.88.0 build --release --locked -p solochain-template-node --features solochain-template-runtime/devnet-fast-governance
+            cp target/release/solochain-template-node "$GITHUB_WORKSPACE/out/node-128"
+          else
+            cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance
+          fi
+          cp target/release/wbuild/solochain-template-runtime/solochain_template_runtime.compact.compressed.wasm "$GITHUB_WORKSPACE/out/${{ matrix.name }}.wasm"
+          echo "${{ matrix.name }}: $(git rev-parse HEAD) ${{ matrix.fallback }} spec ${{ matrix.spec }} tx ${{ matrix.tx }}" | tee "$GITHUB_WORKSPACE/out/${{ matrix.name }}.source.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: r129-on-128-halt-build-${{ matrix.name }}
+          path: out/
+          if-no-files-found: error
+
+  rehearsal:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: r129-on-128-halt-build-*
+          path: bin
+          merge-multiple: true
+      - name: Run the rehearsal
+        timeout-minutes: 100
+        run: |
+          set -euo pipefail
+          b=$GITHUB_WORKSPACE/bin; chmod +x "$b/node-128"
+          cat "$b"/*.source.txt | tee halt-sources.txt
+          (cd "$b" && sha256sum node-128 *.wasm) | tee halt-artifacts.txt
+          python3 -c "import hashlib,sys; [print(p.split('/')[-1], '0x'+hashlib.blake2b(open(p,'rb').read(), digest_size=32).hexdigest()) for p in sys.argv[1:]]" "$b"/*.wasm | tee -a halt-artifacts.txt
+          cd scripts
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund @polkadot/api@16.4.4 @polkadot/keyring@13.5.5 @polkadot/util@13.5.5 @polkadot/util-crypto@13.5.5 >/dev/null
+          node r129-devnet-halt.mjs "$b/node-128" "$b/pqc.wasm" "$b/rollback.wasm" "$b/substitute.wasm" \
+            /tmp/r129-halt "$b/base.wasm" 2>&1 | grep -v "API/INIT" | tee "$GITHUB_WORKSPACE/halt.txt"
+          grep -q '^HALT_RECOVERY_OK' "$GITHUB_WORKSPACE/halt.txt"
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p out
+          cp halt-*.txt halt.txt out/ 2>/dev/null || true
+          cp /tmp/r129-halt/*.log out/ 2>/dev/null || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: r129-on-128-halt-recovery
+          path: out/

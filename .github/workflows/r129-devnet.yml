@@ -1,0 +1,114 @@
+name: Runtime 129 (PQC on 128) devnet rehearsal
+
+# Upgrade and rollback rehearsal of the post-quantum runtime on the runtime 128 line, on a clean runner.
+#
+# Artifacts, all built with the devnet-only feature `devnet-fast-governance` (SetCode delay of
+# 10 blocks instead of two days), so their hashes differ from the release builds (runtime 128 release:
+# Blake2-256 0xae80e9b5e3f551baeef41314d8f63b0978a5b82ba964be57cfd70fdf34cdb9d0). Every tree gets its own
+# target dir:
+# - node, genesis runtime 128 and the relayer without CheckPqcSignature (control): 8a1e1d2;
+# - runtime 130 = runtime 128 code + migration that clears PqcKeys, transaction version 3:
+#   8a1e1d2 changed by scripts/r129-fallback-tree.sh;
+# - runtime 129 (PQC), the relayer with CheckPqcSignature support and the ML-DSA signer: this branch, whose
+#   pallets, runtime, node and Cargo.lock must equal the candidate aa8f151.
+# Then scripts/pqc-devnet-upgrade.mjs runs 128 -> 129 -> 130 through governance on two nodes, with the
+# runtime 128 checks (R128_CHECKS=1) on every runtime. The script's output keeps the labels of the
+# first rehearsal: 122 = base, 123 = PQC, 124 = rollback.
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [pqc-on-128-rehearsal]
+    paths:
+      - .github/workflows/r129-devnet.yml
+      - pallets/pqc-keys/**
+      - runtime/**
+      - node/examples/reward_relayer.rs
+      - scripts/pqc-devnet-*.mjs
+      - scripts/r129-fallback-tree.sh
+
+env:
+  BASE_128: 8a1e1d2
+  CANDIDATE: aa8f151097a1537fdac4850496a2556161db3e41
+  PQC_SPECS: 128,129,130
+  ROLLBACK_TX: "3"
+  R128_CHECKS: "1"
+
+jobs:
+  rehearsal:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 330
+    strategy:
+      matrix:
+        # ubuntu-dependencies installs clang and the toolchain only when matrix.os names ubuntu.
+        os: [ubuntu-latest]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/free-disk-space
+      - uses: ./.github/actions/ubuntu-dependencies
+      - name: Check out the base and rollback trees
+        run: |
+          set -euo pipefail
+          # fetch-depth 0 brings every branch; the rollback patch comes from pqc-rehearsal-rollback-127.
+          git diff --exit-code --stat "$CANDIDATE" HEAD -- pallets runtime node Cargo.toml Cargo.lock
+          git worktree add -q --detach ../base "$BASE_128"
+          git worktree add -q --detach ../rollback "$BASE_128"
+          {
+            echo "base: $(git -C ../base rev-parse HEAD)"
+            scripts/r129-fallback-tree.sh rollback ../rollback
+            echo "pqc: $(git rev-parse HEAD), sources equal to $CANDIDATE"
+          } | tee rehearsal-sources.txt
+          git -C ../rollback diff --cached > rehearsal-rollback-130-vs-128.diff
+      - name: Build
+        timeout-minutes: 240
+        run: |
+          set -euo pipefail
+          out=$GITHUB_WORKSPACE/../bin; mkdir -p "$out"
+          # One target dir per tree, removed once its artifacts are copied: cargo hashes path
+          # dependencies relative to the workspace root, so a shared target mixes the trees' pallets.
+          t() { echo "$GITHUB_WORKSPACE/../target-$1"; }
+          wasm() { echo "$(t "$1")/release/wbuild/solochain-template-runtime/solochain_template_runtime.compact.compressed.wasm"; }
+          (cd ../base && CARGO_TARGET_DIR=$(t base) cargo +1.88.0 build --release --locked -p solochain-template-node --features solochain-template-runtime/devnet-fast-governance)
+          cp "$(t base)/release/solochain-template-node" "$out/node-128"
+          (cd ../base && SKIP_WASM_BUILD=1 CARGO_TARGET_DIR=$(t base) cargo +1.88.0 build --release --locked -p solochain-template-node --example reward_relayer)
+          cp "$(t base)/release/examples/reward_relayer" "$out/relayer-old"
+          rm -rf "$(t base)"
+          (cd ../rollback && CARGO_TARGET_DIR=$(t rollback) cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance)
+          cp "$(wasm rollback)" "$out/runtime-130-rollback.wasm"
+          rm -rf "$(t rollback)"
+          CARGO_TARGET_DIR=$(t pqc) cargo +1.88.0 build --release --locked -p solochain-template-runtime --features devnet-fast-governance
+          cp "$(wasm pqc)" "$out/runtime-129-pqc.wasm"
+          SKIP_WASM_BUILD=1 CARGO_TARGET_DIR=$(t pqc) cargo +1.88.0 build --release --locked -p solochain-template-node --example reward_relayer
+          cp "$(t pqc)/release/examples/reward_relayer" "$out/relayer-pqc"
+          SKIP_WASM_BUILD=1 CARGO_TARGET_DIR=$(t pqc) cargo +1.88.0 build --release --locked -p pallet-pqc-keys --example mldsa_sign
+          cp "$(t pqc)/release/examples/mldsa_sign" "$out/"
+          (cd "$out" && sha256sum * | tee "$GITHUB_WORKSPACE/rehearsal-artifacts.txt")
+          python3 -c "import hashlib,sys; [print(p, '0x'+hashlib.blake2b(open(p,'rb').read(), digest_size=32).hexdigest()) for p in sys.argv[1:]]" "$out"/*.wasm | tee -a "$GITHUB_WORKSPACE/rehearsal-artifacts.txt"
+      - name: Run the rehearsal
+        timeout-minutes: 120
+        run: |
+          set -euo pipefail
+          cd scripts
+          node --version
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund @polkadot/api@16.4.4 @polkadot/keyring@13.5.5 @polkadot/util@13.5.5 @polkadot/util-crypto@13.5.5 >/dev/null
+          b=$GITHUB_WORKSPACE/../bin
+          node pqc-devnet-upgrade.mjs "$b/node-128" "$b/runtime-129-pqc.wasm" "$b/runtime-130-rollback.wasm" "$b/mldsa_sign" \
+            /tmp/pqc-upgrade "$b/relayer-pqc" "$b/relayer-old" 2>&1 | grep -v "API/INIT" | tee "$GITHUB_WORKSPACE/rehearsal.txt"
+          grep -q '^UPGRADE_OK' "$GITHUB_WORKSPACE/rehearsal.txt"
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p out
+          cp rehearsal-*.txt rehearsal-*.diff rehearsal.txt out/ 2>/dev/null || true
+          cp /tmp/pqc-upgrade/*.log out/ 2>/dev/null || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: r129-on-128-devnet-rehearsal
+          path: out/

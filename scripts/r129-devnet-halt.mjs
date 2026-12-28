@@ -1,0 +1,316 @@
+// Port of the 126 rehearsal (pqc-devnet-halt.mjs on pqc-on-125-v12) to the runtime 128 line: 128 -> 129 -> 130.
+// Condition of the second reviewer before the Testnet 2 vote (section 5 of PQC-DELTA-129): recover a halted chain after
+// runtime 129 without governance, with a codeSubstitutes entry in the chain spec, then leave the substitute
+// through a regular governance upgrade to 130. Two nodes on the dev chain: A mines and votes, B only follows.
+//
+//   node r129-devnet-halt.mjs NODE RUNTIME_129 RUNTIME_130 SUBSTITUTE_129 WORKDIR PLAIN_128
+//
+// Substrate applies a substitute only while the on-chain spec_version equals the substitute's own
+// spec_version (sc-service WasmSubstitutes is keyed by spec_version). SUBSTITUTE_129 is therefore runtime
+// 128's code built with spec_version 129, not the 128 artifact itself; the script also checks that the
+// plain 128 code would not have been used.
+//
+// 1. Runtime 128, governance upgrade to 129 (devnet-fast-governance: 10-block delay).
+// 2. "Halt": the nodes stop at different heights (B first, A two or more blocks later). Their databases are copied
+//    before any change.
+// 3. Restart with codeSubstitutes {K: SUBSTITUTE_129}, K = the HIGHEST best block over all nodes at the halt.
+//    sc-service executes a block with the code chosen for its PARENT's state (Client::execute_block at the parent
+//    hash) and the substitute matches when that state's number is >= K, so blocks up to K stay on 129 and block
+//    K + 1, the first block after the halt, is built and imported with the substitute: the recovery does not need
+//    129 to produce one more block (review of 2026-12-16; the earlier K = best + 1 left block best + 1 to 129).
+//    The script reads the runtime version at K - 1 and at K to show which code is chosen. Blocks and finality
+//    continue, the executed runtime is the substitute (no PqcKeys pallet in its metadata) while the
+//    on-chain :code is still 129, and a legacy transfer goes through.
+// 4. Governance schedules set_code(130) on the substitute; after it the substitute no longer matches.
+// 5. Restart without the substitute: the chain continues on 130. Removing it is only safe on nodes that
+//    already passed the substituted range.
+// 6. A new node C syncs from genesis with the substitute spec and reaches the same block hashes; that is why
+//    the substitute stays in the published spec for good. Node D does the same without the substitute; its
+//    result is recorded for information (blocks of the substituted range were executed by 128's code).
+// After 130 on this path no PqcKeys storage is left.
+import { spawn, spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { ApiPromise, WsProvider } from '@polkadot/api';
+import { Keyring } from '@polkadot/keyring';
+import { u8aToHex } from '@polkadot/util';
+import { blake2AsHex, cryptoWaitReady, xxhashAsHex } from '@polkadot/util-crypto';
+
+const [bin, wasm129Path, wasm130Path, substitutePath, work, plain128Path] = process.argv.slice(2);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+rmSync(work, { recursive: true, force: true });
+mkdirSync(work, { recursive: true });
+
+const NODES = { A: { rpc: 9981, p2p: 30581 }, B: { rpc: 9982, p2p: 30582 }, C: { rpc: 9983, p2p: 30583 }, D: { rpc: 9984, p2p: 30584 }, E: { rpc: 9985, p2p: 30585 } };
+for (const [name, n] of Object.entries(NODES)) {
+  n.nodeKey = `${work}/${name}.key`;
+  spawnSync(bin, ['key', 'generate-node-key', '--file', n.nodeKey]);
+  const out = spawnSync(bin, ['key', 'inspect-node-key', '--file', n.nodeKey]);
+  n.peerId = (out.stdout.toString() + out.stderr.toString()).match(/12D3Koo\w+/)[0];
+}
+const common = (name) => ['--base-path', `${work}/${name}`, '--node-key-file', NODES[name].nodeKey, '--port', String(NODES[name].p2p),
+  '--rpc-port', String(NODES[name].rpc), '--rpc-methods', 'unsafe', '--no-prometheus', '--no-mdns', '--state-pruning', 'archive'];
+let procs = {};
+function startNodes(chain) {
+  const env = { ...process.env, MFCOIN_GRANDPA_JUSTIFICATION_PERIOD: '1' };
+  const log = (name) => openSync(`${work}/${name}.log`, 'a');
+  const a = chain === 'dev' ? ['--dev'] : ['--chain', chain, '--alice', '--validator', '--force-authoring', '--rpc-cors', 'all'];
+  procs.A = spawn(bin, [...common('A'), ...a], { env, stdio: ['ignore', log('A'), log('A')] });
+  procs.B = spawn(bin, [...common('B'), '--chain', chain, '--disable-pow-mining', '--reserved-only',
+    '--reserved-nodes', `/ip4/127.0.0.1/tcp/${NODES.A.p2p}/p2p/${NODES.A.peerId}`], { env, stdio: ['ignore', log('B'), log('B')] });
+}
+// A follower that syncs from A only (no mining, no authoring) on its own fresh database.
+function startFollower(name, chain) {
+  const env = { ...process.env, MFCOIN_GRANDPA_JUSTIFICATION_PERIOD: '1' };
+  const log = openSync(`${work}/${name}.log`, 'a');
+  procs[name] = spawn(bin, [...common(name), '--chain', chain, '--disable-pow-mining', '--reserved-only',
+    '--reserved-nodes', `/ip4/127.0.0.1/tcp/${NODES.A.p2p}/p2p/${NODES.A.peerId}`], { env, stdio: ['ignore', log, log] });
+}
+async function connectTo(name) {
+  for (let i = 0; i < 60; i++) {
+    try { return await ApiPromise.create({ provider: new WsProvider(`ws://127.0.0.1:${NODES[name].rpc}`, 1000), noInitWarn: true, throwOnConnect: true }); } catch { await sleep(2000); }
+  }
+  throw new Error(`node ${name} did not start`);
+}
+// A miner on its own copy of A's database (used for the throwaway negative check 3a).
+function startCopyMiner(name, chain) {
+  const env = { ...process.env, MFCOIN_GRANDPA_JUSTIFICATION_PERIOD: '1' };
+  const log = openSync(`${work}/${name}.log`, 'a');
+  procs[name] = spawn(bin, [...common(name), '--chain', chain, '--alice', '--validator', '--force-authoring'], { env, stdio: ['ignore', log, log] });
+}
+async function stopNodes() {
+  const exits = Object.values(procs).map((p) => new Promise((r) => (p.exitCode !== null ? r() : p.once('exit', r))));
+  for (const p of Object.values(procs)) p.kill('SIGINT');
+  await Promise.race([Promise.all(exits), sleep(60000)]);
+  for (const p of Object.values(procs)) if (p.exitCode === null) p.kill('SIGKILL');
+  procs = {};
+}
+
+const results = [];
+const check = (label, pass, detail) => { results.push(pass); console.log(`${pass ? 'PASS' : 'FAIL'} ${label}${detail !== undefined ? `: ${detail}` : ''}`); };
+const info = (label, detail) => console.log(`INFO ${label}: ${detail}`);
+
+await cryptoWaitReady();
+const keyring = new Keyring({ type: 'sr25519' });
+const [alice, bob, charlie, dave, ferdie] = ['Alice', 'Bob', 'Charlie', 'Dave', 'Ferdie'].map((n) => keyring.addFromUri(`//${n}`));
+let api, apiB;
+async function connectAll() {
+  for (let i = 0; i < 60; i++) {
+    try {
+      api = await ApiPromise.create({ provider: new WsProvider(`ws://127.0.0.1:${NODES.A.rpc}`, 1000), noInitWarn: true, throwOnConnect: true });
+      apiB = await ApiPromise.create({ provider: new WsProvider(`ws://127.0.0.1:${NODES.B.rpc}`, 1000), noInitWarn: true, throwOnConnect: true });
+      return;
+    } catch { await sleep(2000); }
+  }
+  throw new Error('nodes did not start');
+}
+async function disconnectAll() { await api?.disconnect().catch(() => {}); await apiB?.disconnect().catch(() => {}); }
+const spec = async (a = api) => (await a.rpc.state.getRuntimeVersion()).specVersion.toNumber();
+const best = async (a = api) => (await a.rpc.chain.getHeader()).number.toNumber();
+const finalized = async (a = api) => (await a.rpc.chain.getHeader(await a.rpc.chain.getFinalizedHead())).number.toNumber();
+const onChainCodeHash = async () => blake2AsHex((await api.rpc.state.getStorage(':code')).toU8a(true));
+const hasPqcPallet = async (a = api) => (await a.rpc.state.getMetadata()).asLatest.pallets.some((p) => p.name.toString() === 'PqcKeys');
+async function waitFor(fn, seconds, what) {
+  for (let i = 0; i < seconds; i++) { try { if (await fn()) return true; } catch {} await sleep(1000); }
+  console.log(`     (timed out waiting for ${what})`);
+  return false;
+}
+function submit(a, tx, pair) {
+  return new Promise((resolve) => {
+    let unsub;
+    tx.signAndSend(pair, (r) => {
+      if (r.status.isInBlock) {
+        const failed = r.events.find(({ event }) => a.events.system.ExtrinsicFailed.is(event));
+        a.rpc.chain.getHeader(r.status.asInBlock).then((h) => {
+          unsub?.();
+          resolve({ ok: !failed, height: h.number.toNumber(), index: r.txIndex, events: r.events, error: failed?.event.data[0].toString() });
+        });
+      } else if (r.isError) { unsub?.(); resolve({ ok: false, error: r.status.type }); }
+    }).then((u) => { unsub = u; }).catch((e) => resolve({ ok: false, error: String(e.message ?? e) }));
+  });
+}
+const governance = [alice, bob, charlie];
+async function governanceCall(call, label) {
+  const others = (p) => governance.filter((x) => x !== p)
+    .sort((x, y) => Buffer.compare(Buffer.from(x.publicKey), Buffer.from(y.publicKey))).map((x) => x.address);
+  const maxWeight = { refTime: 200_000_000_000, proofSize: 6_000_000 };
+  const first = await submit(api, api.tx.multisig.asMulti(2, others(alice), null, call, maxWeight), alice);
+  if (!first.ok) throw new Error(`${label} first approval: ${first.error}`);
+  const second = await submit(api, api.tx.multisig.asMulti(2, others(bob), { height: first.height, index: first.index }, call, maxWeight), bob);
+  const executed = second.events?.find(({ event }) => api.events.multisig.MultisigExecuted.is(event));
+  if (!second.ok || !executed || executed.event.data[4].isErr) throw new Error(`${label} second approval: ${second.error ?? executed?.event.data[4].toString()}`);
+}
+async function upgrade(wasmPath, label) {
+  const code = readFileSync(wasmPath);
+  // Early dev blocks come fast (low starting difficulty), so leave room for the two multisig approvals.
+  const executeAt = (await best()) + 10 + 40;
+  const call = api.tx.mfcGovernance.setCode(u8aToHex(code), executeAt);
+  const proposalId = blake2AsHex(call.method.toU8a().slice(1));
+  await governanceCall(call, `schedule ${label}`);
+  check(`${label}: governance scheduled set_code`, (await api.query.mfcGovernance.proposals(proposalId)).isSome, `execute at #${executeAt}, ${code.length} bytes`);
+  await waitFor(async () => (await best()) >= executeAt, 1800, 'executeAt');
+  const r = await submit(api, api.tx.mfcGovernance.execute(proposalId), dave);
+  check(`${label}: Dave executes the proposal`, r.ok, r.ok ? `block #${r.height}` : r.error);
+  return r.height;
+}
+async function chainMoves(label, from) {
+  const moved = await waitFor(async () => (await best()) >= from + 10 && (await finalized()) >= from + 5 && (await best(apiB)) >= from + 5, 1200, `${label}: blocks and finality`);
+  check(`${label}: blocks are produced and finalized again`, moved, `best #${await best()}, finalized #${await finalized()}, B best #${await best(apiB)}`);
+}
+
+// Versions of the artifacts, read by the node itself (sc-executor) through a throwaway chain spec check below.
+const code129 = readFileSync(wasm129Path);
+const code130 = readFileSync(wasm130Path);
+const substitute = readFileSync(substitutePath);
+
+// 1. Runtime 128 -> 129.
+startNodes('dev');
+await connectAll();
+await waitFor(async () => (await finalized()) >= 20, 1800, 'initial finality');
+const genesis = (await api.rpc.chain.getBlockHash(0)).toHex();
+const code128Hash = await onChainCodeHash();
+check('chain starts on runtime 128', (await spec()) === 128, `spec ${await spec()}, genesis ${genesis.slice(0, 10)}…`);
+const at129 = await upgrade(wasm129Path, '128 -> 129');
+await waitFor(async () => (await spec()) === 129 && (await spec(apiB)) === 129, 600, 'both nodes on 129');
+await waitFor(async () => (await finalized()) > at129 + 2, 900, 'finality on 129');
+check('both nodes run 129 and finalize', (await spec()) === 129 && (await spec(apiB)) === 129 && (await finalized()) > at129 + 2, `finalized #${await finalized()}`);
+check('on-chain :code is the 129 candidate', (await onChainCodeHash()) === blake2AsHex(code129), (await onChainCodeHash()).slice(0, 18));
+check('129 has the PqcKeys pallet; binding closed', (await hasPqcPallet()) && (await api.query.pqcKeys.bindingClosed()).isTrue);
+
+const pqcKeysLeft = async (a = api) => (await a.rpc.state.getKeysPaged(xxhashAsHex('PqcKeys', 128), 10)).length;
+{
+  // Without this the "nothing left after the rollback" checks could pass on a chain that never had the storage.
+  const before = await pqcKeysLeft();
+  check('PqcKeys storage exists on 129, so the cleanup below has something to remove', before > 0, `${before} keys`);
+}
+
+// 2. Halt at different heights and preserve state: B stops first, A only after two more blocks.
+const bBest = await best(apiB);
+await apiB.disconnect().catch(() => {});
+procs.B.kill('SIGINT');
+await new Promise((r) => (procs.B.exitCode !== null ? r() : procs.B.once('exit', r)));
+delete procs.B;
+await waitFor(async () => (await best()) >= bBest + 2, 600, 'A two blocks ahead of B');
+const haltBest = await best();
+const haltFinalized = await finalized();
+const haltFinalizedHash = (await api.rpc.chain.getFinalizedHead()).toHex();
+const haltBestHash = (await api.rpc.chain.getBlockHash(haltBest)).toHex();
+await disconnectAll();
+await stopNodes();
+info('halt', `B stopped at best #${bBest}, A at best #${haltBest}, finalized #${haltFinalized} ${haltFinalizedHash.slice(0, 10)}…`);
+check('step 2: the nodes stopped at different heights', haltBest > bBest, `A #${haltBest}, B #${bBest}`);
+cpSync(`${work}/A`, `${work}/A.preserved`, { recursive: true });
+cpSync(`${work}/B`, `${work}/B.preserved`, { recursive: true });
+check('step 2: databases copied before any change', existsSync(`${work}/A.preserved/chains`) && existsSync(`${work}/B.preserved/chains`));
+
+// 3. Chain spec with the substitute, keyed by the highest best block over all nodes.
+const build = spawnSync(bin, ['build-spec', '--chain', 'dev', '--raw', '--disable-default-bootnode'], { maxBuffer: 1 << 30 });
+const chainSpec = JSON.parse(build.stdout.toString());
+const plainSpecPath = `${work}/spec-plain.json`;
+writeFileSync(plainSpecPath, JSON.stringify(chainSpec));
+const substituteKey = Math.max(haltBest, bBest);
+chainSpec.codeSubstitutes = { [String(substituteKey)]: u8aToHex(substitute) };
+const substituteSpecPath = `${work}/spec-substitute.json`;
+writeFileSync(substituteSpecPath, JSON.stringify(chainSpec));
+info('substitute', `key #${substituteKey} (highest best at the halt): blocks from #${substituteKey + 1} on run the substitute, ${substitute.length} bytes, blake2 ${blake2AsHex(substitute)}`);
+
+const resumeFrom = haltBest;
+// 3a. Negative check on a throwaway copy of A's database (the real chain gets no blocks from it): the unmodified
+// 128 artifact as a substitute is ignored while 129 is on chain.
+{
+  const wrong = JSON.parse(JSON.stringify(chainSpec));
+  wrong.codeSubstitutes = { [String(substituteKey)]: u8aToHex(readFileSync(plain128Path)) };
+  const wrongPath = `${work}/spec-plain128-substitute.json`;
+  writeFileSync(wrongPath, JSON.stringify(wrong));
+  cpSync(`${work}/A.preserved`, `${work}/E`, { recursive: true });
+  startCopyMiner('E', wrongPath);
+  const apiE = await connectTo('E');
+  await waitFor(async () => (await best(apiE)) > haltBest, 300, 'a block with the plain 128 substitute');
+  check('step 3a: the plain 128 code as a substitute is ignored (spec 128 != on-chain 129)', (await best(apiE)) > haltBest && (await spec(apiE)) === 129 && (await hasPqcPallet(apiE)), `copy best #${await best(apiE)}`);
+  await apiE.disconnect().catch(() => {});
+  await stopNodes();
+  rmSync(`${work}/E`, { recursive: true, force: true });
+}
+
+startNodes(substituteSpecPath);
+await connectAll();
+check('step 3: same genesis with the substitute spec', (await api.rpc.chain.getBlockHash(0)).toHex() === genesis);
+await chainMoves('step 3 (substitute)', resumeFrom);
+{
+  // Which code each state selects: the parent of block K is K - 1 (129, tx 2); the parent of block K + 1 is K
+  // (the substitute, tx 1). Block K + 1 is the first block produced after the halt.
+  const before = await api.rpc.state.getRuntimeVersion(await api.rpc.chain.getBlockHash(substituteKey - 1));
+  const at = await api.rpc.state.getRuntimeVersion(haltBestHash);
+  const next = await api.rpc.chain.getHeader(await api.rpc.chain.getBlockHash(substituteKey + 1));
+  check('step 3: state #K-1 selects 129 (tx 2) and state #K the substitute (tx 1), so block #K+1, the first after the halt, is built by the substitute',
+    before.transactionVersion.toNumber() === 2 && at.specVersion.toNumber() === 129 && at.transactionVersion.toNumber() === 1 && next.parentHash.toHex() === haltBestHash,
+    `#${substituteKey - 1}: spec ${before.specVersion} tx ${before.transactionVersion}; #${substituteKey}: spec ${at.specVersion} tx ${at.transactionVersion}`);
+  check('step 3: B, stopped lower, imported A\'s remaining 129 blocks and follows', (await best(apiB)) > substituteKey && (await apiB.rpc.chain.getBlockHash(substituteKey)).toHex() === haltBestHash, `B best #${await best(apiB)}`);
+}
+check('step 3: executed runtime is the substitute (no PqcKeys pallet in its metadata)', !(await hasPqcPallet()) && !(await hasPqcPallet(apiB)));
+check('step 3: reported spec stays 129, on-chain :code is still 129', (await spec()) === 129 && (await onChainCodeHash()) === blake2AsHex(code129));
+// The substitute reports spec 129 but runtime 128's transaction_version, while the blocks below the key report
+// 129's. A client that read the version before the key keeps signing with the wrong one ("bad signature")
+// because spec_version did not change: every signing client (relayer, faucet, scripts, wallets) must reconnect
+// after the substitute takes over.
+{
+  const staleTx = api.runtimeVersion.transactionVersion.toNumber();
+  const stale = await submit(api, api.tx.balances.transferKeepAlive(ferdie.address, 10n ** 12n), dave);
+  await disconnectAll();
+  await connectAll();
+  const freshTx = api.runtimeVersion.transactionVersion.toNumber();
+  info('step 3: transaction_version', `client connected before the key: ${staleTx} (${stale.ok ? 'accepted' : stale.error}); after reconnecting: ${freshTx}`);
+  check('step 3: after reconnecting, the client uses the substitute\'s transaction_version (1, as runtime 128)', freshTx === 1, `tx ${freshTx}`);
+  const r = await submit(api, api.tx.balances.transferKeepAlive(ferdie.address, 10n ** 12n), dave);
+  check('step 3: a legacy transfer goes through on the substitute', r.ok, r.error ?? `#${r.height}`);
+}
+
+// 4. Leave the substitute through governance: set_code(130).
+const at130 = await upgrade(wasm130Path, 'substitute 129 -> 130');
+await waitFor(async () => (await spec()) === 130 && (await spec(apiB)) === 130, 600, 'both nodes on 130');
+await chainMoves('step 4 (130 with the substitute still in the spec)', at130);
+check('step 4: both nodes on 130, on-chain :code is 130', (await spec()) === 130 && (await spec(apiB)) === 130 && (await onChainCodeHash()) === blake2AsHex(code130));
+{
+  const left = await api.rpc.state.getKeysPaged(xxhashAsHex('PqcKeys', 128), 10);
+  check('step 4: no PqcKeys storage left after 130 on the substitute path', left.length === 0, `${left.length} keys`);
+}
+
+// 5. Remove the substitute.
+const before5 = await best();
+await disconnectAll();
+await stopNodes();
+startNodes(plainSpecPath);
+await connectAll();
+await chainMoves('step 5 (substitute removed)', before5);
+check('step 5: chain continues on 130 without the substitute', (await spec()) === 130 && (await spec(apiB)) === 130);
+
+// 6. Fresh nodes sync from genesis after the recovery.
+{
+  const target = await finalized();
+  const targetHash = (await api.rpc.chain.getBlockHash(target)).toHex();
+  const insideHash = (await api.rpc.chain.getBlockHash(substituteKey + 5)).toHex();
+  startFollower('C', substituteSpecPath);
+  const apiC = await connectTo('C');
+  const synced = await waitFor(async () => (await best(apiC)) >= target, 1800, 'node C sync');
+  const sameTarget = synced && (await apiC.rpc.chain.getBlockHash(target)).toHex() === targetHash;
+  const sameInside = synced && (await apiC.rpc.chain.getBlockHash(substituteKey + 5)).toHex() === insideHash;
+  check('step 6: a new node with the substitute spec syncs from genesis past the recovery', synced && sameTarget && sameInside,
+    `C best #${await best(apiC)}, target #${target} ${sameTarget ? 'same hash' : 'DIFFERENT'}, #${substituteKey + 5} in the substituted range ${sameInside ? 'same hash' : 'DIFFERENT'}`);
+  check('step 6: the new node runs 130', (await spec(apiC)) === 130);
+  check('step 6: no PqcKeys storage on the node synced from genesis', (await pqcKeysLeft(apiC)) === 0, `${await pqcKeysLeft(apiC)} keys`);
+  await apiC.disconnect().catch(() => {});
+  startFollower('D', plainSpecPath);
+  const apiD = await connectTo('D');
+  const dSynced = await waitFor(async () => (await best(apiD)) >= target, 600, 'node D sync (no substitute)');
+  info('step 6: a new node WITHOUT the substitute', dSynced
+    ? `also synced to #${await best(apiD)} (the substituted blocks gave the same state with the 129 code)`
+    : `stopped at #${await best(apiD)} (substituted range starts at #${substituteKey + 1}): the substitute must stay in the published spec`);
+  await apiD.disconnect().catch(() => {});
+}
+check('the base 128 code was the genesis code', code128Hash !== blake2AsHex(code129), code128Hash.slice(0, 18));
+
+const ok = results.every(Boolean);
+console.log(`${results.filter(Boolean).length}/${results.length} checks passed`);
+console.log(ok ? 'HALT_RECOVERY_OK' : 'HALT_RECOVERY_FAILED');
+await disconnectAll();
+await stopNodes();
+process.exit(ok ? 0 : 1);
