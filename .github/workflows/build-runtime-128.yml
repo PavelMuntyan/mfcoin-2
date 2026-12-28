@@ -1,25 +1,25 @@
-name: Build runtime 127
+name: Build runtime 128
 
-# Runtime 127 = runtime 125 (3be879c, on Main Net since 2026-12-19 and on Testnet 2) plus the audit fixes
-# H-02 (GRANDPA set id), emergency finality recovery, M-03, L-01, L-03 and L-04.
+# Runtime 128 = runtime 127 (1b77ab8, on Testnet 2 since 2026-12-26) plus fixes of its finality recovery
+# and of the Freeland issuer change. Main Net goes from 125 (3be879c) to 128.
 # "base-125" rebuilds 3be879c and must reproduce runtime 125 (Blake2-256 0xf315c2ad..., run 49045170467)
 # before the candidate is trusted. The WASM embeds absolute source paths, so every build uses
 # /home/runner/work/mf-life/mf-life. The host-function check proves that the deployed node binaries
-# (which execute 125) export every function runtime 127 imports.
+# (which execute 125) export every function runtime 128 imports.
 
 on:
   workflow_dispatch:
   push:
     branches:
-      - runtime-127-h02
+      - runtime-128-recovery
     paths-ignore:
       - .github/workflows/build-relayer-122.yml
       - .github/workflows/build-runtime-122.yml
       - .github/workflows/build-runtime-123.yml
       - .github/workflows/r123-devnet.yml
-      - .github/workflows/r127-devnet.yml
+      - .github/workflows/r128-devnet.yml
       - scripts/r123-devnet-upgrade.mjs
-      - scripts/r127-devnet-*.mjs
+      - scripts/r128-devnet-*.mjs
 
 permissions:
   contents: read
@@ -140,10 +140,10 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           path: artifacts
-      - name: Runtime 127 imports no host function missing from runtime 125
+      - name: Runtime 128 imports no host function missing from runtime 125
         run: |
           set -euo pipefail
           cat artifacts/runtime-candidate/blake2
           new=$(comm -13 artifacts/runtime-base-125/host-imports.txt artifacts/runtime-candidate/host-imports.txt)
           if [[ -n "$new" ]]; then echo "new host imports:" >&2; echo "$new" >&2; exit 1; fi
-          echo "OK: every host function runtime 127 imports is already used by runtime 125"
+          echo "OK: every host function runtime 128 imports is already used by runtime 125"

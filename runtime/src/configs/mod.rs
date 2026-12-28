@@ -268,6 +268,7 @@ impl pallet_mfc_governance::Config for Runtime {
 	type FinalityStallBlocks = ConstU32<{ 3 * MINUTES }>;
 	#[cfg(not(feature = "devnet-fast-governance"))]
 	type FinalityStallBlocks = ConstU32<{ 30 * MINUTES }>;
+	type MinForcedDelay = ConstU32<10>;
 	type MaxForcedDelay = ConstU32<20>;
 	type ProvenFinality = RewardsProvenFinality;
 }

@@ -870,7 +870,11 @@ pub mod pallet {
 			}
 			return previous_set_id;
 		}
-		if !ValidatorSets::<T>::contains_key(current_set_id) {
+		// The set of an id changes only when a forced change replaced a standard change that no node had
+		// applied (mfc-governance keeps the id then): the nodes use this id for the new set only.
+		if !pallet_grandpa::PendingChange::<T>::exists()
+			&& ValidatorSets::<T>::get(current_set_id).as_ref() != Some(&current_authorities)
+		{
 			ValidatorSets::<T>::insert(current_set_id, current_authorities);
 		}
 		current_set_id
@@ -896,9 +900,9 @@ pub mod pallet {
 		}
 	}
 
-	/// Weight of `carry_payouts` in the block where a new set is recorded (rare); otherwise two reads.
+	/// Weight of `carry_payouts` in the block where a new set is recorded (rare); otherwise four reads.
 	fn carry_payouts_weight<T: Config>() -> frame_support::weights::Weight {
-		let reads = T::DbWeight::get().reads(2);
+		let reads = T::DbWeight::get().reads(4);
 		match LatestValidatorSetId::<T>::get() {
 			Some(previous) if pallet_grandpa::Pallet::<T>::current_set_id() > previous => {
 				let n = pallet_grandpa::Authorities::<T>::decode_len().unwrap_or(0) as u64;

@@ -110,6 +110,10 @@ pub mod pallet {
         type MaxScheduleAhead: Get<BlockNumberFor<Self>>;
         /// Finality counts as stalled when the newest block proven final on chain is at least this old.
         type FinalityStallBlocks: Get<BlockNumberFor<Self>>;
+        /// Shortest wait between signalling a forced change and enacting it. A node applies a forced change
+        /// at its height on every branch it imports; with a wait of 0 or 1 a PoW fork at that height can make
+        /// it apply the change twice.
+        type MinForcedDelay: Get<BlockNumberFor<Self>>;
         /// Longest wait between signalling a forced change and enacting it.
         type MaxForcedDelay: Get<BlockNumberFor<Self>>;
         type ProvenFinality: ProvenFinality<BlockNumberFor<Self>>;
@@ -132,6 +136,11 @@ pub mod pallet {
 
     #[pallet::storage]
     pub type ProposalExpiries<T: Config> = StorageMap<_, Blake2_128Concat, H256, BlockNumberFor<T>, OptionQuery>;
+
+    /// Block at which the last executed standard GRANDPA change takes effect. Nodes apply such a change only
+    /// when that block is final; a forced change made before that replaces it (see `schedule_grandpa_change`).
+    #[pallet::storage]
+    pub type LastStandardChange<T: Config> = StorageValue<_, BlockNumberFor<T>, OptionQuery>;
 
     #[pallet::genesis_config]
     pub struct GenesisConfig<T: Config> {
@@ -189,6 +198,12 @@ pub mod pallet {
         FinalizedBelowProof,
         FinalizedInFuture,
         ForcedDelayTooLong,
+        ForcedDelayTooShort,
+        /// A standard change is not proven final on chain yet: another standard change must wait, and a forced
+        /// change must start from a block below it (or its finality must be proven first).
+        PreviousChangeNotFinal,
+        /// Finality is stalled: a standard change cannot take effect on the nodes; use emergency recovery.
+        FinalityStalled,
     }
 
     #[pallet::call]
@@ -230,6 +245,7 @@ pub mod pallet {
         ) -> DispatchResult {
             Self::ensure_governance(origin)?;
             Self::check_authorities(&next_authorities)?;
+            Self::check_forced_delay(in_blocks, forced)?;
             Self::schedule(Proposal::RotateGrandpa { next_authorities, in_blocks, forced, execute_at })
         }
 
@@ -268,6 +284,10 @@ pub mod pallet {
                 },
                 Proposal::RotateGrandpa { next_authorities, in_blocks, forced, .. } => {
                     Self::check_authorities(&next_authorities)?;
+                    Self::check_forced_delay(in_blocks, forced)?;
+                    if forced.is_none() {
+                        Self::check_standard_change()?;
+                    }
                     Self::schedule_grandpa_change(next_authorities, in_blocks, forced)?;
                 },
                 Proposal::EmergencyRotateGrandpa { next_authorities, delay, best_finalized_block_number, .. } => {
@@ -367,7 +387,7 @@ pub mod pallet {
             let current = pallet_grandpa::Pallet::<T>::grandpa_authorities();
             ensure!(next.iter().all(|entry| current.contains(entry)), Error::<T>::NotASubset);
             ensure!(next.len().saturating_mul(2) >= current.len(), Error::<T>::TooFewAuthorities);
-            ensure!(delay <= T::MaxForcedDelay::get(), Error::<T>::ForcedDelayTooLong);
+            Self::check_forced_delay(delay, Some(best_finalized))?;
             let now = frame_system::Pallet::<T>::block_number();
             let proven = T::ProvenFinality::latest_proven_finalized().ok_or(Error::<T>::FinalityNotStalled)?;
             ensure!(now >= proven.saturating_add(T::FinalityStallBlocks::get()), Error::<T>::FinalityNotStalled);
@@ -376,17 +396,60 @@ pub mod pallet {
             Ok(())
         }
 
+        fn check_forced_delay(delay: BlockNumberFor<T>, forced: Option<BlockNumberFor<T>>) -> DispatchResult {
+            if forced.is_some() {
+                ensure!(delay >= T::MinForcedDelay::get(), Error::<T>::ForcedDelayTooShort);
+                ensure!(delay <= T::MaxForcedDelay::get(), Error::<T>::ForcedDelayTooLong);
+            }
+            Ok(())
+        }
+
+        /// A standard change is applied by the nodes when its block is final. While finality is stalled, or
+        /// while the previous standard change is not final, it would only move the runtime's set id away from
+        /// the nodes' one.
+        fn check_standard_change() -> DispatchResult {
+            if let Some(proven) = T::ProvenFinality::latest_proven_finalized() {
+                let now = frame_system::Pallet::<T>::block_number();
+                ensure!(now < proven.saturating_add(T::FinalityStallBlocks::get()), Error::<T>::FinalityStalled);
+            }
+            ensure!(Self::unproven_standard_change().is_none(), Error::<T>::PreviousChangeNotFinal);
+            Ok(())
+        }
+
+        /// The block of the last standard change if no block at or above it is proven final on chain.
+        fn unproven_standard_change() -> Option<BlockNumberFor<T>> {
+            LastStandardChange::<T>::get()
+                .filter(|effective| T::ProvenFinality::latest_proven_finalized().map_or(true, |proven| proven < *effective))
+        }
+
         /// H-02: pallet-grandpa raises `CurrentSetId` only in its session handler, and this runtime has
         /// no sessions, so the set id stayed 0 after every change. It is raised here, when the change is
         /// scheduled, as the session handler does (mfc-rewards keeps the old set while `PendingChange` exists).
+        ///
+        /// A forced change drops a standard change the nodes have not applied yet: they go from set k to k+1
+        /// once, while the runtime has already counted k+1 for the standard change. Then the id stays.
         fn schedule_grandpa_change(
             next: GovernanceAuthorities,
             delay: BlockNumberFor<T>,
             forced: Option<BlockNumberFor<T>>,
         ) -> DispatchResult {
+            let replaces_unapplied = match (forced, Self::unproven_standard_change()) {
+                (Some(best_finalized), Some(effective)) => {
+                    ensure!(best_finalized < effective, Error::<T>::PreviousChangeNotFinal);
+                    true
+                },
+                _ => false,
+            };
             pallet_grandpa::Pallet::<T>::schedule_change(next.into_inner(), delay, forced)?;
+            if forced.is_some() {
+                LastStandardChange::<T>::kill();
+            } else {
+                LastStandardChange::<T>::put(frame_system::Pallet::<T>::block_number().saturating_add(delay));
+            }
             let set_id = pallet_grandpa::CurrentSetId::<T>::mutate(|id| {
-                *id = id.saturating_add(1);
+                if !replaces_unapplied {
+                    *id = id.saturating_add(1);
+                }
                 *id
             });
             Self::deposit_event(Event::GrandpaChangeScheduled { set_id, delay, forced });

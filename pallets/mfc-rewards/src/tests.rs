@@ -884,7 +884,7 @@ fn emergency_recovery_follows_a_stall_seen_in_reward_evidence() {
 			finalize(block, 42);
 		}
 		assert_noop!(
-			MfcGovernance::emergency_rotate_grandpa(gov(), governance_set(&[Alice, Bob]), 0, 2, 8),
+			MfcGovernance::emergency_rotate_grandpa(gov(), governance_set(&[Alice, Bob]), 1, 2, 8),
 			pallet_mfc_governance::Error::<Test>::FinalityNotStalled
 		);
 		finalize(7, 42);
@@ -908,6 +908,50 @@ fn emergency_recovery_follows_a_stall_seen_in_reward_evidence() {
 		assert_eq!(ValidatorObligations::<Test>::get(10).unwrap().set_id, 1);
 		assert_ok!(release(10, justification_for_set(10, 1, 1, &[Alice, Bob])));
 		assert_eq!(LatestProvenFinalized::<Test>::get(), Some(10));
+		assert_emission_invariant();
+	});
+}
+
+// A rotation whose block never became final is dropped by the nodes when a forced change comes: they go from
+// set 0 to 1 once. Rewards must accept the forced set under id 1.
+#[test]
+fn recovery_from_a_rotation_that_never_became_final_keeps_rewards_going() {
+	use Ed25519Keyring::*;
+	new_test_ext_with_authorities(true, &[Alice, Bob, Charlie, Dave]).execute_with(|| {
+		pallet_mfc_governance::GovernanceAccount::<Test>::put(account(42));
+		let gov = || RuntimeOrigin::signed(account(42));
+		for block in 1..=4 {
+			finalize(block, 42);
+		}
+		assert_ok!(release(2, justification(2, 1, &[Alice, Bob, Charlie])));
+		let next = governance_set(&[Alice, Bob, Eve, Ferdie]);
+		assert_ok!(MfcGovernance::rotate_grandpa(gov(), next.clone(), 1, None, 5));
+		let id = pallet_mfc_governance::Proposal::<AccountId32, u64>::RotateGrandpa { next_authorities: next.clone(), in_blocks: 1, forced: None, execute_at: 5 }.id();
+		finalize(5, 42);
+		assert_ok!(MfcGovernance::execute(gov(), id));
+		// Eve and Ferdie never start: block 6 (the new set takes effect) and later ones are not final.
+		for block in 6..=8 {
+			finalize(block, 42);
+		}
+		assert_eq!(ValidatorSets::<Test>::get(1).unwrap().into_inner(), next.into_inner());
+		let back = governance_set(&[Alice, Bob]);
+		assert_ok!(MfcGovernance::emergency_rotate_grandpa(gov(), back.clone(), 1, 2, 9));
+		let id = pallet_mfc_governance::Proposal::<AccountId32, u64>::EmergencyRotateGrandpa {
+			next_authorities: back.clone(),
+			delay: 1,
+			best_finalized_block_number: 2,
+			execute_at: 9,
+		}.id();
+		finalize(9, 42);
+		assert_ok!(MfcGovernance::execute(gov(), id));
+		for block in 10..=15 {
+			finalize(block, 42);
+		}
+		assert_eq!(pallet_grandpa::CurrentSetId::<Test>::get(), 1);
+		assert_eq!(ValidatorSets::<Test>::get(1).unwrap().into_inner(), back.into_inner());
+		assert_eq!(ValidatorObligations::<Test>::get(12).unwrap().set_id, 1);
+		assert_ok!(release(12, justification_for_set(12, 1, 1, &[Alice, Bob])));
+		assert_eq!(LatestProvenFinalized::<Test>::get(), Some(12));
 		assert_emission_invariant();
 	});
 }

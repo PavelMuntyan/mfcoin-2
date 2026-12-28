@@ -415,7 +415,6 @@ pub mod pallet {
 			execute_at: u32,
 		},
 		IssuerUpdated { kind: RecordKind, issuer: T::AccountId, allowed: bool },
-		IssuerChangeCancelled { proposal_id: H256 },
 		RecordSubmitted {
 			record_id: H256,
 			kind: RecordKind,
@@ -426,6 +425,8 @@ pub mod pallet {
 			issuer: T::AccountId,
 			nonce: u64,
 		},
+		/// New in runtime 127, kept last so that the index of `RecordSubmitted` does not change.
+		IssuerChangeCancelled { proposal_id: H256 },
 	}
 
 	#[pallet::error]
@@ -593,10 +594,14 @@ pub mod pallet {
 			ensure!(IssuerPermissions::<T>::get(kind, &issuer), Error::<T>::UnauthorizedIssuer);
 			ensure!(kind.supports(action), Error::<T>::InvalidAction);
 			// L-01: a subject's record belongs to its issuer, and a history starts with its opening
-			// action (Issue, or Open for elections), also after a revocation.
+			// action (Issue, or Open for elections), also after a revocation. When governance has withdrawn
+			// that issuer's permission (lost or replaced key), another issuer of the kind takes over.
 			match LatestRecords::<T>::get(kind, subject_commitment) {
 				Some(existing) => {
-					ensure!(existing.issuer == issuer, Error::<T>::NotRecordIssuer);
+					ensure!(
+						existing.issuer == issuer || !IssuerPermissions::<T>::get(kind, &existing.issuer),
+						Error::<T>::NotRecordIssuer
+					);
 					ensure!(
 						existing.action != RecordAction::Revoke || action == kind.opening(),
 						Error::<T>::InvalidTransition

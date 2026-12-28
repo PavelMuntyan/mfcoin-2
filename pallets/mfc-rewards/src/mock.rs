@@ -57,6 +57,7 @@ impl pallet_mfc_governance::Config for Test {
 	type ExecutionWindow = ConstU64<10>;
 	type MaxScheduleAhead = ConstU64<100>;
 	type FinalityStallBlocks = ConstU64<5>;
+	type MinForcedDelay = ConstU64<1>;
 	type MaxForcedDelay = ConstU64<3>;
 	type ProvenFinality = RewardsProvenFinality;
 }

@@ -420,6 +420,25 @@ fn l01_only_the_issuer_of_a_record_can_change_it() {
 }
 
 #[test]
+fn another_issuer_takes_over_when_the_permission_is_withdrawn() {
+	new_test_ext().execute_with(|| {
+		allow(RecordKind::Passport, 1);
+		allow(RecordKind::Passport, 2);
+		let subject = hash(78);
+		assert_ok!(submit_subject(1, RecordKind::Passport, RecordAction::Issue, subject, 0));
+		assert_noop!(submit_subject(2, RecordKind::Passport, RecordAction::Revoke, subject, 0), Error::<Test>::NotRecordIssuer);
+		crate::IssuerPermissions::<Test>::remove(RecordKind::Passport, 1);
+		assert_noop!(submit_subject(1, RecordKind::Passport, RecordAction::Revoke, subject, 1), Error::<Test>::UnauthorizedIssuer);
+		assert_noop!(submit_subject(3, RecordKind::Passport, RecordAction::Revoke, subject, 0), Error::<Test>::UnauthorizedIssuer);
+		assert_ok!(submit_subject(2, RecordKind::Passport, RecordAction::Revoke, subject, 0));
+		// The record now belongs to issuer 2, also if issuer 1 is allowed again.
+		allow(RecordKind::Passport, 1);
+		assert_noop!(submit_subject(1, RecordKind::Passport, RecordAction::Issue, subject, 1), Error::<Test>::NotRecordIssuer);
+		assert_ok!(submit_subject(2, RecordKind::Passport, RecordAction::Issue, subject, 1));
+	});
+}
+
+#[test]
 fn l01_elections_start_with_open() {
 	new_test_ext().execute_with(|| {
 		allow(RecordKind::Election, 1);

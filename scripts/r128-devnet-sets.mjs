@@ -1,10 +1,10 @@
-// Runtime 127 GRANDPA set changes with node 0.2.1 (H-01: blocks go through the GRANDPA import),
+// Runtime 128 GRANDPA set changes with node 0.2.1 (H-01: blocks go through the GRANDPA import),
 // the scenarios of the 2026-12-22 external report: 4 -> 5 validators, 5 -> 4 without Alice, then two of
-// the four stop, finality stalls, and governance recovers with the emergency call of runtime 127.
+// the four stop, finality stalls, and governance recovers with the emergency call of runtime 128.
 //
-//   node r127-devnet-sets.mjs NODE WORKDIR RELAYER
+//   node r128-devnet-sets.mjs NODE WORKDIR RELAYER
 //
-// NODE is node 0.2.1 on the runtime 127 tree with the devnet-only feature `devnet-fast-governance`
+// NODE is node 0.2.1 on the runtime 128 tree with the devnet-only feature `devnet-fast-governance`
 // (10-block rotation delay, 3-minute stall threshold; NoteStalledDelay stays 20 blocks).
 // `--chain local`: GRANDPA set Alice, Bob, Charlie, Dave; governance 2 of 3 Alice, Bob, Charlie.
 // Node A (Alice) mines; B, C, D, E (Eve) only vote. RELAYER is the reward relayer deployed on Main Net.
@@ -119,7 +119,7 @@ async function releaseAfter(block, set) {
 
 await waitFor(async () => (await finalized()) >= 5, 180, 'initial finality');
 info('start', `spec ${(await api.rpc.state.getRuntimeVersion()).specVersion}, best #${await best()}, finalized #${await finalized()}, set ${await setId()}`);
-check('runtime 127 with four validators', (await authorities()).length === 4);
+check('runtime 128 with four validators', (await authorities()).length === 4);
 check('set 0: a reward release', await releaseAfter(0, 0));
 
 // Bob registers a payout account for set 0 only; it must carry over to the next sets he stays in.
@@ -162,7 +162,7 @@ await waitFor(async () => {
   return mark !== null && (await best()) < mark.toNumber() + 20;
 }, 300, 'a recent proven-finality mark');
 let refused = '';
-try { await governanceCall(api.tx.mfcGovernance.emergencyRotateGrandpa(pair, 1, await finalized(), (await best()) + 40), 'early emergency'); } catch (e) { refused = e.message; }
+try { await governanceCall(api.tx.mfcGovernance.emergencyRotateGrandpa(pair, 10, await finalized(), (await best()) + 40), 'early emergency'); } catch (e) { refused = e.message; }
 check('emergency recovery is refused while finality runs', /FinalityNotStalled/.test(refused), refused);
 
 // 4. Charlie and Dave stop: 2 of 4 cannot finalize.
@@ -171,7 +171,7 @@ const stalledAt = await finalized();
 await sleep(30000);
 check('two of four gone: finality stops', (await finalized()) <= stalledAt + 2, `finalized #${await finalized()}, best #${await best()}`);
 refused = '';
-try { await governanceCall(api.tx.mfcGovernance.emergencyRotateGrandpa([[gran.Bob, 1]], 1, await finalized(), (await best()) + 40), 'one validator'); } catch (e) { refused = e.message; }
+try { await governanceCall(api.tx.mfcGovernance.emergencyRotateGrandpa([[gran.Bob, 1]], 10, await finalized(), (await best()) + 40), 'one validator'); } catch (e) { refused = e.message; }
 check('emergency recovery keeps at least half of the set', /TooFewAuthorities|FinalityNotStalled/.test(refused), refused);
 // FinalityStallBlocks = 3 minutes of blocks after the newest block proven final on chain.
 await waitFor(async () => {
@@ -179,13 +179,33 @@ await waitFor(async () => {
   return mark !== null && (await best()) >= mark.toNumber() + 31;
 }, 900, 'the stall threshold');
 const lastFinal = await finalized();
-at = await propose(api.tx.mfcGovernance.emergencyRotateGrandpa(pair, 1, lastFinal, (await best()) + 40), 20, 'emergency recovery');
+at = await propose(api.tx.mfcGovernance.emergencyRotateGrandpa(pair, 10, lastFinal, (await best()) + 40), 20, 'emergency recovery');
 check('emergency: runtime set id 3', (await setId()) === 3, await setId());
-await waitFor(async () => (await finalized()) > at + 5, 300, 'finality after recovery');
-check('emergency: finality resumes with Bob and Eve', (await finalized()) > at + 5, `finalized #${await finalized()}, best #${await best()}`);
+await waitFor(async () => (await finalized()) > at + 15, 300, 'finality after recovery');
+check('emergency: finality resumes with Bob and Eve', (await finalized()) > at + 15, `finalized #${await finalized()}, best #${await best()}`);
 check('emergency: the nodes finalize in set 3: reward release signed by set 3', await releaseAfter(at + 25, 3));
 const mark = (await api.query.mfcRewards.latestProvenFinalized()).unwrap().toNumber();
 check('emergency: the proven-finality mark moves again', mark > at, `#${mark}`);
+// 5. A rotation brings back Charlie and Dave, whose nodes are still off: its block never becomes final, the nodes
+// stay in set 3. The recovery must then keep the runtime's id 4, because the nodes go from 3 to 4 once.
+refused = '';
+try { await governanceCall(api.tx.mfcGovernance.emergencyRotateGrandpa(pair, 1, await finalized(), (await best()) + 40), 'short delay'); } catch (e) { refused = e.message; }
+check('emergency recovery refuses a wait of one block', /ForcedDelayTooShort/.test(refused), refused);
+const withDead = ['Bob', 'Charlie', 'Dave', 'Eve'].map((n) => [gran[n], 1]);
+at = await propose(api.tx.mfcGovernance.rotateGrandpa(withDead, 5, null, (await best()) + 30), 10, '2 -> 4 with two dead nodes');
+check('2 -> 4: runtime set id 4', (await setId()) === 4, await setId());
+await waitFor(async () => (await authorities()).length === 4, 120, 'four authorities');
+await waitFor(async () => {
+  const newest = (await api.query.mfcRewards.latestProvenFinalized()).unwrapOr(null);
+  return newest !== null && (await best()) >= newest.toNumber() + 31;
+}, 900, 'the second stall');
+const beforeRotation = await finalized();
+check('2 -> 4: the block of the rotation is not final', beforeRotation < at + 5, `finalized #${beforeRotation}, rotation at #${at + 5}`);
+at = await propose(api.tx.mfcGovernance.emergencyRotateGrandpa(pair, 10, beforeRotation, (await best()) + 40), 20, 'recovery from an unapplied rotation');
+check('recovery from an unapplied rotation: runtime set id stays 4', (await setId()) === 4, await setId());
+await waitFor(async () => (await finalized()) > at + 15, 300, 'finality after the second recovery');
+check('recovery from an unapplied rotation: finality resumes', (await finalized()) > at + 15, `finalized #${await finalized()}`);
+check('recovery from an unapplied rotation: the nodes finalize in set 4', await releaseAfter(at + 15, 4));
 check('the relayer never stopped with a fatal error', !/fatal|panicked/i.test(readFileSync(relayerLog, 'utf8')));
 
 const ok = results.every(Boolean);
