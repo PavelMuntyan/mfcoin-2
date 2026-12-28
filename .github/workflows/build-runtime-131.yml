@@ -1,0 +1,114 @@
+name: Build rollback runtime 131
+
+# Runtime 131 = runtime 127 (1b77ab8, on Testnet 2 since 2026-12-26) with one change: spec_version 127 -> 131.
+# It is the prepared rollback for the runtime 128 upgrade of Testnet 2 and is not scheduled anywhere: a runtime can
+# only be replaced by one with a higher spec_version, and 129 and 130 are taken by the post-quantum accounts work.
+# Its migrations are the ones of 127; they check the storage version or an existing value and do nothing a second time.
+# The path 127 -> 128 -> 127 code with a higher number is rehearsed by r128-devnet.yml (upgrade127, branch
+# runtime-128-recovery). "base-127" must reproduce runtime 127 before the rollback is trusted. The Wasm embeds
+# absolute source paths, so every build uses /home/runner/work/mf-life/mf-life.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - runtime-131-rollback
+
+permissions:
+  contents: read
+
+env:
+  BASE_127: 1b77ab8ed977df67aec93dc8388b1d08ef043081
+  BASE_BLAKE2: "0x133b6356a6a9d6c90974f6381531d354e7e8a41217a84bea06541959595018ec"
+  BUILD_DIR: /home/runner/work/mf-life/mf-life
+  WASM: target/release/wbuild/solochain-template-runtime/solochain_template_runtime.compact.compressed.wasm
+
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { build: base-127, spec: 127 }
+          - { build: rollback-131, spec: 131 }
+    defaults:
+      run:
+        working-directory: /home/runner/work/mf-life/mf-life
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: src
+          fetch-depth: 0
+      - name: Put the exact source into the original build directory
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "$BUILD_DIR")"
+          cp src/scripts/inspect-runtime-wasm.py /tmp/
+          mv src "$BUILD_DIR"
+          cd "$BUILD_DIR"
+          git diff "$BASE_127" HEAD -- . ':!.github' ':!scripts' > /tmp/source.diff
+          cat /tmp/source.diff
+          [[ "$(git diff --numstat "$BASE_127" HEAD -- . ':!.github' ':!scripts')" == "$(printf '1\t1\truntime/src/lib.rs')" ]]
+          grep -qxP '\+\tspec_version: 131,' /tmp/source.diff
+          if [[ "${{ matrix.build }}" == base-127 ]]; then git checkout -q --detach "$BASE_127"; fi
+          git log --oneline -1
+      - uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be
+        with:
+          android: true
+          dotnet: false
+          haskell: false
+          large-packages: false
+          swap-storage: false
+      - name: Install Rust compilation prerequisites
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt update
+          sudo apt install -y protobuf-compiler llvm-dev libclang-dev clang zstd
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt,clippy,rust-src --target wasm32-unknown-unknown
+      - name: Build
+        timeout-minutes: 120
+        run: |
+          LIBCLANG_PATH="$(dirname "$(find /usr/lib/llvm* -name 'libclang.so*' -print -quit)")"; export LIBCLANG_PATH
+          cargo +1.88.0 build --locked --release
+      - name: Inspect the Wasm
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          git rev-parse HEAD > out/source-sha
+          cp /tmp/source.diff out/
+          cp "$WASM" out/runtime.compact.compressed.wasm
+          python3 /tmp/inspect-runtime-wasm.py out/runtime.compact.compressed.wasm out ${{ matrix.spec }} 1
+          { echo "### ${{ matrix.build }}"; echo '```'; cat out/source-sha out/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "${{ matrix.build }}" == base-127 ]]; then
+            [[ "$(cat out/blake2)" == "$BASE_BLAKE2" ]] || { echo "this environment does not reproduce runtime 127" >&2; exit 1; }
+            echo "REPRODUCED runtime 127"
+          fi
+      - name: Test the pallets and the runtime
+        if: matrix.build == 'rollback-131'
+        run: |
+          LIBCLANG_PATH="$(dirname "$(find /usr/lib/llvm* -name 'libclang.so*' -print -quit)")"; export LIBCLANG_PATH
+          SKIP_WASM_BUILD=1 cargo +1.88.0 test --locked --release -p pallet-mfc-rewards --features runtime-benchmarks
+          SKIP_WASM_BUILD=1 cargo +1.88.0 test --locked --release -p pallet-mfc-governance -p pallet-freeland-records
+          SKIP_WASM_BUILD=1 cargo +1.88.0 test --locked --release -p solochain-template-runtime
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: runtime-${{ matrix.build }}
+          path: ${{ env.BUILD_DIR }}/out
+          retention-days: 90
+
+  compatibility:
+    needs: runtime
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          path: artifacts
+      - name: Same host functions as runtime 127
+        run: |
+          set -euo pipefail
+          cat artifacts/runtime-rollback-131/{source-sha,summary.txt}
+          cmp artifacts/runtime-base-127/host-imports.txt artifacts/runtime-rollback-131/host-imports.txt
+          echo ROLLBACK_131_OK
