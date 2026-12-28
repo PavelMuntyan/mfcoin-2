@@ -1,6 +1,6 @@
-name: Build runtime 129 (PQC on 127)
+name: Build runtime 129 (PQC on 128)
 
-# Runtime 129 = runtime 127 (branch runtime-127-h02) plus the post-quantum account work of the reviewed candidate
+# Runtime 129 = runtime 128 (branch runtime-128-recovery, 8a1e1d2) plus the post-quantum account work of the reviewed candidate
 # 0xa06495be... (pqc-on-125-v12): pallet PqcKeys, CheckPqcSignature, fips204 =0.5.1, binding closed.
 # "base-125" rebuilds 3be879c and must reproduce runtime 125 (Blake2-256 0xf315c2ad..., run 49045170467)
 # before the candidate is trusted. The WASM embeds absolute source paths, so every build uses
@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - pqc-on-127
+      - pqc-on-128
     paths-ignore:
       - .github/workflows/build-relayer-122.yml
       - .github/workflows/build-runtime-122.yml
