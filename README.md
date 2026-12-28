@@ -128,7 +128,7 @@ The info root is deposited as an `MFCF` digest during `on_finalize`. `governance
 
 ## Build
 
-The root `rust-toolchain.toml` pins Rust `1.88.0`, `rust-src` and the `wasm32-unknown-unknown` target. Rustup uses it automatically from the repository root. LLVM/libclang and `protoc` are also required; Node.js is used by the devnet RPC checks.
+The root `rust-toolchain.toml` pins Rust `1.88.0`, `rust-src` and the `wasm32-unknown-unknown` target. Rustup uses it automatically from the repository root. Do not build a node with a nightly toolchain: `curve25519-dalek` 4.1.3 then uses its AVX-512 code on CPUs that have it, which can compute wrong results ([RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620)). The pinned stable toolchain does not include that code. LLVM/libclang and `protoc` are also required; Node.js is used by the devnet RPC checks.
 
 On Ubuntu 22.04/24.04 or Debian Linux:
 
