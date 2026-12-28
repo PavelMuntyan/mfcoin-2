@@ -9,7 +9,7 @@ permissions:
 
 on:
   push:
-    branches: [pqc-lab]
+    branches: [pqc-lab, pqc-lab-fips-0.5.2]
     paths:
       - "pqc-lab/**"
       - ".github/workflows/pqc-ctgrind.yml"
