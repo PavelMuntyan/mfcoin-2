@@ -13,14 +13,15 @@ permissions:
 on:
   workflow_dispatch:
   push:
-    branches: [pqc-lab, pqc-lab-v12]
+    branches: [pqc-lab, pqc-lab-v12, pqc-lab-v12-fips-0.5.2]
     paths:
       - .github/workflows/pqc-wasm-wallet-repro.yml
       - pqc-lab/wasm-wallet/**
 
 env:
-  # fips204 0.5.1, pqc-lab-v12 (first recorded in run 49572907857); pinned by mfcoin-wallet pqc-wallet-v12.
-  EXPECTED_SHA256: c96b067e14b44d64748020edea106202ca63bfc694efcd28f77de70d2e097da2
+  # fips204 0.5.2: not recorded yet, the first run prints it. The 0.5.1 build pinned by mfcoin-wallet pqc-wallet-v12 is
+  # c96b067e14b44d64748020edea106202ca63bfc694efcd28f77de70d2e097da2 (run 49572907857).
+  EXPECTED_SHA256: ""
 
 jobs:
   rebuild-linux-x86_64:
