@@ -77,7 +77,7 @@ Exit when reproducible results are published and no unresolved consensus, finali
 
 State: not started. It has two steps. Step 1 is the first PQC runtime with key binding closed; binding is never opened on that runtime. Step 2 opens binding with a later runtime, after another review.
 
-In step 2, enable hybrid accounts on Testnet with real Chrome and Android flows, Explorer, SDK examples and recovery drills. Run the complete wallet matrix: create, bind, receive, sign, pending, finalize, rotate and watch-only. Conduct an independent security audit and resolve its findings.
+In step 2, enable hybrid accounts on Testnet with real Chrome and Android flows, Explorer, SDK examples and recovery drills. Run the complete wallet matrix: create, bind, receive, sign, pending, finalize, rotate and watch-only. Testnet 2 runs with open binding for at least 45 days before binding can open on Main Net. An independent security audit is finished and its findings are resolved before binding opens on Main Net; it is not a condition of step 1, when no key can exist yet.
 
 ### 4. Optional Main Net activation
 

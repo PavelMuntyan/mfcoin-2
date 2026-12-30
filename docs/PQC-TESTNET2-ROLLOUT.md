@@ -59,5 +59,5 @@ Update: the current order is at the top. Items 5 and 6 need open binding, so the
 
 ## 4. Not in scope here
 
-Main Net activation (stage 11.6) needs its own governance decision, an independent security audit and a public
-migration guide.
+Main Net activation (stage 11.6) needs its own governance decision and a public migration guide. An independent security
+audit must be finished before key binding opens on Main Net.
