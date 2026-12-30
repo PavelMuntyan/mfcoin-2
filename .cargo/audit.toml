@@ -1,0 +1,90 @@
+# Advisories that are known and accepted, so that `cargo audit` in CI turns red for a NEW one.
+#
+# They come from libraries that Polkadot SDK fixes to these versions; there is no compatible update. The reason stands at
+# each group. This is a judgement about how this node uses the library, not a statement that the library has no problem.
+# Remove a line as soon as an SDK update brings the corrected version. What has a compatible update is updated, not listed.
+# Last review: 2026-12-30.
+
+[advisories]
+ignore = [
+
+    # Wasmtime 35.0.0 (set by Polkadot SDK, sc-executor-wasmtime). The node runs one kind of WebAssembly with it: the
+    # chain's own runtime, which only changes by a governance decision. There are no user contracts. The component model,
+    # WASI and the Winch compiler are not compiled in; the runtime does not use Wasm garbage collection.
+    "RUSTSEC-2025-0118", # wasmtime: Unsound API access to a WebAssembly shared linear memory
+    "RUSTSEC-2026-0006", # wasmtime: Wasmtime segfault or unused out-of-sandbox load with `f64.copysign` operator on x86-64
+    "RUSTSEC-2026-0020", # wasmtime: Guest-controlled resource exhaustion in WASI implementations
+    "RUSTSEC-2026-0021", # wasmtime: Panic adding excessive fields to a `wasi:http/types.fields` instance
+    "RUSTSEC-2026-0085", # wasmtime: Panic when lifting `flags` component value
+    "RUSTSEC-2026-0086", # wasmtime: Host data leakage with 64-bit tables and Winch
+    "RUSTSEC-2026-0087", # wasmtime: Wasmtime segfault or unused out-of-sandbox load with `f64x2.splat` operator on Cranelift x86-64
+    "RUSTSEC-2026-0088", # wasmtime: Data leakage between pooling allocator instances
+    "RUSTSEC-2026-0089", # wasmtime: Host panic when Winch compiler executes `table.fill`
+    "RUSTSEC-2026-0091", # wasmtime: Out-of-bounds write or crash when transcoding component model strings
+    "RUSTSEC-2026-0092", # wasmtime: Panic when transcoding misaligned component model UTF-16 strings
+    "RUSTSEC-2026-0093", # wasmtime: Heap OOB read in component model UTF-16 to latin1+utf16 string transcoding
+    "RUSTSEC-2026-0094", # wasmtime: Improperly masked return value from `table.grow` with Winch compiler backend
+    "RUSTSEC-2026-0095", # wasmtime: Wasmtime with Winch compiler backend may allow a sandbox-escaping memory access
+    "RUSTSEC-2026-0096", # wasmtime: Miscompiled guest heap access enables sandbox escape on aarch64 Cranelift
+    "RUSTSEC-2026-0114", # wasmtime: Panic when allocating a table exceeding the size of the host's address space
+    "RUSTSEC-2026-0222", # wasmtime: Stores can mix up type indices between engines
+    "RUSTSEC-2026-0269", # wasmtime: Filesystem sandbox escape when paths or symlinks contain trailing slashes
+    "RUSTSEC-2026-0316", # wasmtime: Dynamic record lifting can allocate beyond the hostcall fuel limit
+    "RUSTSEC-2026-0363", # wasmtime: Component-model handle tables are capped only per instance and charged to no limit
+    "RUSTSEC-2026-0379", # wasmtime: Cranelift backend on aarch64 can jump to incorrect target on large Wasm `br_table` instruction
+    "RUSTSEC-2026-0380", # wasmtime: Bit-packing in Cranelift compiler causes silent overflow and miscompilation
+    "RUSTSEC-2026-0424", # wasmtime: Unchecked memory usage in transferring borrowed resources between components
+    "RUSTSEC-2026-0566", # wasmtime: wasmtime-wasi: Unbounded host memory growth via empty writes to `AsyncWriteStream`
+    "RUSTSEC-2026-0569", # wasmtime: Panic in `Caller::get_module_export` when a host function isn't called from WebAssembly
+    "RUSTSEC-2026-0571", # wasmtime: wasmtime-wasi-http: Empty Body Writes can result in Unbound Heap Usage with HTTP/2
+    "RUSTSEC-2026-0633", # wasmtime: Memory corruption when a non-exported module from a component is instantiated
+    "RUSTSEC-2026-0634", # wasmtime: Cranelift spillslot offsets wrap for very large function frames
+    "RUSTSEC-2026-0637", # wasmtime: Cranelift: various jump offsets could overflow at extreme ends of ranges.
+    "RUSTSEC-2026-0638", # wasmtime: Fuel amplification: Cranelift LICM can cause execution time superlinear in fuel use
+    "RUSTSEC-2026-0639", # wasmtime: Wasm bulk memory operations (`memory.copy`, `memory.fill`) lack Spectre guards
+    "RUSTSEC-2026-0640", # wasmtime: Invalid roots returned from struct/array downcasts on `OwnedRooted`/`ManuallyRooted`
+    "RUSTSEC-2026-0642", # wasmtime: Stale stack limit on cross-thread re-entry allows guest to overflow stack
+    "RUSTSEC-2026-0646", # wasmtime: Component self-instantiation with resources may lead to runtime panics
+    "RUSTSEC-2026-0648", # wasmtime: Lists of zero-sized types consume no hostcall fuel; guest can stall host
+    "RUSTSEC-2026-0691", # wasmtime: Nested Wasm entry on an async fiber gets a fresh stack limit, guest can abort host
+    "RUSTSEC-2026-0693", # wasmtime: GC on another thread misses Wasm stack roots and corrupts GC heap leading to host panic
+
+    # DNS client of the network libraries (libp2p, litep2p), used to look up node addresses. Most of these concern DNSSEC
+    # validation, which is not compiled in. A peer is identified by its key, not by its DNS name.
+    "RUSTSEC-2026-0118", # hickory-proto: NSEC3 closest-encloser proof validation enters unbounded loop on cross-zone responses
+    "RUSTSEC-2026-0119", # hickory-proto: CPU exhaustion during message encoding due to O(n²) name compression
+    "RUSTSEC-2026-0487", # hickory-proto: Panic on a malformed `alpn` value when parsing SVCB or HTTPS records from text
+    "RUSTSEC-2026-0489", # hickory-proto: Panic when an SVCB or HTTPS parameter value is a single quote character
+    "RUSTSEC-2026-0490", # hickory-proto: Zone file lexer panics on a token of 4096 or more characters
+    "RUSTSEC-2026-0491", # hickory-proto: Memory amplification from record counts in the DNS message header
+    "RUSTSEC-2026-0504", # hickory-proto: Inverted NSEC3 comparison in DNSSEC validation (hickory-proto 0.25)
+    "RUSTSEC-2026-0505", # hickory-proto: NSEC3 owner names not checked against the zone in DNSSEC validation (hickory-proto)
+    "RUSTSEC-2026-0511", # hickory-proto: NXDOMAIN accepted for a proven empty non-terminal (hickory-proto)
+    "RUSTSEC-2026-0512", # hickory-proto: DNSSEC validation accepted an unrelated signed RRset as the answer (hickory-proto)
+    "RUSTSEC-2026-0530", # hickory-proto: Parent-side NSEC at a zone cut accepted as proof of nonexistence (hickory-proto)
+    "RUSTSEC-2026-0531", # hickory-proto: Child-side NSEC or NSEC3 record accepted as proof that a delegation has no DS record (hickory-proto)
+    "RUSTSEC-2026-0532", # hickory-proto: Parent-side NSEC3 at a zone cut accepted as proof of nonexistence (hickory-proto 0.25)
+    "RUSTSEC-2026-0549", # hickory-proto: NSEC3 NODATA at a zone apex accepted without an NSEC3 record matching the query name (hickory-proto)
+    "RUSTSEC-2026-0550", # hickory-proto: Unsigned NSEC or NSEC3 record used in a nonexistence proof (hickory-proto)
+    "RUSTSEC-2026-0551", # hickory-proto: Records with a DNS class other than the query's marked secure without being validated (hickory-proto)
+    "RUSTSEC-2026-0514", # hickory-resolver: `Resolver::lookup` and `lookup_ip` returned records that failed DNSSEC validation
+
+    # Timing of big-number operations, through k256. The node only checks such signatures, it holds no secp256k1 key.
+    "RUSTSEC-2026-0387", # crypto-bigint: Multiple timing variability issues in operations intended to be constant-time
+
+    # List of root certificates for outgoing wss connections of libp2p. A peer is identified by its key.
+    "RUSTSEC-2026-0381", # webpki-roots: Bundled root certificates allow trust in distrusted emSign intermediates
+
+    # Decompression of old zstd frames, through the SDK. It reads the runtime that governance has approved.
+    "RUSTSEC-2026-0403", # zstd-safe: Uninitialized memory exposed when streaming decompression of a legacy frame fails
+
+    # In Cargo.lock only as optional parts of the SDK, not compiled into the node (checked with cargo tree for Linux and macOS).
+    "RUSTSEC-2026-0258", # h2: h2 unbounded empty DATA frames
+    "RUSTSEC-2026-0525", # libp2p-quic: Remote panic when a peer certificate expires during the QUIC handshake
+    "RUSTSEC-2025-0009", # ring: Some AES functions may panic when overflow checking is enabled.
+    "RUSTSEC-2026-0098", # rustls-webpki: Name constraints for URI names were incorrectly accepted
+    "RUSTSEC-2026-0099", # rustls-webpki: Name constraints were accepted for certificates asserting a wildcard name
+    "RUSTSEC-2026-0104", # rustls-webpki: Reachable panic in certificate revocation list parsing
+    "RUSTSEC-2026-0382", # rustls-webpki: Certificate verification may accept distrusted intermediates
+    "RUSTSEC-2026-0344", # ruzstd: Decompression bomb in `ruzstd`: a tiny input can exhaust memory (OOM)
+]
