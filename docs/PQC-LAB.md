@@ -1,6 +1,7 @@
 # Stage 11.2 laboratory: ML-DSA implementations
 
-Status: results and a proposed decision, 2026-12-08. Nothing here is deployed. The code is in [`pqc-lab/`](../pqc-lab), a
+Status: results of 2026-12-08, measured with `fips204` 0.5.0. The decision based on them was accepted on 2026-12-16 and
+the code now pins 0.5.2; see [PQC-DECISION-11.2.md](PQC-DECISION-11.2.md), section 5. Nothing here is deployed. The code is in [`pqc-lab/`](../pqc-lab), a
 standalone crate that is not part of the node workspace and is never linked into the runtime.
 
 ## Candidates
@@ -8,7 +9,7 @@ standalone crate that is not part of the node workspace and is never linked into
 | Implementation | Language | `no_std` / runtime Wasm | Maintainer | RustSec advisories |
 |---|---|---|---|---|
 | RustCrypto `ml-dsa` 0.1.2 | Rust | yes | RustCrypto | RUSTSEC-2025-0144: timing side channel in decomposition. Fixed in 0.1.0-rc.3. |
-| `fips204` 0.5.0 | Rust | yes | IntegrityChain | none |
+| `fips204` 0.5.0 | Rust | yes | IntegrityChain | None when tested. Later: GHSA-qm6h-6xvj-x26r and GHSA-76g4-mq38-7mcv, fixed in 0.5.1; RUSTSEC-2026-0707, fixed in 0.5.2. |
 | `libcrux-ml-dsa` 0.0.12 | Rust, partly formally verified (hax) | yes | Cryspen | 2026-0076: panic decoding hints during verification. 2026-0077: wrong norm check during verification. Both fixed in 0.0.8. 2026-0125/0126: AVX2 verification edge cases, fixed in 0.0.9. |
 | PQClean via `pqcrypto-mldsa` 0.1.2 | C | no | none | RUSTSEC-2026-0166: unmaintained, PQClean archived. 2026-0586: accepts non-conforming signatures with `avx2`. 2026-0657: `sign_ctx` leaks uninitialised memory when the context exceeds 255 bytes. All three unpatched. |
 
@@ -141,7 +142,8 @@ answered all of them correctly. Rebuilding each one from scratch reproduced the 
 | fips204 | 51,319 | 12,055 | `05102abf…` |
 | libcrux | 169,590 | 43,608 | `5182314b…` |
 
-Android has not been measured yet.
+Android was measured later: signing takes about 1.9 ms in the browser on both phones tested, and 1.6 ms at the median
+inside an Android app on a flagship phone, key derivation included.
 
 ## Side channels and secret handling
 
@@ -231,15 +233,16 @@ enable the `zeroize` feature. A wallet that uses `libcrux` must keep the key in 
 | ML-DSA-87 | 5 | 2,592 B | 4,627 B |
 
 An Sr25519 signature is 64 bytes. A hybrid transaction therefore grows by about 3.3 KB with ML-DSA-65.
-Bandwidth, block fill and archive growth are the dominant costs, not CPU. They are measured in 11.3.
+Bandwidth, block fill and archive growth are measured in 11.3. With the final weights from the reference machine, weight
+and not length limits the number of hybrid transactions in a block.
 
 ## Preliminary reading
 
-**Not a decision.** 11.2 closes with an independent cryptographic and operational review.
+Written on 2026-12-08, before the reviews. The decision record replaces it.
 
 - **`fips204`** is the leading runtime candidate:
   - all vectors pass;
-  - no advisories;
+  - no advisories at that time;
   - the smallest runtime module;
   - ML-DSA-65 verifies in about 150 µs in Wasm, 4× faster than RustCrypto.
 - **`libcrux-ml-dsa`** is the fastest implementation and partly formally verified. It is 3.3× larger in Wasm, and
@@ -251,11 +254,10 @@ Bandwidth, block fill and archive growth are the dominant costs, not CPU. They a
 
 ## Decision record
 
-The draft is [PQC-DECISION-11.2.md](PQC-DECISION-11.2.md), with status **Proposed**:
+[PQC-DECISION-11.2.md](PQC-DECISION-11.2.md), status **Accepted** since 2026-12-16:
 - ML-DSA-65, verified in the runtime by `fips204`;
 - `libcrux` as the second, independent implementation.
 
 ## Remaining 11.2 work
 
-- An independent cryptographic and operational review: section 6 of the decision record.
-- Android benchmarks, needed for the wallet.
+None. The independent review and the Android measurements are done.
