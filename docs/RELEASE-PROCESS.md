@@ -22,7 +22,7 @@ Every network has one manifest in [`releases/`](../releases). The current Main N
 
 `node scripts/check-release-manifest.mjs --git` validates the manifest and requires both commits to exist and `binaryCommit` to be an ancestor of `consensusCommit`. CI runs it on every push.
 
-A manifest changes only in a reviewed commit, never on a server. The current binary has not yet been rebuilt independently (`reproduced: false`); a reproducible rebuild of `binaryCommit` is the next step for this release.
+A manifest changes only in a reviewed commit, never on a server. The manifest records the binary the validators run now: 0.1.0, rebuilt byte for byte on 2026-12-09. Node 0.2.2 is [released](https://github.com/PavelMuntyan/mfcoin-2/releases/tag/node-0.2.2), and the manifest changes to it after all validators have been upgraded.
 
 ## 2. Node preflight
 
@@ -97,5 +97,5 @@ A runtime upgrade cannot be undone by restarting nodes. The rehearsed rollback i
 | 2026-12-07 | Testnet 115 | `mfc115-archive`, Node 2 (PM2) | Forced health failure (`MFC_MAINNET_GUARD_MIN_PEERS=1000`) and automatic rollback | `ROLLBACK OK` in 96 s, node back with its Peer ID and peers |
 | 2026-12-07 | Main Net | Validators 3 (Node 3) and 2 (Node 4) | Preflight as `ExecStartPre` in the validators' systemd sandbox, without restarting them | `PREFLIGHT OK`; active from the next start |
 
-Still to rehearse: a runtime upgrade and its rollback proposal on the Testnet, and an independent rebuild of the Main Net binary (`reproduced: true`).
+Still to rehearse: a runtime upgrade and its rollback proposal on the Testnet.
 

@@ -168,7 +168,8 @@ cargo build --release
 > node retargets difficulty with ASERT. Nodes 0.1.0, 0.2.0 and 0.2.1 then follow their own chain, and blocks mined on
 > them are not part of Main Net. Source: branch `asert-mainnet-activation`, commit
 > `e46c69103086f73fcb1441906a3e1ed4dd6e7fe7`; Linux x86-64 binary SHA-256
-> `bb47688a001951bdabcf8711a430c2e1cb1e3d4d28714f1b2d62a14759698c28`. Details:
+> `bb47688a001951bdabcf8711a430c2e1cb1e3d4d28714f1b2d62a14759698c28`
+> ([download](https://github.com/PavelMuntyan/mfcoin-2/releases/tag/node-0.2.2)). Details:
 > [mf.life/alerts](https://mf.life/alerts/#mainnet-asert-2026-12-26).
 
 A miner needs only a public payout account. The released nodes (0.1.0 to 0.2.2) accept the 32-byte `0x` AccountId or its SS58 form and reject `mfcx`/`tmfcx` addresses; only builds from `main` also decode those. The wallet's **Copy AccountId (Hex) for mining** action exposes only public account data. Never pass a seed phrase, private key or validator secret to `--pow-payout-account` or `key inspect`.

@@ -45,9 +45,11 @@ A local compressed rebuild did not reproduce that hash. Do not describe it as a 
 
 ## Main Net node binary
 
+This section describes node 0.1.0. Main Net needs [node 0.2.2](#main-net-node-022) from block 632,700.
+
 The Main Net node binary `solochain-template-node` (85,397,288 bytes, SHA-256
 `a5f92698f29ac3cb85a39b49421e4521d4ea2186862bf23e1b2d523b6f02c9b4`) was built on 2026-12-01 on
-Node 2 (Ubuntu 22.04, GCC 11.4.0) and is the binary every Main Net validator runs. On 2026-12-08
+Node 2 (Ubuntu 22.04, GCC 11.4.0) and is the binary Main Net started with. On 2026-12-08
 it was rebuilt from scratch on the same host, in a private mount namespace with a fresh `target`,
 and the result was byte-identical. Recipe:
 
@@ -82,6 +84,25 @@ Other differences that do not reach the binary: 125 of 937 rlibs still differ be
 `macro_magic_core` embeds a new random `const_random!(u32)` on every compilation, and jemalloc's generated
 `private_namespace.h` changes its debug macro hashes. One of three clean rebuilds on Node 2 gave `6ab470b3…`; its
 cause is not known.
+
+## Main Net node 0.2.2
+
+Every Main Net node must run 0.2.2 before block 632,700 (expected around January 11, 2027); see the
+[notice](https://mf.life/alerts/#mainnet-asert-2026-12-26). The binary is in the
+[node-0.2.2 release](https://github.com/PavelMuntyan/mfcoin-2/releases/tag/node-0.2.2): 85,592,232 bytes, SHA-256
+`bb47688a001951bdabcf8711a430c2e1cb1e3d4d28714f1b2d62a14759698c28`; `--version` prints `0.2.2-unknown`.
+
+- source: commit `e46c69103086f73fcb1441906a3e1ed4dd6e7fe7` (branch `asert-mainnet-activation`), checked out without `.git`;
+- directory, toolchain, `SKIP_WASM_BUILD=1`, package scope and the two conditions about git: the same as for 0.1.0 above.
+
+The `Reproduce node binary` workflow built it twice with byte-identical results on 2026-12-26 (runs
+[51975496952](https://github.com/PavelMuntyan/mfcoin-2/actions/runs/51975496952) and
+[51975514629](https://github.com/PavelMuntyan/mfcoin-2/actions/runs/51975514629), job `package`).
+Both print `DIFFERENT`, because the hash was not known yet and the expected value was all zeros; compare the `rebuilt` lines.
+To repeat the check, run the workflow with this commit and this SHA-256 as inputs. The result for the whole workspace is a different file and is not the release.
+
+`releases/mainnet.json` still names 0.1.0, because it records what the validators run. It changes to 0.2.2 after all of them
+have been upgraded, before block 632,700.
 
 ## Verify Main Net genesis without starting a node
 
