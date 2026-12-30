@@ -1,9 +1,25 @@
 # Specification 11.3: binding ML-DSA keys and hybrid transactions
 
-- Status: **Draft**, 2026-12-08. For review before the Testnet migration. Nothing here is deployed.
+- Status: **first draft, 2026-12-08, superseded. Do not implement from this file.** The reviewed text is
+  [specification 1.2](https://github.com/PavelMuntyan/mfcoin-2/blob/pqc-spec-1.2/docs/PQC-SPEC-11.3.md). Nothing here is
+  deployed on a public network.
+- What changed after this draft:
+  - `request_unbind` and `finish_unbind` are free and valid only when they would succeed. After a cancelled request the
+    next one waits 7 days. The owner can switch recovery off.
+  - A hybrid transaction from an account without a bound key is invalid, in the pool too. The pool tag of section 6 is
+    gone: a wallet sends hybrid transactions only after its binding is final.
+  - The ML-DSA signature is verified after the cheap checks (nonce, era, fee), not before them.
+  - Only the account that signs a transaction can bind, rotate or remove its key.
+  - A hybrid transaction pays the full length fee, with no discount. With weights from the reference machine a block
+    holds about 950 of the smallest hybrid transactions or about 860 transfers; weight is the limit, not length.
+  - The library is `fips204` 0.5.2.
+- Decided after version 1.2, not in that text yet and not reviewed yet:
+  - The first PQC runtime never opens key binding. A later runtime opens it, after another review.
+  - From then on a rollback must keep the bound keys. Governance may pause hybrid accounts for a limited time while the
+    check is replaced. The limits are in [PQC-ROADMAP.md](PQC-ROADMAP.md), "Hybrid migration".
 - Builds on:
   - [PQC-ROADMAP.md](PQC-ROADMAP.md): account model, binding, hybrid first;
-  - [PQC-DECISION-11.2.md](PQC-DECISION-11.2.md): ML-DSA-65 verified by `fips204` 0.5.0.
+  - [PQC-DECISION-11.2.md](PQC-DECISION-11.2.md): ML-DSA-65 verified by `fips204`.
 - Prototype: branch `pqc-keys-prototype`, `pallets/pqc-keys` on a local development network. Results are in
   section 11.
 
