@@ -90,6 +90,10 @@ Weights come from benchmarks on the reference hardware, not from these numbers. 
   differential cases and no divergence.
 - 0.5.2 fixes RUSTSEC-2026-0707. On 0.5.2 the NIST vectors pass and the constant-time check finds the same six known
   places as before.
+- On 2026-12-31 the differential run was repeated on 0.5.2: 9,000,000 cases (six runs of 1.5 million, the three
+  parameter sets in equal parts) against libcrux 0.0.13, RustCrypto `ml-dsa` 0.1.2 and PQClean. There was no
+  divergence, no changed signature was accepted and nothing panicked. It ran as a native program on a Mac, not as Wasm
+  and not on the validators' processors.
 - Each update was made before any key was bound on a public network.
 - Vendor or checksum-pin the crate source in the runtime build. Reproducible builds (stage 11.1) then cover it.
 - `cargo audit` runs in CI every week (`.github/workflows/cargo-audit-scheduled.yml`).
