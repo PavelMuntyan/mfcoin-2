@@ -1,0 +1,71 @@
+// GPU nonce search: sha256(preHash || nonce_le) <= target, one SHA-256 compression per attempt.
+// Rounds 0..7 depend only on preHash, so the host sends the state after them (midstate) and the
+// kernel runs rounds 8..63. The rounds are unrolled on scalar variables so the message schedule
+// stays in registers instead of thread memory.
+// Template: at build time build.rs replaces the marker with the unrolled rounds and writes the
+// kernel to OUT_DIR.
+#include <metal_stdlib>
+using namespace metal;
+
+struct Job {
+    uint state[8];   // a..h after rounds 0..7
+    uint w[8];       // preHash words (big-endian) = W0..W7
+    uint target[8];  // target, big-endian words
+    uint base_lo;    // low nonce half of thread 0; thread gid uses base_lo + gid
+    uint base_hi;    // high nonce half of the first iteration
+    uint iters;      // iterations (high-half values) per thread
+    uint pad;
+};
+
+static inline uint rotr(uint x, uint n) { return rotate(x, 32u - n); }
+static inline uint bswap32(uint x) {
+    return (x << 24) | ((x & 0xff00u) << 8) | ((x >> 8) & 0xff00u) | (x >> 24);
+}
+static inline uint S0(uint x) { return rotr(x, 2) ^ rotr(x, 13) ^ rotr(x, 22); }
+static inline uint S1(uint x) { return rotr(x, 6) ^ rotr(x, 11) ^ rotr(x, 25); }
+static inline uint s0(uint x) { return rotr(x, 7) ^ rotr(x, 18) ^ (x >> 3); }
+static inline uint s1(uint x) { return rotr(x, 17) ^ rotr(x, 19) ^ (x >> 10); }
+
+// Ch(e,f,g) = g ^ (e & (f ^ g)), Maj(a,b,c) = (a & b) | (c & (a | b))
+#define R(a, b, c, d, e, f, g, h, k, w) {                                \
+        const uint t1 = h + S1(e) + (g ^ (e & (f ^ g))) + (k) + (w);    \
+        d += t1;                                                        \
+        h = t1 + S0(a) + ((a & b) | (c & (a | b)));                     \
+    }
+
+kernel void mine(constant Job& job [[buffer(0)]],
+                 device atomic_uint* found [[buffer(1)]],
+                 device uint* out [[buffer(2)]],
+                 uint gid [[thread_position_in_grid]]) {
+    // Each thread owns a low nonce half and loops over the high half, so W8 and the whole of
+    // round 8 are loop-invariant and the compiler computes them once per thread.
+    const uint lo = job.base_lo + gid;
+    const uint w8_fixed = bswap32(lo);
+    const uint t0 = job.target[0];
+    for (uint i = 0; i < job.iters; ++i) {
+        const uint hi = job.base_hi + i;
+        const ulong nonce = (ulong(hi) << 32) | ulong(lo);
+        uint w0 = job.w[0], w1 = job.w[1], w2 = job.w[2], w3 = job.w[3];
+        uint w4 = job.w[4], w5 = job.w[5], w6 = job.w[6], w7 = job.w[7];
+        uint w8 = w8_fixed, w9 = bswap32(hi);
+        uint w10 = 0x80000000u, w11 = 0, w12 = 0, w13 = 0, w14 = 0, w15 = 320u;
+        uint a = job.state[0], b = job.state[1], c = job.state[2], d = job.state[3];
+        uint e = job.state[4], f = job.state[5], g = job.state[6], h = job.state[7];
+
+@ROUNDS@
+
+        // Almost every attempt is rejected on the first word
+        if (a + 0x6a09e667u > t0) continue;
+        const uint digest[8] = {a + 0x6a09e667u, b + 0xbb67ae85u, c + 0x3c6ef372u, d + 0xa54ff53au,
+                                e + 0x510e527fu, f + 0x9b05688cu, g + 0x1f83d9abu, h + 0x5be0cd19u};
+        bool ok = true;
+        for (int k = 0; k < 8; ++k) {
+            if (digest[k] < job.target[k]) break;
+            if (digest[k] > job.target[k]) { ok = false; break; }
+        }
+        if (ok && atomic_exchange_explicit(found, 1u, memory_order_relaxed) == 0u) {
+            out[0] = uint(nonce);
+            out[1] = uint(nonce >> 32);
+        }
+    }
+}
